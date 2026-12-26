@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"workbench/internal/engine"
+	"workbench/internal/runner"
 	"workbench/internal/store"
 	"workbench/internal/telegram"
 )
@@ -26,18 +27,24 @@ const (
 	maxPromptLen  = 200_000
 )
 
+// CrewEnv là môi trường chạy cụm agent (Python và CrewAI): báo tình trạng và cài theo yêu cầu từ giao diện.
+type CrewEnv interface {
+	Status() runner.CrewStatus
+	Install() error
+}
+
 type server struct {
-	store     *store.Store
-	engine    *engine.Engine
-	crewReady func() error  // kiểm tra môi trường chạy cụm agent; nil = coi như sẵn sàng
-	tg        *telegram.Bot // bot Telegram; nil = bản này không có Telegram
+	store   *store.Store
+	engine  *engine.Engine
+	crewEnv CrewEnv       // nil = coi như môi trường chạy cụm agent đã sẵn sàng
+	tg      *telegram.Bot // bot Telegram; nil = bản này không có Telegram
 }
 
 // New trả về handler gồm API dưới /api/ và giao diện (dist) cho mọi đường dẫn còn lại.
-// crewReady báo lỗi khi môi trường chạy cụm agent chưa được cài, để giao diện nhắc người dùng.
+// crewEnv báo môi trường chạy cụm agent đã cài chưa và cài nó khi người dùng bấm; nil thì coi như đã sẵn sàng.
 // tg là bot Telegram để cấu hình qua API; nil thì không có các đường dẫn /api/telegram.
-func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewReady func() error, tg *telegram.Bot) http.Handler {
-	s := &server{store: st, engine: eng, crewReady: crewReady, tg: tg}
+func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *telegram.Bot) http.Handler {
+	s := &server{store: st, engine: eng, crewEnv: crewEnv, tg: tg}
 	mux := http.NewServeMux()
 	route := func(pattern string, fn func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -69,6 +76,8 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewReady func() error
 	route("POST /api/providers/{id}/test", s.testProvider)
 
 	route("GET /api/crews", s.listCrews)
+	route("GET /api/crews/runtime", s.getCrewRuntime)
+	route("POST /api/crews/runtime/install", s.installCrewRuntime)
 	route("POST /api/crews", s.createCrew)
 	route("PUT /api/crews/{id}", s.updateCrew)
 	route("DELETE /api/crews/{id}", s.deleteCrew)

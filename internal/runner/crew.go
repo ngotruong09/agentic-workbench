@@ -105,7 +105,7 @@ func (c Crew) paths() (python, script string, err error) {
 	}
 	for _, path := range []string{script, python} {
 		if _, serr := os.Stat(path); serr != nil {
-			return "", "", fmt.Errorf("Chưa cài môi trường chạy cụm agent (không thấy %s). Mở terminal tại thư mục %s rồi chạy: uv sync", path, c.Dir)
+			return "", "", fmt.Errorf("Chưa cài môi trường chạy cụm agent (không thấy %s). Vào trang Cụm agent bấm Cài môi trường, hoặc mở terminal tại thư mục %s rồi chạy: uv sync", path, c.Dir)
 		}
 	}
 	return python, script, nil

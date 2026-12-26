@@ -50,9 +50,13 @@ Lệnh này build giao diện, build `bin\workbench.exe` rồi chạy. Mở `htt
 | `-addr` | `WORKBENCH_ADDR` | `127.0.0.1:7900` | Địa chỉ nghe |
 | `-db` | `WORKBENCH_DB` | `data\workbench.db` | File SQLite. Thư viện skill nằm cạnh file này, trong `skills\` |
 | `-claude` | `WORKBENCH_CLAUDE` | `claude` | Lệnh chạy Claude Code |
-| `-crew` | `WORKBENCH_CREW` | `crew` | Thư mục chứa `run_crew.py` và `.venv` của môi trường chạy cụm agent |
+| `-crew` | `WORKBENCH_CREW` | `crew` | Thư mục chứa `run_crew.py` và `.venv` của môi trường chạy cụm agent. Chưa có thì workbench tự bung mã nguồn ra đó |
+| `-uv` | `WORKBENCH_UV` | `uv` | Lệnh chạy uv, dùng khi bấm **Cài môi trường** ở trang Cụm agent |
 
-**Môi trường cho cụm agent.** Chỉ cần khi dùng trang Cụm agent, kể cả cụm chạy bằng Claude Code. Cài một lần (cần [uv](https://docs.astral.sh/uv/); uv tự lấy Python 3.12 và tải CrewAI từ PyPI):
+**Môi trường cho cụm agent.** Chỉ cần khi dùng trang Cụm agent, kể cả cụm chạy bằng Claude Code. Cài một lần trên mỗi máy, cần [uv](https://docs.astral.sh/uv/); uv tự lấy Python 3.12 và tải CrewAI từ PyPI (khoảng 600 MB). Có hai cách:
+
+- Mở trang **Cụm agent** rồi bấm **Cài môi trường**. workbench chạy `uv sync --frozen` trong thư mục `crew` và hiện kết quả của lệnh ngay trên trang.
+- Hoặc tự chạy trong terminal:
 
 ```powershell
 cd crew
@@ -60,6 +64,21 @@ uv sync
 ```
 
 `run.ps1` chỉ khởi động tiến trình Go. Python chỉ chạy khi một cụm được chạy, mỗi lần một tiến trình riêng. Chưa cài môi trường này thì các phần khác vẫn chạy bình thường; trang Cụm agent hiện nhắc cài.
+
+### Mang sang máy khác
+
+`bin\workbench.exe` chạy một mình được: giao diện, SQLite và mã Python của cụm agent đều nằm trong file. Máy kia cần Windows 10 trở lên, bản 64-bit, và không cần Go, Node.js hay `pnpm`.
+
+1. Cài trên máy kia: `git`, lệnh `claude` đã đăng nhập (nếu dùng Claude Code), và `uv` (nếu dùng cụm agent).
+2. Chép `workbench.exe` vào một thư mục riêng, mở terminal tại đó rồi chạy `.\workbench.exe`. Thư mục `data` và `crew` được tạo ngay cạnh, theo thư mục đang đứng khi chạy.
+3. Nếu dùng cụm agent: mở trang **Cụm agent**, bấm **Cài môi trường** và chờ lệnh cài xong.
+
+Vài điều cần biết:
+
+- **Dữ liệu không nằm trong exe.** Task, project, cụm agent và cấu hình ở trong `data`. Muốn mang theo thì chép cả thư mục này; đường dẫn project trong đó là của máy cũ nên phải sửa lại nếu khác. File `data\workbench.db` chứa token bot Telegram và API key của provider, đừng gửi qua kênh không an toàn.
+- **Không chạy cùng một bot Telegram trên hai máy cùng lúc.** Telegram chỉ giao tin của một bot cho một nơi nhận.
+- **Thư mục `crew` do exe bung ra bị ghi đè mỗi lần khởi động** để khớp với bản exe đang chạy; `.venv` thì được giữ. Thư mục này có file `.workbench-embedded` để workbench nhận ra. Thư mục `crew` của mã nguồn (không có file đó) thì workbench không đụng vào.
+- **Đổi sang bản exe mới có thư viện Python khác** thì trang Cụm agent báo môi trường cần cập nhật; bấm **Cài môi trường** lần nữa.
 
 ## Bắt đầu dùng
 
@@ -331,11 +350,11 @@ Test không gọi model thật:
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
-| `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent) và bộ tool của runner chuẩn OpenAI |
+| `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm và phục vụ giao diện |
-| `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test |
+| `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
 
 ## API
@@ -393,8 +412,10 @@ Các trường của `POST /tasks`:
 
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET, POST | `/crews` | GET trả `{"crews", "runtime": {"ready", "message"}}`. POST `{"name", "description", "providerId", "model", "agents": [{"key", "role", "goal", "backstory", "model", "tools"}], "steps": [{"agent", "description", "expectedOutput"}], "calls"}`. `tools`: `read`, `write`, `commands`; `calls`: id các cụm được giao việc sang |
+| GET, POST | `/crews` | GET trả `{"crews", "runtime"}`, với `runtime` như ở `/crews/runtime`. POST `{"name", "description", "providerId", "model", "agents": [{"key", "role", "goal", "backstory", "model", "tools"}], "steps": [{"agent", "description", "expectedOutput"}], "calls"}`. `tools`: `read`, `write`, `commands`; `calls`: id các cụm được giao việc sang |
 | PUT, DELETE | `/crews/{id}` | 409 nếu còn task dùng cụm |
+| GET | `/crews/runtime` | Tình trạng môi trường chạy cụm: `{"ready", "message", "installing", "canInstall", "uvMissing", "failed", "log"}`. `log` là phần cuối những gì uv in ra ở lần cài gần nhất |
+| POST | `/crews/runtime/install` | Bắt đầu cài môi trường ở nền (`uv sync --frozen`) rồi trả tình trạng. 400 nếu đang cài dở, máy chưa có uv, hoặc thư mục crew không có mã nguồn |
 | GET, POST | `/schedules` | POST `{"name", "cron", "prompt", "projectId", "providerId", "model", "enabled"}` |
 | PUT, DELETE | `/schedules/{id}` | |
 | POST | `/schedules/{id}/run` | Chạy ngay một lần |

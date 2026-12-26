@@ -181,10 +181,25 @@ export interface Crew extends CrewInput {
   providerName: string;
 }
 
+/** Môi trường chạy cụm (Python và CrewAI) trên máy đang chạy workbench. */
+export interface CrewRuntime {
+  ready: boolean;
+  /** Vì sao chưa sẵn sàng và cách khắc phục. */
+  message: string;
+  /** workbench đang chạy uv sync. */
+  installing: boolean;
+  /** Bấm cài được: máy có uv và thư mục crew có mã nguồn. */
+  canInstall: boolean;
+  uvMissing: boolean;
+  /** Lỗi của lần cài gần nhất, rỗng nếu không có. */
+  failed: string;
+  /** Phần cuối những gì uv in ra ở lần cài gần nhất. */
+  log: string;
+}
+
 export interface CrewList {
   crews: Crew[];
-  /** Môi trường chạy cụm (Python và CrewAI) đã cài chưa; message nói cách cài khi chưa. */
-  runtime: { ready: boolean; message: string };
+  runtime: CrewRuntime;
 }
 
 export type McpKind = "stdio" | "http" | "sse";
@@ -392,6 +407,8 @@ export const api = {
   testProvider: (id: number, model: string) => request<ProbeResult>("POST", `/api/providers/${id}/test`, { model }),
 
   crews: () => get<CrewList>("/api/crews"),
+  crewRuntime: () => get<CrewRuntime>("/api/crews/runtime"),
+  installCrewRuntime: () => request<CrewRuntime>("POST", "/api/crews/runtime/install"),
   createCrew: (input: CrewInput) => request<Crew>("POST", "/api/crews", input),
   updateCrew: (id: number, input: CrewInput) => request<Crew>("PUT", `/api/crews/${id}`, input),
   deleteCrew: (id: number) => request<unknown>("DELETE", `/api/crews/${id}`),

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { api, type Crew, type CrewAgent, type CrewInput, type CrewStep, type CrewTool, type Provider } from "../api";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { api, type Crew, type CrewAgent, type CrewInput, type CrewRuntime, type CrewStep, type CrewTool, type Provider } from "../api";
 import { ConfirmButton, ErrorText, Icon, useAction, usePoll } from "../ui";
 
 const TOOL_LABELS: { key: CrewTool; label: string; hint: string }[] = [
@@ -63,6 +63,62 @@ function nextKey(agents: CrewAgent[]) {
   return `a${n}`;
 }
 
+/** Nhắc cài môi trường chạy cụm, cho bấm cài ngay tại đây và theo dõi lần cài tới khi xong. */
+function RuntimeSetup({ initial, onReady }: { initial: CrewRuntime; onReady: () => void }) {
+  // Hỏi nhanh hơn danh sách cụm để dòng log của uv hiện gần như tức thời.
+  const poll = usePoll(api.crewRuntime, 2000);
+  const action = useAction();
+  const runtime = poll.data ?? initial;
+  const logRef = useRef<HTMLPreElement>(null);
+
+  useEffect(() => {
+    if (poll.data?.ready) onReady();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [poll.data?.ready]);
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [runtime.log]);
+
+  const install = () =>
+    action.run(async () => {
+      poll.setData(await api.installCrewRuntime());
+    });
+
+  if (runtime.ready) return null;
+  return (
+    <div className="banner banner-warn runtime-setup">
+      <p>{runtime.message}</p>
+      {runtime.installing ? (
+        <p role="status">Lần đầu phải tải Python và CrewAI (khoảng 600 MB) nên có thể mất vài phút. Cứ để trang này mở hoặc quay lại sau.</p>
+      ) : (
+        <>
+          {runtime.uvMissing && (
+            <p>
+              Máy này chưa có <code>uv</code>, công cụ dùng để cài. Cài theo hướng dẫn ở{" "}
+              <a href="https://docs.astral.sh/uv/getting-started/installation/" target="_blank" rel="noreferrer">
+                docs.astral.sh/uv
+              </a>
+              , nút bên dưới sẽ tự bật lên.
+            </p>
+          )}
+          <div className="actions">
+            <button type="button" disabled={!runtime.canInstall || action.busy} onClick={() => void install()}>
+              {runtime.failed ? "Cài lại" : "Cài môi trường"}
+            </button>
+          </div>
+        </>
+      )}
+      <ErrorText>{action.error || (!runtime.installing && runtime.failed)}</ErrorText>
+      {(runtime.installing || runtime.failed) && runtime.log && (
+        <pre className="log runtime-log" ref={logRef} tabIndex={0} aria-label="Kết quả của lệnh cài">
+          {runtime.log}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 export default function CrewsPage() {
   const crews = usePoll(api.crews, 10000);
   const providers = usePoll(api.providers, 30000);
@@ -100,7 +156,7 @@ export default function CrewsPage() {
           Cụm mới
         </button>
       </div>
-      {runtime && !runtime.ready && <p className="banner banner-warn">{runtime.message}</p>}
+      {runtime && !runtime.ready && <RuntimeSetup initial={runtime} onReady={() => void crews.reload()} />}
       {providers.data && usable.length === 0 && (
         <p className="banner banner-warn">
           Chưa có provider nào để chạy cụm. Vào <a href="#/settings">Cài đặt</a> để thêm provider trước khi tạo cụm.

@@ -2205,3 +2205,22 @@ textarea.code-area {
   padding: 4px 10px;
   user-select: all;
 }
+
+/* Khối nhắc cài môi trường chạy cụm agent: lời nhắc, nút cài và log của lần cài. */
+.runtime-setup {
+  display: grid;
+  gap: 8px;
+}
+
+.runtime-setup > p {
+  margin: 0;
+}
+
+.runtime-log {
+  max-height: 220px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  box-shadow: none;
+}

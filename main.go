@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	crewsrc "workbench/crew"
 	"workbench/internal/api"
 	"workbench/internal/engine"
 	"workbench/internal/runner"
@@ -25,7 +26,8 @@ func main() {
 	addr := flag.String("addr", envOr("WORKBENCH_ADDR", "127.0.0.1:7900"), "địa chỉ nghe (API chỉ nhận request tới localhost)")
 	dbPath := flag.String("db", envOr("WORKBENCH_DB", filepath.Join("data", "workbench.db")), "đường dẫn file SQLite; thư viện skill nằm cạnh file này")
 	claudeBin := flag.String("claude", envOr("WORKBENCH_CLAUDE", "claude"), "lệnh chạy Claude Code")
-	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", "crew"), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI)")
+	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", "crew"), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI); chưa có thì workbench tự bung mã nguồn ra đó")
+	uvBin := flag.String("uv", envOr("WORKBENCH_UV", "uv"), "lệnh chạy uv, dùng khi bấm Cài môi trường ở trang Cụm agent")
 	flag.Parse()
 
 	st, err := store.Open(*dbPath)
@@ -37,6 +39,12 @@ func main() {
 	crewAbs, err := filepath.Abs(*crewDir)
 	if err != nil {
 		log.Fatalf("thư mục crew: %v", err)
+	}
+	// Máy chỉ có file chạy: bung mã Python của cụm agent ra thư mục crew. Thư mục mã nguồn có sẵn thì giữ nguyên.
+	if unpacked, err := runner.UnpackCrew(crewAbs, crewsrc.Files()); err != nil {
+		log.Printf("không bung được mã chạy cụm agent ra %s: %v", crewAbs, err)
+	} else if unpacked {
+		log.Printf("đã bung mã chạy cụm agent ra %s", crewAbs)
 	}
 	crew := runner.Crew{Dir: crewAbs}
 	eng, err := engine.New(st, filepath.Dir(*dbPath), map[string]runner.Runner{
@@ -65,10 +73,11 @@ func main() {
 	if err := bot.Start(ctx); err != nil {
 		log.Fatalf("khởi động bot Telegram: %v", err)
 	}
+	crewEnv := runner.NewCrewEnv(ctx, crew, *uvBin)
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           api.New(st, eng, web.Dist(), crew.Check, bot),
+		Handler:           api.New(st, eng, web.Dist(), crewEnv, bot),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Request đang mở (ví dụ luồng log SSE) kết thúc khi workbench tắt.
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -87,6 +96,7 @@ func main() {
 	// Chờ agent đang chạy dừng hẳn và ghi xong trạng thái trước khi đóng database.
 	eng.Wait()
 	bot.Wait()
+	crewEnv.Wait()
 }
 
 // localURL là địa chỉ để tiến trình trên cùng máy gọi vào server đang nghe ở addr.

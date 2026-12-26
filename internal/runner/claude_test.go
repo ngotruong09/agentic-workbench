@@ -23,6 +23,10 @@ func TestMain(m *testing.M) {
 		fakeCrew(mode)
 		return
 	}
+	if mode := os.Getenv("FAKE_UV"); mode != "" {
+		fakeUV(mode)
+		return
+	}
 	os.Exit(m.Run())
 }
 

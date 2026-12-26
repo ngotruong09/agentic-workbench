@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"workbench/internal/runner"
 	"workbench/internal/store"
 )
 
@@ -139,15 +140,25 @@ func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew
 	return c, nil
 }
 
-// crewRuntime báo môi trường chạy cụm (Python và CrewAI) đã sẵn sàng chưa, để giao diện nhắc cách cài.
-func (s *server) crewRuntime() map[string]any {
-	if s.crewReady == nil {
-		return map[string]any{"ready": true, "message": ""}
+// crewRuntime báo môi trường chạy cụm (Python và CrewAI) đã sẵn sàng chưa, để giao diện nhắc cài và theo dõi lần cài.
+func (s *server) crewRuntime() runner.CrewStatus {
+	if s.crewEnv == nil {
+		return runner.CrewStatus{Ready: true}
 	}
-	if err := s.crewReady(); err != nil {
-		return map[string]any{"ready": false, "message": err.Error()}
+	return s.crewEnv.Status()
+}
+
+func (s *server) getCrewRuntime(*http.Request) (any, error) { return s.crewRuntime(), nil }
+
+// installCrewRuntime bắt đầu cài môi trường ở nền rồi trả về tình trạng; giao diện hỏi lại định kỳ để theo dõi.
+func (s *server) installCrewRuntime(*http.Request) (any, error) {
+	if s.crewEnv == nil {
+		return s.crewRuntime(), nil
 	}
-	return map[string]any{"ready": true, "message": ""}
+	if err := s.crewEnv.Install(); err != nil {
+		return nil, badRequest(err.Error())
+	}
+	return s.crewRuntime(), nil
 }
 
 func (s *server) listCrews(r *http.Request) (any, error) {

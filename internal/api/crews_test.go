@@ -10,15 +10,31 @@ import (
 	"testing/fstest"
 
 	"workbench/internal/engine"
+	"workbench/internal/runner"
 	"workbench/internal/store"
 )
 
 type crewList struct {
-	Crews   []store.Crew `json:"crews"`
-	Runtime struct {
-		Ready   bool   `json:"ready"`
-		Message string `json:"message"`
-	} `json:"runtime"`
+	Crews   []store.Crew      `json:"crews"`
+	Runtime runner.CrewStatus `json:"runtime"`
+}
+
+// fakeCrewEnv là môi trường chạy cụm chưa cài: bấm cài thì chuyển sang đang cài, bấm lần nữa thì bị từ chối.
+type fakeCrewEnv struct{ installing bool }
+
+func (f *fakeCrewEnv) Status() runner.CrewStatus {
+	if f.installing {
+		return runner.CrewStatus{Installing: true, Message: "Đang cài môi trường chạy cụm agent.", Log: "Resolved 3 packages"}
+	}
+	return runner.CrewStatus{Message: "Chưa cài môi trường chạy cụm agent. Chạy: uv sync", CanInstall: true}
+}
+
+func (f *fakeCrewEnv) Install() error {
+	if f.installing {
+		return errors.New("Đang cài môi trường rồi, hãy chờ lần cài này xong.")
+	}
+	f.installing = true
+	return nil
 }
 
 func crewBody(name string, providerID int64) map[string]any {
@@ -155,11 +171,26 @@ func TestCrewRuntimeStatusIsReported(t *testing.T) {
 	}
 	defer st.Close()
 	eng, _ := engine.New(st, t.TempDir(), nil)
-	srv := httptest.NewServer(New(st, eng, fstest.MapFS{}, func() error { return errors.New("Chưa cài môi trường chạy cụm agent. Chạy: uv sync") }, nil))
+	srv := httptest.NewServer(New(st, eng, fstest.MapFS{}, &fakeCrewEnv{}, nil))
 	defer srv.Close()
 	e := &env{t: t, srv: srv, st: st}
 	var list crewList
-	if code := e.call("GET", "/api/crews", nil, &list); code != 200 || list.Runtime.Ready || !strings.Contains(list.Runtime.Message, "uv sync") {
+	if code := e.call("GET", "/api/crews", nil, &list); code != 200 || list.Runtime.Ready || !list.Runtime.CanInstall || !strings.Contains(list.Runtime.Message, "uv sync") {
 		t.Fatalf("trạng thái môi trường: %d %+v", code, list.Runtime)
+	}
+
+	// Bấm cài: trả về ngay tình trạng đang cài, và các lần hỏi lại thấy cùng tình trạng đó kèm log.
+	var rt runner.CrewStatus
+	if code := e.call("POST", "/api/crews/runtime/install", nil, &rt); code != 200 || !rt.Installing || rt.Ready {
+		t.Fatalf("bắt đầu cài: %d %+v", code, rt)
+	}
+	rt = runner.CrewStatus{}
+	if code := e.call("GET", "/api/crews/runtime", nil, &rt); code != 200 || !rt.Installing || rt.Log == "" {
+		t.Fatalf("theo dõi lần cài: %d %+v", code, rt)
+	}
+	// Bấm lần nữa khi đang cài thì bị từ chối kèm lý do, không phải lỗi máy chủ.
+	var bad map[string]string
+	if code := e.call("POST", "/api/crews/runtime/install", nil, &bad); code != 400 || !strings.Contains(bad["error"], "Đang cài") {
+		t.Fatalf("cài hai lần: %d %v", code, bad)
 	}
 }
