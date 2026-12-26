@@ -35,8 +35,8 @@ function ProjectsSection() {
     <section className="card" aria-labelledby="projects-heading">
       <h3 id="projects-heading">Project</h3>
       <p className="muted small">
-        Mỗi project là một repo git trên máy này. Agent không sửa thẳng vào repo: mỗi task làm việc trong một worktree và nhánh riêng, bạn duyệt
-        diff rồi mới merge.
+        Mỗi project là một repo git trên máy này. Agent làm việc ngay trong thư mục đó, trên nhánh đang checkout, và không tự commit: bạn xem
+        thay đổi rồi tự commit. Mỗi project chỉ chạy một task một lúc; task khác của cùng project chờ trong hàng.
       </p>
       <ErrorText>{projects.error}</ErrorText>
       <ul className="list">
@@ -644,8 +644,8 @@ function LimitsSection() {
         <p className="muted small">
           Đang bật: Claude Code được cấp sẵn mọi tool nên không bị từ chối giữa chừng: lệnh shell (test, build, mọi lệnh khác), tra cứu web,
           agent con, hẹn giờ, và các tool đưa nội dung ra dịch vụ bên ngoài bằng tài khoản Claude của bạn. Lệnh shell chạy với quyền của bạn
-          trên máy này và không bị giới hạn trong worktree. Nội dung trang web là dữ liệu bên ngoài, có thể chứa chỉ dẫn gài sẵn. Tắt đi thì
-          agent chỉ đọc và sửa file trong worktree của task; tool khác sẽ bị từ chối.
+          trên máy này và không bị giới hạn trong thư mục dự án. Nội dung trang web là dữ liệu bên ngoài, có thể chứa chỉ dẫn gài sẵn. Tắt đi thì
+          agent chỉ đọc và sửa file trong thư mục dự án; tool khác sẽ bị từ chối.
         </p>
         <label className="check">
           <input
@@ -706,7 +706,7 @@ function LimitsSection() {
           Cho agent của provider chuẩn OpenAI chạy lệnh shell
         </label>
         <p className="muted small">
-          Đang tắt: agent chỉ có tool đọc, ghi, sửa và tìm kiếm file trong worktree. Bật lên thì có thêm tool run_command, chạy lệnh với quyền
+          Đang tắt: agent chỉ có tool đọc, ghi, sửa và tìm kiếm file trong thư mục dự án. Bật lên thì có thêm tool run_command, chạy lệnh với quyền
           của bạn trên máy này mà không hỏi lại. Cài đặt này không ảnh hưởng tới Claude Code.
         </p>
         <ErrorText>{action.error}</ErrorText>

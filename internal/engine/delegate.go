@@ -33,7 +33,7 @@ type callScope struct {
 	claude  bool            // cụm chạy bằng Claude Code: token còn dùng để chạy từng bước
 	model   string          // model mặc định của cụm
 	a2a     *runner.A2ASpec // token và các cụm được giao việc sang
-	mu      sync.Mutex      // mỗi lúc một cụm chỉ giao một việc: các cụm dùng chung worktree của task
+	mu      sync.Mutex      // mỗi lúc một cụm chỉ giao một việc: các cụm dùng chung thư mục làm việc của task
 }
 
 // SetA2AURL đặt địa chỉ gốc của các cụm trên chính server này (cụm id N nằm ở url/N). Gọi trước Start.
@@ -99,7 +99,7 @@ func (e *Engine) openScope(ctx context.Context, j *job, crew store.Crew, chain [
 	}
 }
 
-// Delegate chạy cụm crewID theo yêu cầu của cụm đang giữ token, trong cùng worktree và cùng lần chạy với bên gọi:
+// Delegate chạy cụm crewID theo yêu cầu của cụm đang giữ token, trong cùng thư mục làm việc và cùng lần chạy với bên gọi:
 // log và mức dùng token của cụm được gọi tính vào lần chạy đó, nên trần token vẫn có hiệu lực.
 func (e *Engine) Delegate(ctx context.Context, token string, crewID int64, message string) (string, error) {
 	e.mu.Lock()
@@ -235,7 +235,7 @@ type mcpConfigurer interface {
 	MCPConfig(a2a runner.A2ASpec) (path string, remove func(), err error)
 }
 
-// CrewClaude chạy một bước của cụm đang giữ token bằng Claude Code, trong worktree của task. Quyền và model lấy từ
+// CrewClaude chạy một bước của cụm đang giữ token bằng Claude Code, trong thư mục làm việc của task. Quyền và model lấy từ
 // định nghĩa của agent agentKey trong cụm, không lấy từ bên gọi. Log và mức dùng tính vào lần chạy của task.
 func (e *Engine) CrewClaude(ctx context.Context, token, agentKey, prompt string) (ClaudeTurn, error) {
 	e.mu.Lock()

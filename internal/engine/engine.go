@@ -3,8 +3,6 @@ package engine
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -50,11 +48,12 @@ type Engine struct {
 	tick    time.Duration
 	wake    chan struct{}
 	wg      sync.WaitGroup
-	gitMu   sync.Mutex // mỗi lúc chỉ một thao tác merge hoặc gỡ worktree
+	gitMu   sync.Mutex // mỗi lúc chỉ một thao tác merge hoặc gỡ worktree (task cũ còn worktree riêng)
 
 	mu     sync.Mutex
 	active map[int64]context.CancelCauseFunc // task đang chạy → hàm dừng
 	causes map[int64]string                  // lý do xếp hàng của task, dùng khi tạo lần chạy
+	direct map[int64]int64                   // project đang có task chạy ngay trong thư mục của nó → task đó
 	paused string
 	a2aURL string                // địa chỉ gốc các cụm trên server này; rỗng = cụm không gọi được nhau
 	llmURL string                // nơi tiến trình của cụm gọi về để chạy một bước bằng Claude Code
@@ -65,7 +64,7 @@ type Engine struct {
 	notify atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
 }
 
-// New tạo engine. dataDir là nơi đặt worktree của các task; runners ánh xạ loại provider sang cách chạy.
+// New tạo engine. dataDir là nơi đặt thư viện skill (và worktree của các task cũ); runners ánh xạ loại provider sang cách chạy.
 func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*Engine, error) {
 	abs, err := filepath.Abs(dataDir)
 	if err != nil {
@@ -77,6 +76,7 @@ func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*En
 		wake:   make(chan struct{}, 1),
 		active: map[int64]context.CancelCauseFunc{},
 		causes: map[int64]string{},
+		direct: map[int64]int64{},
 		scopes: map[string]*callScope{},
 		skills: &skills.Library{Dir: filepath.Join(abs, "skills")},
 		open:   openFolder,
@@ -211,6 +211,9 @@ func (e *Engine) dispatch(ctx context.Context) {
 		if blocked, err := e.Blocked(ctx, t); err != nil || len(blocked) > 0 {
 			continue
 		}
+		if e.projectBusy(t) {
+			continue // agent sửa ngay trong thư mục dự án, nên mỗi dự án chỉ chạy một task một lúc
+		}
 		if set.TaskTokenCap > 0 && t.Tokens >= set.TaskTokenCap {
 			msg := fmt.Sprintf("Task đã dùng %s token, chạm trần %s token cho một task. Nâng trần trong Cài đặt nếu muốn chạy tiếp.", Num(t.Tokens), Num(set.TaskTokenCap))
 			e.st.SetTaskStatus(ctx, t.ID, store.StatusFailed, msg)
@@ -219,6 +222,18 @@ func (e *Engine) dispatch(ctx context.Context) {
 		}
 		e.begin(ctx, t, set)
 	}
+}
+
+// projectBusy cho biết dự án của t đang có một task khác chạy ngay trong thư mục dự án. Task cũ còn worktree riêng thì
+// không vướng ai.
+func (e *Engine) projectBusy(t store.Task) bool {
+	if t.Worktree != "" || t.ProjectID == nil {
+		return false
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	_, busy := e.direct[*t.ProjectID]
+	return busy
 }
 
 // Blocked trả về id các task mà t phụ thuộc nhưng chưa hoàn tất.
@@ -317,6 +332,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	// Task có bước duyệt plan: cho tới khi bạn duyệt, mỗi lần chạy chỉ lập plan. Cụm agent đã có quy trình riêng nên không qua bước này.
 	opts := promptOpts{
 		planning: crew == nil && t.PlanFirst && !t.PlanApproved,
+		worktree: t.Worktree != "",
 		approved: cause == "plan",
 		skills:   e.skillNote(t, provider.Kind == store.KindClaudeCLI),
 	}
@@ -340,6 +356,9 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	runCtx, cancel := context.WithCancelCause(ctx)
 	e.mu.Lock()
 	e.active[t.ID] = cancel
+	if t.Worktree == "" {
+		e.direct[*t.ProjectID] = t.ID
+	}
 	e.mu.Unlock()
 	e.wg.Add(1)
 	go func() {
@@ -362,6 +381,11 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 func (e *Engine) release(taskID int64) {
 	e.mu.Lock()
 	delete(e.active, taskID)
+	for project, id := range e.direct {
+		if id == taskID {
+			delete(e.direct, project)
+		}
+	}
 	e.mu.Unlock()
 }
 
@@ -521,7 +545,7 @@ func (j *job) execute(ctx context.Context, p prompts) {
 
 func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	st := j.e.st
-	worktree, err := j.e.ensureWorktree(j.bg, j.task, j.project)
+	workdir, direct, err := j.e.workdir(j.bg, j.task, j.project)
 	if err != nil {
 		return runner.Result{}, err
 	}
@@ -539,7 +563,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	closeScope, claudeURL := func() {}, ""
 	if j.crew != nil {
 		byClaude := j.provider.Kind == store.KindClaudeCLI
-		a2a, closeScope = j.e.openScope(ctx, j, *j.crew, []int64{j.crew.ID}, worktree, byClaude, j.model)
+		a2a, closeScope = j.e.openScope(ctx, j, *j.crew, []int64{j.crew.ID}, workdir, byClaude, j.model)
 		if byClaude {
 			if claudeURL = j.e.crewClaudeURL(); claudeURL == "" || a2a == nil {
 				closeScope()
@@ -548,7 +572,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		}
 	}
 	req := runner.Request{
-		Workdir: worktree, Prompt: prompt, Model: j.model,
+		Workdir: workdir, Prompt: prompt, Model: j.model,
 		MaxTurns: j.set.MaxTurns, AllowCommands: j.set.AllowCommands, AllTools: j.set.ClaudeAllTools, Chrome: j.set.ClaudeChrome,
 		Crew: crewSpec(j.crew), A2A: a2a, CrewClaudeURL: claudeURL,
 		SessionID: sessionID, SessionData: sessionData,
@@ -578,9 +602,9 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 			}
 		}
 	}
-	removeSkills := j.installSkills(worktree)
+	removeSkills := j.installSkills(workdir)
 	res, err := j.runner.Run(ctx, req, j)
-	removeSkills() // trước khi commit, để skill không lọt vào kết quả của task
+	removeSkills() // ngay khi chạy xong, để skill không nằm lại trong dự án hay lọt vào kết quả của task
 	closeScope()
 	j.Usage(res.Usage)
 	res.Usage = j.total() // gồm cả phần của các cụm được giao việc
@@ -596,7 +620,14 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		j.Event(runner.EventSystem, "Không nối lại được phiên cũ. Lần chạy sau sẽ bắt đầu phiên mới từ đề bài.")
 	}
 
-	committed, cerr := gitx.CommitAll(j.bg, worktree, fmt.Sprintf("workbench: task #%d, lần chạy #%d", j.task.ID, j.run.ID))
+	if direct {
+		// Agent làm ngay trong thư mục dự án: workbench không commit, bạn tự xem thay đổi và commit.
+		if !j.planning {
+			j.Event(runner.EventSystem, "Thay đổi của lần chạy nằm ngay trong thư mục dự án, workbench không commit.")
+		}
+		return res, err
+	}
+	committed, cerr := gitx.CommitAll(j.bg, workdir, fmt.Sprintf("workbench: task #%d, lần chạy #%d", j.task.ID, j.run.ID))
 	switch {
 	case cerr != nil:
 		j.Event(runner.EventError, "Không commit được thay đổi trong worktree: "+cerr.Error())
@@ -626,31 +657,25 @@ func crewSpec(c *store.Crew) *runner.CrewSpec {
 	return spec
 }
 
-// ensureWorktree trả về thư mục làm việc riêng của task, tạo mới ở lần chạy đầu.
-func (e *Engine) ensureWorktree(ctx context.Context, t store.Task, project store.Project) (string, error) {
+// workdir trả về thư mục agent làm việc cho task và cho biết đó có phải chính thư mục dự án hay không. Mọi task chạy
+// ngay trong thư mục dự án, trên nhánh đang checkout; lần chạy đầu ghi lại commit lúc đó làm mốc xem thay đổi. Task tạo
+// từ bản workbench cũ đã có worktree riêng thì làm tiếp trong worktree đó cho tới khi được nhận hoặc bỏ.
+func (e *Engine) workdir(ctx context.Context, t store.Task, project store.Project) (string, bool, error) {
 	if t.Worktree != "" {
 		if info, err := os.Stat(t.Worktree); err == nil && info.IsDir() {
-			return t.Worktree, nil
+			return t.Worktree, false, nil
 		}
-		return "", errors.New("Thư mục làm việc của task không còn nữa. Hãy bỏ task này và tạo task mới.")
+		return "", false, errors.New("Thư mục làm việc của task không còn nữa. Hãy bỏ task này và tạo task mới.")
 	}
-	suffix := make([]byte, 3)
-	rand.Read(suffix)
-	branch := fmt.Sprintf("workbench/task-%d-%s", t.ID, hex.EncodeToString(suffix))
-	path := filepath.Join(e.dataDir, "worktrees", fmt.Sprintf("task-%d-%s", t.ID, hex.EncodeToString(suffix)))
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return "", err
+	if info, err := os.Stat(project.RepoPath); err != nil || !info.IsDir() {
+		return "", false, fmt.Errorf("Thư mục dự án %s không còn trên máy.", project.RepoPath)
 	}
-	e.gitMu.Lock()
-	base, err := gitx.AddWorktree(ctx, project.RepoPath, path, branch)
-	e.gitMu.Unlock()
-	if err != nil {
-		return "", fmt.Errorf("Không tạo được worktree cho task: %w", err)
+	if t.BaseSHA == "" {
+		if err := e.st.SetTaskWorktree(ctx, t.ID, "", "", gitx.Head(ctx, project.RepoPath)); err != nil {
+			return "", false, err
+		}
 	}
-	if err := e.st.SetTaskWorktree(ctx, t.ID, branch, path, base); err != nil {
-		return "", err
-	}
-	return path, nil
+	return project.RepoPath, true, nil
 }
 
 // ---------- Thao tác của người dùng ----------
@@ -725,8 +750,8 @@ func (e *Engine) Edit(ctx context.Context, taskID int64, f store.TaskFields) err
 		switch {
 		case t.Status == store.StatusDone || t.Status == store.StatusDiscarded:
 			return Error("Task đã đóng nên chỉ sửa được tiêu đề, độ ưu tiên và hạn chót.")
-		case t.Worktree != "" || (store.Automated(cur.Assignee) && (t.Status == store.StatusReview || t.Status == store.StatusWaiting)):
-			// Agent nối tiếp phiên cũ nên không đọc lại đề bài, và worktree gắn với project cũ.
+		case t.Worktree != "" || t.BaseSHA != "" || (store.Automated(cur.Assignee) && (t.Status == store.StatusReview || t.Status == store.StatusWaiting)):
+			// Agent nối tiếp phiên cũ nên không đọc lại đề bài, và phiên đó gắn với thư mục của project cũ.
 			return Error("Agent đã bắt đầu làm task này nên chỉ sửa được tiêu đề, độ ưu tiên và hạn chót. Muốn đổi yêu cầu thì viết bình luận; muốn đổi người nhận thì nhận hoặc bỏ kết quả trước.")
 		}
 	}
@@ -791,7 +816,7 @@ func (e *Engine) Delete(ctx context.Context, taskID int64) error {
 	if err != nil {
 		return err
 	}
-	if len(runs) > 0 || t.Worktree != "" {
+	if len(runs) > 0 || t.Worktree != "" || t.BaseSHA != "" {
 		return Error("Task đã có lần chạy nên không xóa được: số token nó đã dùng vẫn phải tính vào mức dùng. Hãy dùng Bỏ task.")
 	}
 	dependents, err := e.st.OpenDependents(ctx, taskID)
@@ -808,12 +833,15 @@ func (e *Engine) Delete(ctx context.Context, taskID int64) error {
 	return nil
 }
 
-// Diff là thay đổi của task so với thời điểm tách nhánh.
+// Diff là thay đổi của task. Task chạy ngay trong thư mục dự án (Direct): mọi thay đổi trong thư mục đó kể từ lần chạy
+// đầu của task, gồm cả phần chưa commit và phần người khác sửa trong lúc đó. Task cũ còn worktree riêng (HasWorktree):
+// phần đã commit trên nhánh của task so với lúc tách nhánh.
 type Diff struct {
 	gitx.Diff
+	Direct       bool   `json:"direct"`
 	HasWorktree  bool   `json:"hasWorktree"`
 	Branch       string `json:"branch"`
-	TargetBranch string `json:"targetBranch"` // nhánh đang checkout ở repo gốc, nơi kết quả sẽ được merge vào
+	TargetBranch string `json:"targetBranch"` // nhánh đang checkout ở thư mục dự án
 }
 
 func (e *Engine) Diff(ctx context.Context, taskID int64) (Diff, error) {
@@ -821,12 +849,19 @@ func (e *Engine) Diff(ctx context.Context, taskID int64) (Diff, error) {
 	if err != nil {
 		return Diff{}, err
 	}
-	if t.Worktree == "" || t.ProjectID == nil {
+	if (t.Worktree == "" && t.BaseSHA == "") || t.ProjectID == nil {
 		return Diff{}, nil
 	}
 	project, err := e.st.GetProject(ctx, *t.ProjectID)
 	if err != nil {
 		return Diff{}, err
+	}
+	if t.Worktree == "" {
+		d, err := gitx.DiffWorking(ctx, project.RepoPath, t.BaseSHA, 400_000)
+		if err != nil {
+			return Diff{}, Error("Không đọc được thay đổi trong thư mục dự án: " + err.Error())
+		}
+		return Diff{Diff: d, Direct: true, TargetBranch: gitx.CurrentBranch(ctx, project.RepoPath)}, nil
 	}
 	d, err := gitx.DiffSince(ctx, t.Worktree, t.BaseSHA, 400_000)
 	if err != nil {
@@ -835,7 +870,9 @@ func (e *Engine) Diff(ctx context.Context, taskID int64) (Diff, error) {
 	return Diff{Diff: d, HasWorktree: true, Branch: t.Branch, TargetBranch: gitx.CurrentBranch(ctx, project.RepoPath)}, nil
 }
 
-// Accept merge nhánh của task vào nhánh đang checkout ở repo gốc rồi dọn worktree.
+// Accept nhận kết quả của task. Agent làm ngay trong thư mục dự án nên thay đổi đã nằm sẵn ở đó: nhận kết quả chỉ đánh
+// dấu task xong, workbench không commit. Task cũ còn worktree riêng thì merge nhánh của task vào nhánh đang checkout ở
+// repo gốc rồi dọn worktree.
 func (e *Engine) Accept(ctx context.Context, taskID int64) error {
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
@@ -862,7 +899,7 @@ func (e *Engine) Accept(ctx context.Context, taskID int64) error {
 		e.cleanup(ctx, t, project)
 		e.log(ctx, "task.accepted", &taskID, fmt.Sprintf("Đã nhận kết quả: merge %s vào %s.", t.Branch, target))
 	} else {
-		e.log(ctx, "task.accepted", &taskID, "Đã nhận kết quả (không có thay đổi file).")
+		e.log(ctx, "task.accepted", &taskID, "Đã nhận kết quả. Thay đổi của agent (nếu có) nằm sẵn trong thư mục dự án, workbench không commit.")
 	}
 	if err := e.st.SetTaskStatus(ctx, taskID, store.StatusDone, ""); err != nil {
 		return err
@@ -871,7 +908,8 @@ func (e *Engine) Accept(ctx context.Context, taskID int64) error {
 	return nil
 }
 
-// Discard bỏ kết quả: xóa worktree và nhánh của task, repo gốc không bị đụng tới.
+// Discard bỏ task. Workbench không hoàn tác gì trong thư mục dự án: phần agent đã sửa ở đó nằm lẫn với việc của bạn, nên
+// bạn tự bỏ bằng git nếu muốn. Task cũ còn worktree riêng thì xóa worktree và nhánh của nó, repo gốc không bị đụng tới.
 func (e *Engine) Discard(ctx context.Context, taskID int64) error {
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
@@ -906,7 +944,14 @@ func (e *Engine) Discard(ctx context.Context, taskID int64) error {
 	if err := e.st.SetTaskStatus(ctx, taskID, store.StatusDiscarded, ""); err != nil {
 		return err
 	}
-	e.log(ctx, "task.discarded", &taskID, "Đã bỏ kết quả của task, repo gốc không thay đổi.")
+	switch {
+	case t.Worktree != "":
+		e.log(ctx, "task.discarded", &taskID, "Đã bỏ kết quả của task, repo gốc không thay đổi.")
+	case t.BaseSHA != "":
+		e.log(ctx, "task.discarded", &taskID, "Đã bỏ task. Phần agent đã sửa (nếu có) vẫn nằm trong thư mục dự án, workbench không hoàn tác.")
+	default:
+		e.log(ctx, "task.discarded", &taskID, "Đã bỏ task.")
+	}
 	return nil
 }
 

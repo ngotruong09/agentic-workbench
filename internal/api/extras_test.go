@@ -255,7 +255,7 @@ func TestMCPServersOverHTTP(t *testing.T) {
 
 func TestSkillsOverHTTP(t *testing.T) {
 	e := newEnv(t)
-	projectID, providerID, _ := e.seed()
+	projectID, providerID, repo := e.seed()
 	source := t.TempDir()
 	e.eng.Skills().Source = source
 	testutil.Write(t, filepath.Join(source, "bao-cao", "SKILL.md"), "---\nname: bao-cao\ndescription: Viết báo cáo tuần\n---\n\nDùng mẫu ba phần.\n")
@@ -325,8 +325,8 @@ func TestSkillsOverHTTP(t *testing.T) {
 		t.Fatalf("skill của task: %+v", task.Task)
 	}
 	d := e.waitStatus(task.ID, store.StatusReview)
-	if testutil.Exists(filepath.Join(d.Task.Worktree, ".claude")) {
-		t.Fatal("skill phải được gỡ khỏi worktree sau lần chạy")
+	if d.Task.Worktree != "" || testutil.Exists(filepath.Join(repo, ".claude")) {
+		t.Fatal("skill phải được gỡ khỏi thư mục dự án sau lần chạy")
 	}
 	if code := e.call("DELETE", "/api/skills/bao-cao", nil, nil); code != http.StatusOK {
 		t.Fatalf("xóa skill: HTTP %d", code)
@@ -358,15 +358,19 @@ func TestOpenFolderOverHTTP(t *testing.T) {
 	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/open", map[string]any{"worktree": true}, nil); code != http.StatusConflict {
 		t.Fatalf("mở worktree khi chưa chạy: HTTP %d", code)
 	}
+	// Agent làm ngay trong thư mục dự án: chạy xong task vẫn không có worktree riêng, thư mục của task là thư mục dự án.
 	e.call("POST", "/api/tasks/"+itoa(task.ID)+"/run", nil, nil)
-	d := e.waitStatus(task.ID, store.StatusReview)
-	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/open", map[string]any{"worktree": true}, &out); code != http.StatusOK || out.Path != d.Task.Worktree {
-		t.Fatalf("mở worktree: HTTP %d, %q", code, out.Path)
+	e.waitStatus(task.ID, store.StatusReview)
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/open", map[string]any{"worktree": true}, nil); code != http.StatusConflict {
+		t.Fatalf("mở worktree của task chạy trong thư mục dự án: HTTP %d", code)
+	}
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/open", map[string]any{"worktree": false}, &out); code != http.StatusOK || !sameDir(out.Path, repo) {
+		t.Fatalf("mở thư mục của task: HTTP %d, %q", code, out.Path)
 	}
 	if code := e.call("POST", "/api/projects/999/open", nil, nil); code != http.StatusNotFound {
 		t.Fatalf("mở project không có: HTTP %d", code)
 	}
-	if len(opened) != 2 || !sameDir(opened[0], repo) || opened[1] != d.Task.Worktree {
+	if len(opened) != 2 || !sameDir(opened[0], repo) || !sameDir(opened[1], repo) {
 		t.Fatalf("các thư mục đã mở: %v", opened)
 	}
 }

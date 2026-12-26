@@ -155,7 +155,7 @@ func TestPlanFirstWaitsForApproval(t *testing.T) {
 	if len(runs) != 3 || runs[2].Cause != "plan" {
 		t.Fatalf("các lần chạy: %+v", runs)
 	}
-	if !testutil.Exists(filepath.Join(done.Worktree, "api.go")) {
+	if done.Worktree != "" || !testutil.Exists(filepath.Join(f.project.RepoPath, "api.go")) {
 		t.Fatal("sau khi duyệt, agent phải ghi được file")
 	}
 }
@@ -231,13 +231,13 @@ func TestAgentQuestionWaitsForAnswer(t *testing.T) {
 	}
 }
 
-// Tự nhận kết quả: chạy xong là merge, nên task chạy sau nó bắt đầu được mà không cần bạn bấm.
+// Tự nhận kết quả: chạy xong là task xong luôn, nên task chạy sau nó bắt đầu được mà không cần bạn bấm.
 func TestAutoAcceptRunsAChainUnattended(t *testing.T) {
 	f := setup(t)
 	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
 		name := "một.txt"
 		if testutil.Exists(filepath.Join(req.Workdir, "một.txt")) {
-			name = "hai.txt" // task sau thấy kết quả của task trước trong worktree của nó
+			name = "hai.txt" // task sau thấy kết quả của task trước ngay trong thư mục dự án
 		}
 		return writes(name, "x\n", 10)(ctx, req, sink)
 	}
@@ -246,17 +246,17 @@ func TestAutoAcceptRunsAChainUnattended(t *testing.T) {
 	f.enqueue(second.ID)
 	f.enqueue(first.ID)
 	f.e.Tick(f.ctx)
-	done := f.waitFor(first.ID, store.StatusDone)
-	if done.Worktree != "" || !testutil.Exists(filepath.Join(f.repo, "một.txt")) {
-		t.Fatalf("kết quả phải được merge vào repo và worktree được dọn: %+v", done)
+	f.waitFor(first.ID, store.StatusDone)
+	if !testutil.Exists(filepath.Join(f.repo, "một.txt")) {
+		t.Fatal("kết quả của task trước phải nằm trong thư mục dự án")
 	}
 	f.e.Tick(f.ctx)
-	got := f.waitFor(second.ID, store.StatusReview)
-	if !testutil.Exists(filepath.Join(got.Worktree, "hai.txt")) {
+	f.waitFor(second.ID, store.StatusReview)
+	if !testutil.Exists(filepath.Join(f.repo, "hai.txt")) {
 		t.Fatal("task sau phải chạy trên code đã có kết quả của task trước")
 	}
 
-	// Không merge được thì task ở lại chờ duyệt kèm lý do, không mất kết quả.
+	// Task cũ còn worktree riêng: không merge được thì task ở lại chờ duyệt kèm lý do, không mất kết quả.
 	// Trong lúc agent làm, repo chính có thêm một commit đụng cùng file.
 	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
 		testutil.Write(t, filepath.Join(f.repo, "xung-dot.txt"), "của người\n")
@@ -265,6 +265,7 @@ func TestAutoAcceptRunsAChainUnattended(t *testing.T) {
 		return writes("xung-dot.txt", "của agent\n", 10)(ctx, req, sink)
 	}
 	clash := f.create(store.TaskFields{Title: "Sẽ xung đột", Assignee: store.AssigneeAgent, AutoAccept: true})
+	f.withWorktree(clash.ID)
 	f.enqueue(clash.ID)
 	f.e.Tick(f.ctx)
 	deadline := time.Now().Add(15 * time.Second)
@@ -354,10 +355,10 @@ func TestTaskSkillsAndMCPReachClaudeCode(t *testing.T) {
 	got := f.runToReview(task.ID)
 
 	if !strings.Contains(seen, "Bước 1: đọc code.") {
-		t.Fatalf("trong lúc chạy, skill phải nằm trong .claude/skills của worktree: %q", seen)
+		t.Fatalf("trong lúc chạy, skill phải nằm trong .claude/skills của thư mục dự án: %q", seen)
 	}
-	if testutil.Exists(filepath.Join(got.Worktree, ".claude")) {
-		t.Fatal("skill phải được gỡ khỏi worktree sau lần chạy")
+	if got.Worktree != "" || testutil.Exists(filepath.Join(f.project.RepoPath, ".claude")) {
+		t.Fatal("skill phải được gỡ khỏi thư mục dự án sau lần chạy")
 	}
 	if diff, _ := f.e.Diff(f.ctx, task.ID); strings.Contains(diff.Patch, "SKILL.md") || !strings.Contains(diff.Patch, "api.go") {
 		t.Fatalf("skill không được nằm trong kết quả của task:\n%s", diff.Stat)
@@ -407,12 +408,13 @@ func TestOpenFolders(t *testing.T) {
 		return nil
 	})
 	task := f.task("Việc")
-	refused(t, second(f.e.OpenTaskFolder(f.ctx, task.ID, true)), "chưa có thư mục làm việc")
+	refused(t, second(f.e.OpenTaskFolder(f.ctx, task.ID, true)), "không có thư mục làm việc riêng")
 	if path, err := f.e.OpenTaskFolder(f.ctx, task.ID, false); err != nil || path != f.project.RepoPath {
 		t.Fatalf("mở repo của task: %q %v", path, err)
 	}
-	got := f.runToReview(task.ID)
-	if path, err := f.e.OpenTaskFolder(f.ctx, task.ID, true); err != nil || path != got.Worktree {
+	// Task tạo từ bản workbench cũ còn worktree riêng thì mở được worktree đó.
+	got := f.withWorktree(f.task("Việc cũ").ID)
+	if path, err := f.e.OpenTaskFolder(f.ctx, got.ID, true); err != nil || path != got.Worktree {
 		t.Fatalf("mở worktree: %q %v", path, err)
 	}
 	if path, err := f.e.OpenProjectFolder(f.ctx, f.project.ID); err != nil || path != f.project.RepoPath {

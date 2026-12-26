@@ -46,7 +46,7 @@ export default function SkillsPage() {
         <h3 id="skills-heading">Skill đang có ({skills.data?.length ?? 0})</h3>
         <p className="muted small">
           Khi một task chọn skill, agent Claude Code nhận skill đó đúng dạng skill của Claude Code (thư mục có SKILL.md và các file đi kèm) trong
-          lúc chạy, rồi workbench gỡ ra trước khi commit. Agent của provider chuẩn OpenAI không có cơ chế skill nên nhận nội dung hướng dẫn ngay
+          lúc chạy, rồi workbench gỡ ra khi chạy xong. Agent của provider chuẩn OpenAI không có cơ chế skill nên nhận nội dung hướng dẫn ngay
           trong đề bài; file đi kèm của skill thì không dùng được.
         </p>
         <ErrorText>{skills.error}</ErrorText>

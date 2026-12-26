@@ -18,7 +18,7 @@ type OpenAI struct {
 	Retry  time.Duration
 }
 
-const systemPrompt = `You are a coding agent working unattended inside a git worktree. The current directory is the workspace root and every path you give to a tool is relative to it.
+const systemPrompt = `You are a coding agent working unattended inside the working directory of a git repository. The current directory is the workspace root and every path you give to a tool is relative to it.
 Inspect the code with the tools before changing it, make the changes the task asks for, and keep them focused on the task.
 You cannot ask the user questions while you work. When you are finished, stop calling tools and reply with a short summary of what you did and anything the user should check. Write that summary in the language the task was written in.`
 

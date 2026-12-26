@@ -94,7 +94,7 @@ func TestCrewsDelegateAlongAChainWithinOneRun(t *testing.T) {
 	})
 
 	task := f.crewTask("Phát triển API", crews["Dev-UAT"].ID)
-	review := f.runToReview(task.ID)
+	f.runToReview(task.ID)
 	if len(refusals) > 0 {
 		t.Fatalf("các lần giao việc phải bị từ chối: %v", refusals)
 	}
@@ -111,8 +111,8 @@ func TestCrewsDelegateAlongAChainWithinOneRun(t *testing.T) {
 	if last.A2A != nil {
 		t.Fatalf("cụm thứ %d của chuỗi không được giao việc tiếp: %+v", maxCrewDepth, last.A2A)
 	}
-	if mid.Prompt != "Hãy kiểm thử api.py" || last.Prompt != "Đưa lên UAT" || mid.Workdir != review.Worktree || last.Workdir != review.Worktree {
-		t.Fatalf("cụm được giao nhận đúng nội dung và làm trong worktree của task: %q %q %q %q", mid.Prompt, last.Prompt, mid.Workdir, last.Workdir)
+	if mid.Prompt != "Hãy kiểm thử api.py" || last.Prompt != "Đưa lên UAT" || mid.Workdir != f.project.RepoPath || last.Workdir != f.project.RepoPath {
+		t.Fatalf("cụm được giao nhận đúng nội dung và làm trong thư mục làm việc của task: %q %q %q %q", mid.Prompt, last.Prompt, mid.Workdir, last.Workdir)
 	}
 	if mid.Model != "m2" || mid.BaseURL != "https://hub/v1" || mid.APIKey != "khoa" || mid.Crew.Agents[0].Role != "Người làm Kiểm thử" {
 		t.Fatalf("cụm được giao chạy bằng provider và định nghĩa của chính nó: %+v", mid)
@@ -287,7 +287,7 @@ func TestCrewRunsEachStepWithClaudeCode(t *testing.T) {
 		return first.Text + " | " + second.Text, nil
 	})
 	task := f.crewTask("Phát triển API", crew.ID)
-	review := f.runToReview(task.ID)
+	f.runToReview(task.ID)
 	if len(refusals) > 0 {
 		t.Fatal(refusals)
 	}
@@ -300,7 +300,7 @@ func TestCrewRunsEachStepWithClaudeCode(t *testing.T) {
 		t.Fatalf("mỗi bước là một phiên Claude Code: %d phiên", f.fake.count())
 	}
 	coder, rev := f.fake.request(0), f.fake.request(1)
-	if coder.Prompt != "Bước 1: viết code" || coder.Workdir != review.Worktree || coder.Model != "sonnet" || coder.SessionID != "" || coder.MCPConfig != "" {
+	if coder.Prompt != "Bước 1: viết code" || coder.Workdir != f.project.RepoPath || coder.Model != "sonnet" || coder.SessionID != "" || coder.MCPConfig != "" {
 		t.Fatalf("phiên của agent thứ nhất: %+v", coder)
 	}
 	// Cài đặt mặc định cho Claude Code dùng mọi tool; agent chỉ có quyền đọc và ghi nên không có lệnh shell.

@@ -107,7 +107,7 @@ export function TaskDialog(props: {
 
   // Agent đã bắt đầu làm, hoặc task đã đóng: backend chỉ cho sửa các trường không đổi đề bài.
   const closed = task?.status === "done" || task?.status === "discarded";
-  const locked = task !== null && (task.worktree !== "" || closed || (isAuto && (task.status === "review" || task.status === "waiting")));
+  const locked = task !== null && (task.worktree !== "" || task.baseSha !== "" || closed || (isAuto && (task.status === "review" || task.status === "waiting")));
   const runsNow = isAuto && (task === null ? phase === "doing" : starting === true);
   const candidates = (props.openTasks ?? []).filter((t) => t.id !== task?.id);
   // Task đang chọn mà không còn mở (đã xong) vẫn hiện để bạn bỏ chọn được.
@@ -334,7 +334,7 @@ export function TaskDialog(props: {
                 <span>
                   Tự nhận kết quả khi chạy xong
                   <span className="small">
-                    Chạy xong thì merge luôn vào repo, không chờ bạn duyệt diff. Dùng cho chuỗi task chạy nối tiếp mà bạn không cần duyệt từng bước.
+                    Chạy xong thì task chuyển luôn sang Xong, không chờ bạn duyệt. Dùng cho chuỗi task chạy nối tiếp mà bạn không cần duyệt từng bước.
                   </span>
                 </span>
               </label>

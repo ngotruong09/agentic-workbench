@@ -100,13 +100,17 @@ func (s *session) card(ctx context.Context, t store.Task, note string) (string, 
 		hint = "Reply tin nhắn này để trả lời; agent sẽ chạy tiếp."
 	case t.Status == store.StatusReview:
 		row := []button{{Text: "✏️ Yêu cầu sửa", Data: taskData("cm", t.ID)}}
-		if t.Worktree != "" {
-			if d, err := b.eng.Diff(ctx, t.ID); err == nil && d.HasWorktree {
+		if t.Worktree != "" || t.BaseSHA != "" {
+			if d, err := b.eng.Diff(ctx, t.ID); err == nil && (d.HasWorktree || d.Direct) {
 				change := statLine(d.Stat)
 				if change == "" {
 					change = "không có file nào đổi"
 				}
-				sb.WriteString("\n\nThay đổi: " + change + ". Nhận kết quả sẽ merge vào nhánh " + d.TargetBranch + ".")
+				if d.Direct {
+					sb.WriteString("\n\nThay đổi trong thư mục dự án: " + change + ". Workbench không commit.")
+				} else {
+					sb.WriteString("\n\nThay đổi: " + change + ". Nhận kết quả sẽ merge vào nhánh " + d.TargetBranch + ".")
+				}
 			}
 			if details {
 				row = append(row, button{Text: "📄 Xem diff", Data: taskData("diff", t.ID)})

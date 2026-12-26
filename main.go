@@ -23,7 +23,7 @@ import (
 
 func main() {
 	addr := flag.String("addr", envOr("WORKBENCH_ADDR", "127.0.0.1:7900"), "địa chỉ nghe (API chỉ nhận request tới localhost)")
-	dbPath := flag.String("db", envOr("WORKBENCH_DB", filepath.Join("data", "workbench.db")), "đường dẫn file SQLite; worktree của các task nằm cạnh file này")
+	dbPath := flag.String("db", envOr("WORKBENCH_DB", filepath.Join("data", "workbench.db")), "đường dẫn file SQLite; thư viện skill nằm cạnh file này")
 	claudeBin := flag.String("claude", envOr("WORKBENCH_CLAUDE", "claude"), "lệnh chạy Claude Code")
 	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", "crew"), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI)")
 	flag.Parse()

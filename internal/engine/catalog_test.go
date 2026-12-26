@@ -108,7 +108,7 @@ func TestEditAndDeleteRules(t *testing.T) {
 	if err := f.e.Edit(f.ctx, task.ID, rename); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := f.st.GetTask(f.ctx, task.ID); got.Title != "Tên khác" || got.Priority != store.PriorityLow || got.Status != store.StatusReview || got.Worktree == "" {
+	if got, _ := f.st.GetTask(f.ctx, task.ID); got.Title != "Tên khác" || got.Priority != store.PriorityLow || got.Status != store.StatusReview || got.BaseSHA == "" {
 		t.Fatalf("sửa tiêu đề khi chờ duyệt: %+v", got)
 	}
 	refused(t, f.e.Delete(f.ctx, task.ID), "đã có lần chạy")

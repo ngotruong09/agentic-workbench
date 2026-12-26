@@ -3,12 +3,14 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"workbench/internal/gitx"
 	"workbench/internal/runner"
 	"workbench/internal/store"
 	"workbench/internal/testutil"
@@ -41,7 +43,7 @@ func (f *fakeRunner) count() int {
 	return len(f.requests)
 }
 
-// writes trả về hành vi agent: ghi một file vào worktree rồi báo đã dùng tokens token.
+// writes trả về hành vi agent: ghi một file vào thư mục làm việc rồi báo đã dùng tokens token.
 func writes(name, content string, tokens int64) func(context.Context, runner.Request, runner.Sink) (runner.Result, error) {
 	return func(_ context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
 		if err := writeFile(filepath.Join(req.Workdir, name), content); err != nil {
@@ -112,6 +114,21 @@ func (f *fixture) task(title string, deps ...int64) store.Task {
 	return task
 }
 
+// withWorktree biến task thành task tạo từ bản workbench cũ: đã có worktree và nhánh riêng tách từ HEAD của repo.
+func (f *fixture) withWorktree(id int64) store.Task {
+	f.t.Helper()
+	branch := fmt.Sprintf("workbench/task-%d-old", id)
+	path := filepath.Join(f.t.TempDir(), "wt")
+	base, err := gitx.AddWorktree(f.ctx, f.repo, path, branch)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := f.st.SetTaskWorktree(f.ctx, id, branch, path, base); err != nil {
+		f.t.Fatal(err)
+	}
+	return mustTask(f, id)
+}
+
 func (f *fixture) enqueue(id int64) {
 	f.t.Helper()
 	if err := f.e.Enqueue(f.ctx, id, "manual"); err != nil {
@@ -161,11 +178,12 @@ func TestRunReviewAcceptLifecycle(t *testing.T) {
 	if _, err := f.st.AddComment(f.ctx, task.ID, store.AuthorUser, "nhớ dùng tiếng Việt", nil); err != nil {
 		t.Fatal(err)
 	}
+	head := testutil.Git(t, f.repo, "rev-parse", "HEAD")
 	done := f.runToReview(task.ID)
 
-	// Agent làm việc trong worktree riêng, repo gốc chưa đổi.
+	// Agent làm việc ngay trong thư mục dự án: không worktree, không nhánh riêng; mốc so sánh là commit lúc bắt đầu.
 	req := f.fake.request(0)
-	if req.Workdir != done.Worktree || !strings.HasPrefix(done.Branch, "workbench/task-") || req.Model != "haiku" {
+	if req.Workdir != f.project.RepoPath || done.Worktree != "" || done.Branch != "" || done.BaseSHA != head || req.Model != "haiku" {
 		t.Fatalf("request: %+v, task: %+v", req, done)
 	}
 	if req.Prompt != "Viết file\n\nđề bài\n\nGhi chú bổ sung của người giao việc:\n- nhớ dùng tiếng Việt"+promptFooter {
@@ -174,8 +192,12 @@ func TestRunReviewAcceptLifecycle(t *testing.T) {
 	if req.AllowCommands || !req.AllTools || req.Chrome || req.MaxTurns != store.DefaultSettings().MaxTurns {
 		t.Fatalf("cài đặt mặc định: Claude Code được cấp mọi tool nhưng không điều khiển Chrome, provider chuẩn OpenAI không có tool chạy lệnh: %+v", req)
 	}
-	if testutil.Exists(filepath.Join(f.repo, "out.txt")) {
-		t.Fatal("repo gốc đã bị đổi trước khi duyệt")
+	// File agent ghi nằm ngay trong dự án và workbench không commit.
+	if got := testutil.Read(t, filepath.Join(f.repo, "out.txt")); got != "kết quả\n" {
+		t.Fatalf("file trong thư mục dự án: %q", got)
+	}
+	if testutil.Git(t, f.repo, "rev-parse", "HEAD") != head || !strings.Contains(testutil.Git(t, f.repo, "status", "--porcelain"), "?? out.txt") {
+		t.Fatal("workbench không được commit thay đổi của agent")
 	}
 
 	// Trần chỉ tính token mới (100), không tính 9 triệu token đọc từ cache.
@@ -196,22 +218,19 @@ func TestRunReviewAcceptLifecycle(t *testing.T) {
 	}
 
 	diff, err := f.e.Diff(f.ctx, task.ID)
-	if err != nil || !diff.HasWorktree || !strings.Contains(diff.Patch, "+kết quả") || diff.TargetBranch != "main" {
+	if err != nil || !diff.Direct || diff.HasWorktree || !strings.Contains(diff.Patch, "+kết quả") || !strings.Contains(diff.Stat, "out.txt | file mới") || diff.TargetBranch != "main" {
 		t.Fatalf("diff: %+v %v", diff, err)
 	}
 
 	if err := f.e.Accept(f.ctx, task.ID); err != nil {
 		t.Fatalf("Accept: %v", err)
 	}
+	// Nhận kết quả chỉ đánh dấu task xong: file vẫn ở đó, vẫn chưa commit.
 	if got := testutil.Read(t, filepath.Join(f.repo, "out.txt")); got != "kết quả\n" {
-		t.Fatalf("file trong repo gốc sau khi nhận: %q", got)
+		t.Fatalf("file trong thư mục dự án sau khi nhận: %q", got)
 	}
-	after, _ := f.st.GetTask(f.ctx, task.ID)
-	if after.Status != store.StatusDone || after.Worktree != "" || testutil.Exists(done.Worktree) {
-		t.Fatalf("sau Accept: %+v", after)
-	}
-	if out := testutil.Git(t, f.repo, "branch", "--list", "workbench/*"); out != "" {
-		t.Fatalf("nhánh của task chưa được dọn: %s", out)
+	if f.status(task.ID) != store.StatusDone || testutil.Git(t, f.repo, "rev-parse", "HEAD") != head {
+		t.Fatalf("sau Accept: %s", f.status(task.ID))
 	}
 	if err := f.e.Accept(f.ctx, task.ID); err == nil {
 		t.Fatal("Accept lần hai phải bị từ chối")
@@ -246,7 +265,7 @@ func TestCommentResumesSameSessionWithOnlyNewComments(t *testing.T) {
 	}
 	diff, _ := f.e.Diff(f.ctx, task.ID)
 	if !strings.Contains(diff.Patch, "+bản hai") || strings.Contains(diff.Patch, "+kết quả") {
-		t.Fatalf("diff phải là tổng thay đổi so với lúc tách nhánh: %s", diff.Patch)
+		t.Fatalf("diff phải là tổng thay đổi so với lúc task bắt đầu: %s", diff.Patch)
 	}
 
 	// Chạy lại mà không có bình luận mới: nhắc agent làm tiếp.
@@ -278,9 +297,9 @@ func TestDependentTaskWaitsUntilDependencyIsAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
-		// B tách nhánh sau khi A được merge nên phải thấy file của A.
+		// B chạy sau khi A được nhận, trong cùng thư mục dự án, nên phải thấy file của A.
 		if !testutil.Exists(filepath.Join(req.Workdir, "a.txt")) {
-			return runner.Result{}, errors.New("worktree của B không có file của A")
+			return runner.Result{}, errors.New("thư mục làm việc của B không có file của A")
 		}
 		return writes("b.txt", "B\n", 10)(ctx, req, sink)
 	}
@@ -425,32 +444,115 @@ func TestRerunRightAfterFinishCanStillBeCanceled(t *testing.T) {
 	}
 }
 
-func TestDiscardRemovesWorktreeAndLeavesRepoAlone(t *testing.T) {
+// Bỏ task: workbench không hoàn tác gì trong thư mục dự án.
+func TestDiscardLeavesProjectFolderAlone(t *testing.T) {
 	f := setup(t)
 	task := f.task("bỏ đi")
-	done := f.runToReview(task.ID)
+	f.runToReview(task.ID)
 	head := testutil.Git(t, f.repo, "rev-parse", "HEAD")
 
 	if err := f.e.Discard(f.ctx, task.ID); err != nil {
 		t.Fatalf("Discard: %v", err)
 	}
-	if f.status(task.ID) != store.StatusDiscarded || testutil.Exists(done.Worktree) {
-		t.Fatalf("sau Discard: %s, worktree còn=%v", f.status(task.ID), testutil.Exists(done.Worktree))
+	if f.status(task.ID) != store.StatusDiscarded {
+		t.Fatalf("sau Discard: %s", f.status(task.ID))
 	}
-	if got := testutil.Git(t, f.repo, "rev-parse", "HEAD"); got != head || testutil.Exists(filepath.Join(f.repo, "out.txt")) {
-		t.Fatal("repo gốc bị đổi sau khi bỏ kết quả")
-	}
-	if out := testutil.Git(t, f.repo, "branch", "--list", "workbench/*"); out != "" {
-		t.Fatalf("nhánh chưa được xóa: %s", out)
+	if got := testutil.Git(t, f.repo, "rev-parse", "HEAD"); got != head || testutil.Read(t, filepath.Join(f.repo, "out.txt")) != "kết quả\n" {
+		t.Fatal("bỏ task không được đụng vào thư mục dự án")
 	}
 	if err := f.e.Enqueue(f.ctx, task.ID, "manual"); err == nil {
 		t.Fatal("task đã bỏ không được chạy lại")
 	}
 }
 
+// Agent sửa ngay trong thư mục dự án nên mỗi dự án chỉ chạy một task một lúc; dự án khác vẫn chạy song song.
+func TestOneTaskPerProjectAtATime(t *testing.T) {
+	f := setup(t)
+	set := store.DefaultSettings()
+	set.MaxConcurrency = 3
+	f.st.SaveSettings(f.ctx, set)
+	other, err := f.st.CreateProject(f.ctx, "khác", testutil.NewRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, second := f.task("một"), f.task("hai")
+	elsewhere, err := f.st.CreateTask(f.ctx, store.NewTask{TaskFields: store.TaskFields{Title: "dự án khác", Assignee: store.AssigneeAgent, ProjectID: other.ID, ProviderID: f.provider.ID, Model: "haiku"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := f.withWorktree(f.task("còn worktree riêng").ID)
+	f.fake.fn = blocks(1)
+	for _, id := range []int64{first.ID, second.ID, elsewhere.ID} {
+		f.enqueue(id)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(first.ID, store.StatusRunning)
+	f.waitFor(elsewhere.ID, store.StatusRunning)
+	f.e.Tick(f.ctx)
+	if f.status(second.ID) != store.StatusQueued {
+		t.Fatalf("task thứ hai của cùng dự án phải chờ, nhận %s", f.status(second.ID))
+	}
+	// Task cũ làm trong worktree riêng nên không vướng task đang chạy trong thư mục dự án.
+	f.enqueue(old.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(old.ID, store.StatusRunning)
+
+	if err := f.e.Cancel(f.ctx, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.waitFor(first.ID, store.StatusCanceled)
+	f.e.Tick(f.ctx)
+	f.waitFor(second.ID, store.StatusRunning)
+}
+
+// Task tạo từ bản workbench cũ đã có worktree riêng: vẫn chạy trong worktree đó, được commit, merge khi nhận, dọn khi bỏ.
+func TestTaskWithOldWorktreeKeepsItsFlow(t *testing.T) {
+	f := setup(t)
+	task := f.task("Việc cũ")
+	old := f.withWorktree(task.ID)
+	f.runToReview(task.ID)
+	req := f.fake.request(0)
+	if req.Workdir != old.Worktree || !strings.HasSuffix(req.Prompt, worktreeFooter) || testutil.Exists(filepath.Join(f.repo, "out.txt")) {
+		t.Fatalf("task cũ phải làm trong worktree của nó, repo gốc chưa đổi: %+v", req)
+	}
+	diff, err := f.e.Diff(f.ctx, task.ID)
+	if err != nil || !diff.HasWorktree || diff.Direct || !strings.Contains(diff.Patch, "+kết quả") || diff.TargetBranch != "main" {
+		t.Fatalf("diff: %+v %v", diff, err)
+	}
+	if err := f.e.Accept(f.ctx, task.ID); err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	if got := testutil.Read(t, filepath.Join(f.repo, "out.txt")); got != "kết quả\n" {
+		t.Fatalf("file trong repo gốc sau khi nhận: %q", got)
+	}
+	after := mustTask(f, task.ID)
+	if after.Status != store.StatusDone || after.Worktree != "" || testutil.Exists(old.Worktree) {
+		t.Fatalf("sau Accept: %+v", after)
+	}
+
+	dropped := f.task("Việc cũ bị bỏ")
+	gone := f.withWorktree(dropped.ID)
+	f.fake.fn = writes("khac.txt", "x\n", 1)
+	f.runToReview(dropped.ID)
+	head := testutil.Git(t, f.repo, "rev-parse", "HEAD")
+	if err := f.e.Discard(f.ctx, dropped.ID); err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	if f.status(dropped.ID) != store.StatusDiscarded || testutil.Exists(gone.Worktree) {
+		t.Fatalf("sau Discard: %s, worktree còn=%v", f.status(dropped.ID), testutil.Exists(gone.Worktree))
+	}
+	if got := testutil.Git(t, f.repo, "rev-parse", "HEAD"); got != head || testutil.Exists(filepath.Join(f.repo, "khac.txt")) {
+		t.Fatal("repo gốc bị đổi sau khi bỏ kết quả")
+	}
+	if out := testutil.Git(t, f.repo, "branch", "--list", "workbench/*"); out != "" {
+		t.Fatalf("nhánh của task chưa được dọn: %s", out)
+	}
+}
+
 func TestAcceptConflictKeepsTaskInReview(t *testing.T) {
 	f := setup(t)
 	task := f.task("đụng README")
+	f.withWorktree(task.ID) // chỉ task cũ còn worktree riêng mới có bước merge
 	f.fake.fn = writes("README.md", "# agent\n", 10)
 	f.runToReview(task.ID)
 	testutil.Write(t, filepath.Join(f.repo, "README.md"), "# người\n")
@@ -480,12 +582,12 @@ func TestFailedRunKeepsWorkAndCanRetry(t *testing.T) {
 		t.Fatalf("lỗi của task: %q", failed.Error)
 	}
 	if diff, _ := f.e.Diff(f.ctx, task.ID); !strings.Contains(diff.Patch, "+dở") {
-		t.Fatalf("phần đã làm phải được commit lại: %+v", diff)
+		t.Fatalf("phần đã làm phải còn trong thư mục dự án: %+v", diff)
 	}
 	f.fake.fn = writes("out.txt", "xong\n", 10)
 	f.runToReview(task.ID)
-	if got := f.fake.request(1); got.SessionID != "phiên-lỗi" || got.Workdir != failed.Worktree {
-		t.Fatalf("chạy lại phải nối phiên và dùng lại worktree: %+v", got)
+	if got := f.fake.request(1); got.SessionID != "phiên-lỗi" || got.Workdir != f.project.RepoPath || failed.BaseSHA == "" {
+		t.Fatalf("chạy lại phải nối phiên trong cùng thư mục dự án: %+v", got)
 	}
 }
 

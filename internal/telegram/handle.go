@@ -21,7 +21,7 @@ const helpText = `Workbench báo ở đây khi một task cần bạn, và nhậ
 /run 12 — cho agent chạy hoặc chạy tiếp
 /stop 12 — dừng agent, hoặc rút khỏi hàng chờ
 /approve 12 — duyệt plan
-/accept 12 — nhận kết quả (merge vào repo, có hỏi lại)
+/accept 12 — nhận kết quả (có hỏi lại)
 /discard 12 — bỏ task (có hỏi lại)
 /diff 12 — xem thay đổi của task
 /c 12 nội dung — gửi bình luận cho task
@@ -334,7 +334,14 @@ func (s *session) taskAction(ctx context.Context, act string, id, bind int64) re
 			}
 			confirm = "⚠️ Xác nhận merge vào " + d.TargetBranch
 		} else {
-			text += "\nTask không có thay đổi file nào; nhận kết quả chỉ đánh dấu task đã xong."
+			text += "\nAgent làm ngay trong thư mục dự án nên thay đổi đã nằm sẵn ở đó, workbench không commit. Nhận kết quả chỉ đánh dấu task đã xong."
+			if err == nil && d.Direct {
+				if stat := strings.TrimSpace(d.Stat); stat != "" && b.config().Details {
+					text += "\n\n" + clip(stat, partLimit/2)
+				} else if line := statLine(d.Stat); line != "" {
+					text += "\nThay đổi: " + line + "."
+				}
+			}
 		}
 		s.sayTask(ctx, id, text, keyboard{
 			{{Text: confirm, Data: boundData("accok", id, s.latestRun(ctx, id))}},
@@ -352,7 +359,11 @@ func (s *session) taskAction(ctx context.Context, act string, id, bind int64) re
 		if !store.Automated(t.Assignee) {
 			return fail(engine.Error("Chỉ bỏ được task giao cho agent hoặc cụm agent."))
 		}
-		s.sayTask(ctx, id, head(t)+"\nBỏ task này? Worktree và nhánh của task bị xóa, phần agent đã làm sẽ mất. Repo gốc không thay đổi.", keyboard{
+		ask := "\nBỏ task này? Workbench không hoàn tác gì: phần agent đã sửa (nếu có) vẫn nằm trong thư mục dự án."
+		if t.Worktree != "" {
+			ask = "\nBỏ task này? Worktree và nhánh của task bị xóa, phần agent đã làm sẽ mất. Repo gốc không thay đổi."
+		}
+		s.sayTask(ctx, id, head(t)+ask, keyboard{
 			{{Text: "⚠️ Xác nhận bỏ", Data: taskData("disok", id)}},
 			{{Text: "Thôi", Data: taskData("x", id)}},
 		})
@@ -362,7 +373,7 @@ func (s *session) taskAction(ctx context.Context, act string, id, bind int64) re
 		if err := b.eng.Discard(ctx, id); err != nil {
 			return fail(err)
 		}
-		return done("Đã bỏ task", "bỏ task", "Đã bỏ task. Repo gốc không thay đổi.")
+		return done("Đã bỏ task", "bỏ task", "Đã bỏ task.")
 
 	case "x":
 		return result{toast: "Đã thôi", strip: true}
@@ -401,16 +412,20 @@ func (s *session) sendDiff(ctx context.Context, t store.Task) result {
 		s.say(ctx, head(t)+"\n"+err.Error())
 		return result{toast: "Không đọc được diff"}
 	}
-	if !d.HasWorktree {
-		s.say(ctx, head(t)+"\nTask chưa có thay đổi nào để xem: agent chưa chạy, hoặc kết quả đã được nhận hay bỏ.")
+	if !d.HasWorktree && !d.Direct {
+		s.say(ctx, head(t)+"\nTask chưa có thay đổi nào để xem: agent chưa chạy lần nào.")
 		return result{toast: "Chưa có thay đổi"}
 	}
 	stat := strings.TrimSpace(d.Stat)
 	if stat == "" {
-		s.say(ctx, head(t)+"\nAgent chưa thay đổi file nào so với lúc tách nhánh.")
+		s.say(ctx, head(t)+"\nChưa có file nào thay đổi kể từ khi task bắt đầu.")
 		return result{toast: "Không có thay đổi"}
 	}
-	s.sayTask(ctx, t.ID, fmt.Sprintf("%s\nThay đổi so với lúc tách nhánh (sẽ merge vào %s):\n\n%s", head(t), d.TargetBranch, stat), nil)
+	if d.Direct {
+		s.sayTask(ctx, t.ID, fmt.Sprintf("%s\nThay đổi trong thư mục dự án kể từ khi task bắt đầu (nhánh %s, chưa commit):\n\n%s", head(t), d.TargetBranch, stat), nil)
+	} else {
+		s.sayTask(ctx, t.ID, fmt.Sprintf("%s\nThay đổi so với lúc tách nhánh (sẽ merge vào %s):\n\n%s", head(t), d.TargetBranch, stat), nil)
+	}
 	if d.Patch != "" {
 		caption := fmt.Sprintf("#%d diff đầy đủ", t.ID)
 		if d.Truncated {

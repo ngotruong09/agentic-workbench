@@ -202,7 +202,7 @@ func TestTaskFlowOverHTTP(t *testing.T) {
 
 	var diff engine.Diff
 	e.call("GET", "/api/tasks/"+itoa(task.ID)+"/diff", nil, &diff)
-	if !diff.HasWorktree || !strings.Contains(diff.Patch, "+kết quả") {
+	if !diff.Direct || diff.HasWorktree || !strings.Contains(diff.Patch, "+kết quả") {
 		t.Fatalf("diff: %+v", diff)
 	}
 
@@ -228,7 +228,7 @@ func TestTaskFlowOverHTTP(t *testing.T) {
 		t.Fatalf("accept: HTTP %d %+v", code, d.Task)
 	}
 	if !testutil.Exists(filepath.Join(repo, "out.txt")) {
-		t.Fatal("kết quả chưa vào repo gốc")
+		t.Fatal("kết quả phải nằm trong thư mục dự án")
 	}
 	var errBody map[string]string
 	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/accept", nil, &errBody); code != http.StatusConflict || errBody["error"] == "" {

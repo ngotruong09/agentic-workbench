@@ -145,7 +145,7 @@ func TestCrewsTalkOverA2AEndToEnd(t *testing.T) {
 	}
 
 	e := newEnvWith(t, crewRunner)
-	projectID, _, _ := e.seed()
+	projectID, _, repo := e.seed()
 	var hub store.Provider
 	if code := e.call("POST", "/api/providers", map[string]any{"name": "llm giả", "baseUrl": "http://" + llmAddr + "/v1", "apiKey": "khoa-gia", "models": []string{"fake"}}, &hub); code != http.StatusCreated {
 		t.Fatalf("tạo provider: HTTP %d", code)
@@ -219,8 +219,8 @@ func TestCrewsTalkOverA2AEndToEnd(t *testing.T) {
 		t.Fatalf("kết quả: %+v", d.Comments)
 	}
 	for name, want := range map[string]string{"api.py": "print(1)\n", "TEST.md": "đạt\n"} {
-		if got := testutil.Read(t, filepath.Join(d.Task.Worktree, name)); got != want {
-			t.Fatalf("%s trong worktree của task: %q", name, got)
+		if got := testutil.Read(t, filepath.Join(repo, name)); got != want {
+			t.Fatalf("%s trong thư mục dự án: %q", name, got)
 		}
 	}
 }
@@ -237,7 +237,7 @@ func TestCrewRunsOnClaudeCodeEndToEnd(t *testing.T) {
 		t.Skip("chưa cài môi trường chạy cụm agent: " + err.Error())
 	}
 	e := newEnvWith(t, crewRunner)
-	projectID, claudeID, _ := e.seed()
+	projectID, claudeID, repo := e.seed()
 
 	// Địa chỉ chạy một bước chỉ dành cho cụm đang chạy.
 	for _, token := range []string{"", "token-tu-nghi"} {
@@ -306,7 +306,7 @@ func TestCrewRunsOnClaudeCodeEndToEnd(t *testing.T) {
 	if len(d.Comments) != 1 || d.Comments[0].Body != "— Bước 1 · Lập trình viên —\nXong.\n\n— Bước 2 · Người review —\nXong." {
 		t.Fatalf("kết quả: %+v", d.Comments)
 	}
-	if got := testutil.Read(t, filepath.Join(d.Task.Worktree, "out.txt")); got != "kết quả\n" {
-		t.Fatalf("file do Claude Code ghi trong worktree của task: %q", got)
+	if got := testutil.Read(t, filepath.Join(repo, "out.txt")); got != "kết quả\n" {
+		t.Fatalf("file do Claude Code ghi trong thư mục dự án: %q", got)
 	}
 }

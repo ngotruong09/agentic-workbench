@@ -231,7 +231,7 @@ export default function TaskDetailPage({ id }: { id: number }) {
         <CommentBox task={task} onDone={(d) => detail.setData(d)} />
       </section>
 
-      {task.worktree && <DiffSection taskId={task.id} version={`${runs.length}:${latestRun?.status}`} />}
+      {(task.worktree || task.baseSha) && <DiffSection taskId={task.id} version={`${runs.length}:${latestRun?.status}`} />}
 
       {(byAgent || runs.length > 0) && (
         <section aria-labelledby="runs-heading">
@@ -338,11 +338,12 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
       {label}
     </button>
   );
+  // Task chạy ngay trong thư mục dự án: bỏ task không hoàn tác gì ở đó. Task cũ còn worktree riêng thì worktree bị xóa.
   const discard = (label: string) => (
     <ConfirmButton
       className="ghost"
       label={label}
-      confirmLabel="Xóa worktree và nhánh của task"
+      confirmLabel={task.worktree ? "Xóa worktree và nhánh của task" : "Bỏ task, giữ nguyên thư mục dự án"}
       disabled={busy}
       onConfirm={() => act(() => api.discardTask(id))}
     />
@@ -372,11 +373,11 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
         <>
           <ConfirmButton
             label="Nhận kết quả"
-            confirmLabel="Merge vào repo gốc"
+            confirmLabel={task.worktree ? "Merge vào repo gốc" : "Đánh dấu task đã xong"}
             disabled={busy}
             onConfirm={() => act(() => api.acceptTask(id))}
           />
-          {discard("Bỏ kết quả")}
+          {discard(task.worktree ? "Bỏ kết quả" : "Bỏ task")}
         </>
       );
     case "waiting":
@@ -403,7 +404,7 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
   }
 }
 
-/** Nút mở thư mục của task bằng trình quản lý file của máy: repo của project hoặc worktree nơi agent ghi file. */
+/** Nút mở thư mục của task bằng trình quản lý file của máy: thư mục dự án, hoặc worktree riêng mà task cũ còn giữ. */
 function OpenFolder({ taskId, worktree, label }: { taskId: number; worktree: boolean; label: string }) {
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
@@ -492,13 +493,20 @@ function DiffSection({ taskId, version }: { taskId: number; version: string }) {
     <section aria-labelledby="diff-heading">
       <h3 id="diff-heading">Thay đổi</h3>
       <ErrorText>{error}</ErrorText>
-      {diff?.hasWorktree && (
+      {diff && (diff.direct || diff.hasWorktree) && (
         <>
-          <p className="muted small">
-            Nhánh {diff.branch}; khi nhận kết quả sẽ merge vào nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong> của repo gốc.
-          </p>
-          {diff.patch === "" ? (
-            <p className="muted">Chưa có thay đổi nào được commit.</p>
+          {diff.direct ? (
+            <p className="muted small">
+              Mọi thay đổi trong thư mục dự án (nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong>) kể từ lần chạy đầu của task,
+              gồm cả phần chưa commit và phần bạn tự sửa trong lúc đó. Workbench không commit: bạn xem rồi tự commit.
+            </p>
+          ) : (
+            <p className="muted small">
+              Nhánh {diff.branch}; khi nhận kết quả sẽ merge vào nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong> của repo gốc.
+            </p>
+          )}
+          {diff.patch === "" && diff.stat === "" ? (
+            <p className="muted">{diff.direct ? "Chưa có file nào thay đổi." : "Chưa có thay đổi nào được commit."}</p>
           ) : (
             <>
               <pre className="stat">{diff.stat}</pre>
@@ -509,7 +517,7 @@ function DiffSection({ taskId, version }: { taskId: number; version: string }) {
                   </span>
                 ))}
               </pre>
-              {diff.truncated && <p className="muted small">Diff quá dài nên chỉ hiện phần đầu. Xem đầy đủ bằng git trong worktree.</p>}
+              {diff.truncated && <p className="muted small">Diff quá dài nên chỉ hiện phần đầu. Xem đầy đủ bằng git trong thư mục của task.</p>}
             </>
           )}
         </>

@@ -106,3 +106,55 @@ func TestMergeConflictLeavesRepoUntouched(t *testing.T) {
 		t.Fatalf("file bị đổi: %q", got)
 	}
 }
+
+// DiffWorking thấy mọi thay đổi trong thư mục dự án so với mốc: phần đã commit sau mốc, phần chưa commit, file mới chưa
+// được git theo dõi; bỏ qua file bị .gitignore; và không đụng vào index của repo.
+func TestDiffWorkingSeesEverythingSinceBase(t *testing.T) {
+	ctx := context.Background()
+	repo := testutil.NewRepo(t)
+	base := Head(ctx, repo)
+	if base != testutil.Git(t, repo, "rev-parse", "HEAD") {
+		t.Fatalf("Head: %q", base)
+	}
+	if d, err := DiffWorking(ctx, repo, base, 1<<20); err != nil || d.Stat != "" || d.Patch != "" {
+		t.Fatalf("repo chưa đổi gì: %+v %v", d, err)
+	}
+
+	testutil.Write(t, filepath.Join(repo, ".gitignore"), "*.log\n")
+	testutil.Git(t, repo, "add", "-A")
+	testutil.Git(t, repo, "commit", "-q", "-m", "đã commit sau mốc")
+	testutil.Write(t, filepath.Join(repo, "README.md"), "# demo\nchưa commit\n")
+	testutil.Write(t, filepath.Join(repo, "thư mục", "ghi chú.txt"), "file mới\n")
+	testutil.Write(t, filepath.Join(repo, "rác.log"), "bỏ qua\n")
+	before := testutil.Git(t, repo, "status", "--porcelain")
+
+	d, err := DiffWorking(ctx, repo, base, 1<<20)
+	if err != nil {
+		t.Fatalf("DiffWorking: %v", err)
+	}
+	for _, want := range []string{"+*.log", "+chưa commit", "+file mới", "thư mục/ghi chú.txt"} {
+		if !strings.Contains(d.Patch, want) {
+			t.Errorf("patch thiếu %q:\n%s", want, d.Patch)
+		}
+	}
+	if strings.Contains(d.Patch, "bỏ qua") || strings.Contains(d.Stat, "rác.log") {
+		t.Errorf("file bị .gitignore bỏ qua không được hiện:\n%s", d.Stat)
+	}
+	if !strings.Contains(d.Stat, "thư mục/ghi chú.txt | file mới") || !strings.HasSuffix(d.Stat, "2 files changed, 2 insertions(+), 1 file mới chưa được git theo dõi") {
+		t.Errorf("tóm tắt: %q", d.Stat)
+	}
+	if after := testutil.Git(t, repo, "status", "--porcelain"); after != before {
+		t.Errorf("DiffWorking không được đổi trạng thái của repo: trước %q, sau %q", before, after)
+	}
+	if d, _ := DiffWorking(ctx, repo, base, 20); !d.Truncated || len(d.Patch) > 20 {
+		t.Errorf("diff dài phải bị cắt: %+v", d)
+	}
+
+	// Repo chưa có commit nào: mốc là cây rỗng, mọi file đều là mới.
+	empty := filepath.Join(t.TempDir(), "trống")
+	testutil.Write(t, filepath.Join(empty, "a.txt"), "a\n")
+	testutil.Git(t, empty, "init", "-q", "-b", "main")
+	if d, err := DiffWorking(ctx, empty, Head(ctx, empty), 1<<20); err != nil || !strings.Contains(d.Patch, "+a") {
+		t.Fatalf("repo chưa có commit: %+v %v", d, err)
+	}
+}

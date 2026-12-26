@@ -55,7 +55,7 @@ func (f *fixture) crewTask(title string, crewID int64) store.Task {
 func TestCrewTaskRunsWithTheCrewDefinition(t *testing.T) {
 	f, crewRunner, crew := crewFixture(t)
 	task := f.crewTask("Phát triển API", crew.ID)
-	review := f.runToReview(task.ID)
+	f.runToReview(task.ID)
 
 	if f.fake.count() != 0 || crewRunner.count() != 1 {
 		t.Fatalf("task giao cho cụm phải chạy bằng runner của cụm: claude %d lần, cụm %d lần", f.fake.count(), crewRunner.count())
@@ -64,7 +64,7 @@ func TestCrewTaskRunsWithTheCrewDefinition(t *testing.T) {
 	if req.BaseURL != "https://hub/v1" || req.APIKey != "khoa" || req.Model != "m1" || req.PriceIn != 1 || req.PriceOut != 2 {
 		t.Fatalf("provider và model lấy từ cụm (model trống thì lấy model đầu của provider): %+v", req)
 	}
-	if !strings.HasPrefix(req.Prompt, "Phát triển API\n\nđề bài") || req.Workdir != review.Worktree {
+	if !strings.HasPrefix(req.Prompt, "Phát triển API\n\nđề bài") || req.Workdir != f.project.RepoPath {
 		t.Fatalf("đề bài và thư mục làm việc: %q, %q", req.Prompt, req.Workdir)
 	}
 	spec := req.Crew
@@ -102,7 +102,7 @@ func TestCrewTaskRunsWithTheCrewDefinition(t *testing.T) {
 		t.Fatalf("lần chạy lại phải gửi cả đề bài và ghi chú: %q", again.Prompt)
 	}
 
-	// Nhận kết quả: merge vào repo gốc như task giao cho agent đơn.
+	// Nhận kết quả: file cụm ghi đã nằm sẵn trong thư mục dự án, như task giao cho agent đơn.
 	if err := f.e.Accept(f.ctx, task.ID); err != nil {
 		t.Fatalf("Accept: %v", err)
 	}

@@ -30,7 +30,7 @@ var commands = []map[string]string{
 	{"command": "run", "description": "Cho agent chạy hoặc chạy tiếp: /run 12"},
 	{"command": "stop", "description": "Dừng agent hoặc rút khỏi hàng chờ: /stop 12"},
 	{"command": "approve", "description": "Duyệt plan: /approve 12"},
-	{"command": "accept", "description": "Nhận kết quả (merge): /accept 12"},
+	{"command": "accept", "description": "Nhận kết quả: /accept 12"},
 	{"command": "discard", "description": "Bỏ task: /discard 12"},
 	{"command": "diff", "description": "Xem thay đổi của task: /diff 12"},
 	{"command": "cancel", "description": "Hủy việc đang nhập dở"},

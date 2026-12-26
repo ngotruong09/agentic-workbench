@@ -467,7 +467,7 @@ func TestPlanApproveThenAccept(t *testing.T) {
 	e.tg.expect("Đã duyệt plan")
 
 	review := e.tg.expect("Xong việc.")
-	if !strings.Contains(review.Text, "1 file changed") || !strings.Contains(review.Text, "merge vào nhánh main") {
+	if !strings.Contains(review.Text, "1 file mới chưa được git theo dõi") || !strings.Contains(review.Text, "Workbench không commit") {
 		t.Errorf("thẻ chờ duyệt thiếu tóm tắt thay đổi: %q", review.Text)
 	}
 	// Xem diff: tóm tắt trong tin nhắn, bản đầy đủ là file đính kèm.
@@ -479,14 +479,15 @@ func TestPlanApproveThenAccept(t *testing.T) {
 	// Nhận kết quả phải qua một bước xác nhận.
 	e.tg.click(me, review, review.button(t, "Nhận kết quả"))
 	confirm := e.tg.expect("Nhận kết quả?")
-	if testutil.Exists(filepath.Join(e.repo, "out.txt")) {
-		t.Fatal("chưa xác nhận mà đã merge")
+	if !strings.Contains(confirm.Text, "workbench không commit") {
+		t.Errorf("lời hỏi lại phải nói rõ thay đổi đã nằm trong thư mục dự án: %q", confirm.Text)
 	}
-	e.tg.click(me, confirm, confirm.button(t, "Xác nhận merge vào main"))
+	e.waitStatus(task.ID, store.StatusReview) // chưa xác nhận thì task chưa xong
+	e.tg.click(me, confirm, confirm.button(t, "Xác nhận nhận kết quả"))
 	e.tg.expect("Đã nhận kết quả")
 	e.waitStatus(task.ID, store.StatusDone)
 	if !testutil.Exists(filepath.Join(e.repo, "out.txt")) {
-		t.Error("kết quả chưa được merge vào repo")
+		t.Error("kết quả phải nằm trong thư mục dự án")
 	}
 }
 

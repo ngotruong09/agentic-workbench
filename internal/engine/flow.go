@@ -153,11 +153,13 @@ var questionRe = regexp.MustCompile(`(?mi)^[\s>*_#-]*CẦN HỎI\s*:`)
 func asksUser(text string) bool { return questionRe.MatchString(text) }
 
 const (
-	// promptFooter cho agent biết bối cảnh làm việc, để nó không tự commit hay báo "chưa commit" như một việc còn thiếu.
-	promptFooter = "\n\n(Bạn đang làm việc trong một git worktree riêng của task này. Không cần commit hay push: workbench tự commit sau mỗi lần chạy, rồi người giao việc duyệt diff trước khi merge. Khi xong, hãy tóm tắt ngắn gọn việc đã làm bằng ngôn ngữ của đề bài. " + askNote + ")"
-	askNote      = "Nếu thiếu thông tin mà bạn không thể tự quyết định hợp lý thì đừng đoán: dừng lại và kết thúc câu trả lời bằng một dòng bắt đầu bằng \"CẦN HỎI:\" kèm câu hỏi cho người giao việc."
+	// promptFooter cho agent biết bối cảnh làm việc: nó sửa ngay trong thư mục dự án và không tự commit.
+	promptFooter = "\n\n(Bạn đang làm việc ngay trong thư mục dự án của người giao việc, trên nhánh đang checkout. Đừng commit hay push, trừ khi đề bài yêu cầu rõ: người giao việc tự xem thay đổi rồi commit. Thư mục có thể đang có thay đổi dang dở của người khác: đừng hoàn tác hay sửa những phần không thuộc việc của bạn. Khi xong, hãy tóm tắt ngắn gọn việc đã làm bằng ngôn ngữ của đề bài. " + askNote + ")"
+	// worktreeFooter dùng cho task cũ còn worktree riêng: workbench tự commit sau mỗi lần chạy.
+	worktreeFooter = "\n\n(Bạn đang làm việc trong một git worktree riêng của task này. Không cần commit hay push: workbench tự commit sau mỗi lần chạy, rồi người giao việc duyệt diff trước khi merge. Khi xong, hãy tóm tắt ngắn gọn việc đã làm bằng ngôn ngữ của đề bài. " + askNote + ")"
+	askNote        = "Nếu thiếu thông tin mà bạn không thể tự quyết định hợp lý thì đừng đoán: dừng lại và kết thúc câu trả lời bằng một dòng bắt đầu bằng \"CẦN HỎI:\" kèm câu hỏi cho người giao việc."
 	// planFooter dùng cho bước lập plan của task có "duyệt plan trước".
-	planFooter     = "\n\n(Đây là bước lập kế hoạch. Bạn đang ở trong một git worktree riêng của task này và chỉ có tool đọc, tìm kiếm. Hãy tìm hiểu rồi trình bày kế hoạch thực hiện cụ thể bằng ngôn ngữ của đề bài: các bước, những file sẽ sửa và cách kiểm tra kết quả. Chưa sửa gì cả: người giao việc duyệt kế hoạch xong bạn mới bắt tay vào làm. Điều gì cần người giao việc quyết định thì nêu rõ trong kế hoạch.)"
+	planFooter     = "\n\n(Đây là bước lập kế hoạch. Bạn đang ở trong thư mục dự án của người giao việc và chỉ có tool đọc, tìm kiếm. Hãy tìm hiểu rồi trình bày kế hoạch thực hiện cụ thể bằng ngôn ngữ của đề bài: các bước, những file sẽ sửa và cách kiểm tra kết quả. Chưa sửa gì cả: người giao việc duyệt kế hoạch xong bạn mới bắt tay vào làm. Điều gì cần người giao việc quyết định thì nêu rõ trong kế hoạch.)"
 	planResumeNote = "\n\n(Vẫn là bước lập kế hoạch: hãy trình bày lại toàn bộ kế hoạch đã cập nhật, chưa sửa file nào.)"
 	planApproved   = "Người giao việc đã duyệt kế hoạch. Hãy thực hiện đúng kế hoạch đó."
 )
@@ -168,10 +170,15 @@ type promptOpts struct {
 	approved     bool   // lần chạy ngay sau khi bạn duyệt plan
 	approvedPlan string // nội dung plan vừa duyệt, dùng khi không nối lại được phiên đã lập plan
 	skills       string // đoạn giới thiệu skill của task; rỗng = không có
+	worktree     bool   // task cũ còn worktree riêng, workbench tự commit cho nó
 }
 
 // composePrompt dựng nội dung gửi agent khi bắt đầu phiên mới: đề bài kèm mọi ghi chú của người giao việc.
 func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o promptOpts) prompts {
+	footer := promptFooter
+	if o.worktree {
+		footer = worktreeFooter
+	}
 	var full strings.Builder
 	full.WriteString(t.Title)
 	if strings.TrimSpace(t.Prompt) != "" {
@@ -194,7 +201,7 @@ func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o pro
 	if o.planning {
 		full.WriteString(planFooter)
 	} else {
-		full.WriteString(promptFooter)
+		full.WriteString(footer)
 	}
 
 	notes := strings.Join(fresh, "\n\n")
@@ -205,9 +212,9 @@ func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o pro
 	case o.planning:
 		resume = "Hãy rà lại kế hoạch." + planResumeNote
 	case o.approved && notes != "":
-		resume = planApproved + "\n\nGhi chú thêm của người giao việc:\n" + notes + promptFooter
+		resume = planApproved + "\n\nGhi chú thêm của người giao việc:\n" + notes + footer
 	case o.approved:
-		resume = planApproved + promptFooter
+		resume = planApproved + footer
 	case notes != "":
 		resume = notes
 	default:
@@ -221,8 +228,8 @@ func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o pro
 // Skills trả về thư viện skill của workbench.
 func (e *Engine) Skills() *skills.Library { return e.skills }
 
-// skillNote dựng đoạn giới thiệu các skill của task để ghép vào đề bài. Với Claude Code, skill được chép vào worktree
-// nên chỉ cần nhắc tên; provider chuẩn OpenAI không có cơ chế skill nên nhận thẳng nội dung hướng dẫn.
+// skillNote dựng đoạn giới thiệu các skill của task để ghép vào đề bài. Với Claude Code, skill được chép vào thư mục
+// làm việc nên chỉ cần nhắc tên; provider chuẩn OpenAI không có cơ chế skill nên nhận thẳng nội dung hướng dẫn.
 func (e *Engine) skillNote(t store.Task, claude bool) string {
 	if len(t.Skills) == 0 {
 		return ""
@@ -291,12 +298,12 @@ func (e *Engine) mcpServers(ctx context.Context, ids []int64, sink runner.Sink) 
 	return out
 }
 
-// installSkills chép skill của task vào worktree cho Claude Code và trả về hàm dọn, phải gọi trước khi commit.
-func (j *job) installSkills(worktree string) func() {
+// installSkills chép skill của task vào thư mục làm việc cho Claude Code và trả về hàm dọn, phải gọi ngay khi chạy xong.
+func (j *job) installSkills(workdir string) func() {
 	if len(j.task.Skills) == 0 || j.provider.Kind != store.KindClaudeCLI {
 		return func() {}
 	}
-	installed, skipped, cleanup := j.e.skills.Install(worktree, j.task.Skills)
+	installed, skipped, cleanup := j.e.skills.Install(workdir, j.task.Skills)
 	if len(installed) > 0 {
 		names := make([]string, len(installed))
 		for i, s := range installed {
@@ -331,7 +338,8 @@ func (e *Engine) OpenProjectFolder(ctx context.Context, projectID int64) (string
 	return p.RepoPath, e.openDir(p.RepoPath)
 }
 
-// OpenTaskFolder mở thư mục của task: worktree (nơi agent đang ghi file) nếu worktree là true, không thì repo của project.
+// OpenTaskFolder mở thư mục của task: thư mục dự án, nơi agent làm việc. worktree là true thì mở worktree riêng mà task
+// cũ còn giữ.
 func (e *Engine) OpenTaskFolder(ctx context.Context, taskID int64, worktree bool) (string, error) {
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
@@ -339,7 +347,7 @@ func (e *Engine) OpenTaskFolder(ctx context.Context, taskID int64, worktree bool
 	}
 	if worktree {
 		if t.Worktree == "" {
-			return "", Error("Task chưa có thư mục làm việc riêng: agent chưa chạy lần nào, hoặc kết quả đã được nhận hay bỏ.")
+			return "", Error("Task không có thư mục làm việc riêng: agent làm việc ngay trong thư mục dự án.")
 		}
 		return t.Worktree, e.openDir(t.Worktree)
 	}

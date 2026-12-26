@@ -35,7 +35,10 @@ export interface Task {
   crewName: string;
   model: string;
   branch: string;
+  /** Worktree riêng của task tạo từ bản workbench cũ; task mới chạy ngay trong thư mục dự án nên để trống. */
   worktree: string;
+  /** Commit của dự án lúc task chạy lần đầu, mốc để xem thay đổi; rỗng nếu agent chưa chạy. */
+  baseSha: string;
   error: string;
   scheduleId: number | null;
   dependsOn: number[];
@@ -104,6 +107,9 @@ export interface TaskDetail {
 }
 
 export interface Diff {
+  /** Agent làm ngay trong thư mục dự án: diff là mọi thay đổi trong thư mục đó kể từ lần chạy đầu của task. */
+  direct: boolean;
+  /** Task cũ còn worktree và nhánh riêng: diff là phần đã commit trên nhánh đó. */
   hasWorktree: boolean;
   stat: string;
   patch: string;
@@ -349,7 +355,7 @@ export const api = {
   updateTask: (id: number, patch: Partial<TaskInput> & { status?: ManualStatus; run?: boolean; dependsOn?: number[] }) =>
     request<TaskDetail>("PATCH", `/api/tasks/${id}`, patch),
   approvePlan: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/approve-plan`),
-  /** Mở thư mục của task bằng trình quản lý file của máy: worktree (nơi agent ghi file) hoặc repo của project. */
+  /** Mở thư mục của task bằng trình quản lý file của máy: thư mục dự án, hoặc worktree riêng mà task cũ còn giữ. */
   openTaskFolder: (id: number, worktree: boolean) => request<{ path: string }>("POST", `/api/tasks/${id}/open`, { worktree }),
   deleteTask: (id: number) => request<unknown>("DELETE", `/api/tasks/${id}`),
   runTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/run`),
