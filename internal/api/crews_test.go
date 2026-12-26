@@ -155,7 +155,7 @@ func TestCrewRuntimeStatusIsReported(t *testing.T) {
 	}
 	defer st.Close()
 	eng, _ := engine.New(st, t.TempDir(), nil)
-	srv := httptest.NewServer(New(st, eng, fstest.MapFS{}, func() error { return errors.New("Chưa cài môi trường chạy cụm agent. Chạy: uv sync") }))
+	srv := httptest.NewServer(New(st, eng, fstest.MapFS{}, func() error { return errors.New("Chưa cài môi trường chạy cụm agent. Chạy: uv sync") }, nil))
 	defer srv.Close()
 	e := &env{t: t, srv: srv, st: st}
 	var list crewList

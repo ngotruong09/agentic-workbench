@@ -1,0 +1,497 @@
+package telegram
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"workbench/internal/engine"
+	"workbench/internal/store"
+)
+
+const helpText = `Workbench báo ở đây khi một task cần bạn, và nhận các lệnh sau:
+
+/status — tình hình chung, các task đang chờ bạn
+/tasks — danh sách task còn mở
+/task 12 — xem task 12 kèm các nút thao tác
+/new tiêu đề — tạo task mới (xuống dòng để viết thêm nội dung)
+/run 12 — cho agent chạy hoặc chạy tiếp
+/stop 12 — dừng agent, hoặc rút khỏi hàng chờ
+/approve 12 — duyệt plan
+/accept 12 — nhận kết quả (merge vào repo, có hỏi lại)
+/discard 12 — bỏ task (có hỏi lại)
+/diff 12 — xem thay đổi của task
+/c 12 nội dung — gửi bình luận cho task
+/cancel — hủy việc đang nhập dở
+
+Muốn trả lời agent hoặc yêu cầu sửa: reply thẳng vào tin nhắn của task đó.`
+
+// newTaskPrompt mở đầu tin nhắn hỏi nội dung task mới; reply vào tin đó là tạo task.
+const newTaskPrompt = "Task mới."
+
+// pendingInput là việc bot đang chờ bạn gõ tiếp: nội dung của một bình luận hoặc của một task mới.
+type pendingInput struct {
+	kind    string // "comment" hoặc "new"
+	taskID  int64
+	expires time.Time
+}
+
+func (b *Bot) setPending(p *pendingInput) {
+	b.mu.Lock()
+	b.pending = p
+	b.mu.Unlock()
+}
+
+// takePending lấy việc đang chờ (nếu còn hạn) và xóa nó.
+func (b *Bot) takePending() *pendingInput {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p := b.pending
+	b.pending = nil
+	if p == nil || time.Now().After(p.expires) {
+		return nil
+	}
+	return p
+}
+
+func (s *session) handle(ctx context.Context, u tgUpdate) {
+	switch {
+	case u.Message != nil:
+		s.onMessage(ctx, u.Message)
+	case u.Callback != nil:
+		s.onCallback(ctx, u.Callback)
+	}
+}
+
+func (s *session) onMessage(ctx context.Context, m *tgMessage) {
+	// Chỉ nhận chat riêng với một người; nhóm và kênh bị bỏ qua hoàn toàn.
+	if m.From == nil || m.From.IsBot || m.Chat.Type != "private" {
+		return
+	}
+	text := strings.TrimSpace(m.Text)
+	if handled, reply := s.b.tryPair(ctx, m, text); handled {
+		if reply != "" {
+			_, err := s.sendParts(ctx, m.Chat.ID, split(reply, partLimit), nil, "")
+			s.logSend(ctx, err)
+		}
+		return
+	}
+	// Người lạ không nhận được phản hồi nào, kể cả câu từ chối.
+	cfg := s.b.config()
+	if cfg.UserID == 0 || m.From.ID != cfg.UserID || m.Chat.ID != cfg.ChatID {
+		return
+	}
+	if sent := time.Unix(m.Date, 0); m.Date > 0 && time.Since(sent) > staleAfter {
+		s.say(ctx, fmt.Sprintf("Bỏ qua tin bạn gửi lúc %s vì tới giờ workbench mới nhận được. Hãy gửi lại nếu vẫn cần.", sent.Format("15:04 02/01")))
+		return
+	}
+	if text == "" {
+		s.say(ctx, "Workbench chỉ đọc tin nhắn văn bản.")
+		return
+	}
+	if strings.HasPrefix(text, "/") {
+		s.onCommand(ctx, text)
+		return
+	}
+	s.onText(ctx, m, text)
+}
+
+var openCardRe = regexp.MustCompile(`^t(\d+)$`)
+
+// onCommand xử lý một lệnh gõ tay. Lệnh làm đổi trạng thái task luôn cần số task sau một khoảng trắng: trên Telegram,
+// chữ "/lệnh" trong một tin nhắn (kể cả trong trả lời của agent) bấm vào là gửi đi ngay, nên dạng bấm được chỉ có
+// "/t12", là lệnh mở thẻ, không thay đổi gì.
+func (s *session) onCommand(ctx context.Context, text string) {
+	cmd, rest := splitCommand(text)
+	if m := openCardRe.FindStringSubmatch(cmd); m != nil {
+		cmd, rest = "task", m[1]
+	}
+	withID := func(act string) {
+		id, ok := parseID(rest)
+		if !ok {
+			s.say(ctx, fmt.Sprintf("Thiếu số task. Ví dụ: /%s 12", cmd))
+			return
+		}
+		s.taskAction(ctx, act, id, -1)
+	}
+	switch cmd {
+	case "start", "help":
+		s.say(ctx, helpText)
+	case "status":
+		s.status(ctx)
+	case "tasks":
+		s.tasks(ctx)
+	case "task", "t":
+		withID("show")
+	case "run":
+		withID("run")
+	case "stop":
+		withID("stop")
+	case "approve":
+		withID("ap")
+	case "accept":
+		withID("acc")
+	case "discard":
+		withID("dis")
+	case "diff":
+		withID("diff")
+	case "c", "comment":
+		arg, body, _ := strings.Cut(rest, " ")
+		if nl := strings.IndexByte(arg, '\n'); nl >= 0 {
+			arg, body = rest[:nl], rest[nl+1:]
+		}
+		id, ok := parseID(arg)
+		if body = strings.TrimSpace(body); !ok || body == "" {
+			s.say(ctx, "Cách dùng: /c 12 nội dung bình luận")
+			return
+		}
+		s.comment(ctx, id, body)
+	case "new":
+		if rest == "" {
+			s.b.setPending(&pendingInput{kind: "new", expires: time.Now().Add(staleAfter)})
+			s.ask(ctx, newTaskPrompt+" Gửi tiêu đề ở dòng đầu, xuống dòng rồi viết nội dung giao việc (nếu có).", "Tiêu đề task")
+			return
+		}
+		s.startDraft(ctx, rest)
+	case "cancel":
+		s.b.setPending(nil)
+		if s.b.takeDraft() != nil {
+			s.say(ctx, "Đã hủy việc tạo task đang dở.")
+		} else {
+			s.say(ctx, "Không có gì đang dở.")
+		}
+	default:
+		s.say(ctx, "Không có lệnh /"+cmd+". Gõ /help để xem các lệnh.")
+	}
+}
+
+// onText xử lý tin nhắn thường: trả lời cho một task (khi reply vào tin của task), hoặc nội dung bot đang chờ.
+func (s *session) onText(ctx context.Context, m *tgMessage, text string) {
+	if r := m.ReplyTo; r != nil && r.From != nil && r.From.IsBot {
+		src := r.Text
+		if src == "" {
+			src = r.Caption
+		}
+		if strings.HasPrefix(src, newTaskPrompt) {
+			s.b.setPending(nil)
+			s.startDraft(ctx, text)
+			return
+		}
+		if id, ok := taskRef(src); ok {
+			s.b.setPending(nil)
+			s.comment(ctx, id, text)
+			return
+		}
+	}
+	if p := s.b.takePending(); p != nil {
+		if p.kind == "new" {
+			s.startDraft(ctx, text)
+		} else {
+			s.comment(ctx, p.taskID, text)
+		}
+		return
+	}
+	s.say(ctx, "Chưa rõ tin này dành cho task nào. Reply vào tin nhắn của task để trả lời agent, gửi /new để tạo task mới, hoặc /help để xem các lệnh.")
+}
+
+// comment ghi bình luận của bạn vào task; task đang chờ bạn (hoặc lỗi, bị hủy) thì cho agent chạy tiếp luôn.
+func (s *session) comment(ctx context.Context, id int64, body string) {
+	b := s.b
+	t, err := b.st.GetTask(ctx, id)
+	if err != nil {
+		s.say(ctx, fmt.Sprintf("Không tìm thấy task #%d.", id))
+		return
+	}
+	if t.Status == store.StatusDone || t.Status == store.StatusDiscarded {
+		s.say(ctx, head(t)+"\nTask đã đóng nên không nhận thêm bình luận.")
+		return
+	}
+	if _, err := b.st.AddComment(ctx, id, store.AuthorUser, body, nil); err != nil {
+		s.say(ctx, head(t)+"\nKhông lưu được bình luận: "+err.Error())
+		return
+	}
+	b.note(ctx, "telegram.action", &id, "Qua Telegram: gửi bình luận.")
+	if !store.Automated(t.Assignee) {
+		s.say(ctx, head(t)+"\nĐã lưu ghi chú.")
+		return
+	}
+	switch t.Status {
+	case store.StatusWaiting, store.StatusReview, store.StatusFailed, store.StatusCanceled:
+		if err := b.eng.Enqueue(ctx, id, "comment"); err != nil {
+			s.say(ctx, head(t)+"\nĐã lưu bình luận nhưng chưa chạy tiếp được: "+err.Error())
+			return
+		}
+		s.say(ctx, head(t)+"\nĐã gửi cho agent và đưa task vào hàng chờ. Workbench sẽ báo khi agent xong.")
+	case store.StatusQueued, store.StatusRunning:
+		s.say(ctx, head(t)+"\nĐã lưu. Agent sẽ đọc bình luận này ở lần chạy sau.")
+	default:
+		s.say(ctx, fmt.Sprintf("%s\nĐã lưu. Task chưa chạy: gửi /run %d khi muốn agent bắt đầu.", head(t), id))
+	}
+}
+
+func (s *session) onCallback(ctx context.Context, cb *tgCallback) {
+	cfg := s.b.config()
+	if cfg.UserID == 0 || cb.From.ID != cfg.UserID || cb.Message == nil || cb.Message.Chat.ID != cfg.ChatID {
+		return
+	}
+	parts := strings.Split(cb.Data, ":")
+	res := result{toast: "Nút này không còn dùng được."}
+	switch {
+	case len(parts) >= 3 && parts[0] == "t":
+		id, err := strconv.ParseInt(parts[2], 10, 64)
+		if err != nil {
+			break
+		}
+		bind := int64(-1)
+		if len(parts) >= 4 {
+			if bind, err = strconv.ParseInt(parts[3], 10, 64); err != nil {
+				break
+			}
+		}
+		res = s.taskAction(ctx, parts[1], id, bind)
+	case len(parts) >= 3 && parts[0] == "n":
+		res = s.draftAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
+	}
+	s.answer(ctx, cb.ID, res.toast)
+	if res.strip {
+		s.stripKB(ctx, cb.Message.MessageID)
+	}
+}
+
+// result là kết quả của một thao tác bấm nút.
+type result struct {
+	toast string // câu ngắn hiện ngay trên nút vừa bấm
+	strip bool   // gỡ các nút của tin nhắn vừa bấm, vì chúng không còn đúng
+}
+
+// taskAction thực hiện một thao tác trên task, từ nút bấm hoặc từ lệnh gõ tay. bind là id lần chạy mà nút đang mô tả
+// (-1 nếu không ràng buộc): khác lần chạy gần nhất thì thao tác bị từ chối.
+func (s *session) taskAction(ctx context.Context, act string, id, bind int64) result {
+	b := s.b
+	t, err := b.st.GetTask(ctx, id)
+	if err != nil {
+		s.say(ctx, fmt.Sprintf("Không tìm thấy task #%d.", id))
+		return result{toast: "Không tìm thấy task", strip: true}
+	}
+	fail := func(err error) result {
+		s.say(ctx, head(t)+"\n"+err.Error())
+		return result{toast: "Chưa làm được, xem tin nhắn mới"}
+	}
+	done := func(toast, activity, reply string) result {
+		b.note(ctx, "telegram.action", &id, "Qua Telegram: "+activity+".")
+		s.say(ctx, head(t)+"\n"+reply)
+		return result{toast: toast, strip: true}
+	}
+	if act == "ap" || act == "acc" || act == "accok" {
+		if bind >= 0 && s.latestRun(ctx, id) != bind {
+			s.say(ctx, head(t)+"\nTask đã chạy thêm sau tin nhắn bạn vừa bấm, nên nút đó không còn dùng được. Tình trạng hiện tại:")
+			s.sendCard(ctx, t, "")
+			return result{toast: "Tin nhắn này đã cũ", strip: true}
+		}
+	}
+
+	switch act {
+	case "show":
+		s.sendCard(ctx, t, "")
+		return result{}
+
+	case "ap":
+		if err := b.eng.ApprovePlan(ctx, id); err != nil {
+			return fail(err)
+		}
+		return done("Đã duyệt plan", "duyệt plan", "Đã duyệt plan. Agent vào hàng chờ để bắt đầu làm; workbench sẽ báo khi xong.")
+
+	case "run":
+		if err := b.eng.Enqueue(ctx, id, "manual"); err != nil {
+			return fail(err)
+		}
+		return done("Đã đưa vào hàng chờ", "cho agent chạy", "Đã đưa vào hàng chờ. Workbench sẽ báo khi agent xong.")
+
+	case "stop":
+		if err := b.eng.Cancel(ctx, id); err != nil {
+			return fail(err)
+		}
+		if t.Status == store.StatusRunning {
+			return done("Đang dừng agent", "dừng agent", "Đã yêu cầu dừng agent. Phần đã làm được giữ lại.")
+		}
+		return done("Đã rút khỏi hàng chờ", "hủy task trước khi chạy", "Đã rút task khỏi hàng chờ.")
+
+	case "acc":
+		if !store.Automated(t.Assignee) || t.Status != store.StatusReview {
+			return fail(engine.Error("Chỉ nhận được kết quả khi task của agent đang chờ duyệt."))
+		}
+		text := head(t) + "\nNhận kết quả?"
+		confirm := "Xác nhận nhận kết quả"
+		if d, err := b.eng.Diff(ctx, id); err == nil && d.HasWorktree {
+			text += fmt.Sprintf("\nNhánh của task sẽ được merge vào nhánh %s của repo %s.", d.TargetBranch, t.ProjectName)
+			if stat := strings.TrimSpace(d.Stat); stat != "" && b.config().Details {
+				text += "\n\n" + clip(stat, partLimit/2)
+			} else if line := statLine(d.Stat); line != "" {
+				text += "\nThay đổi: " + line + "."
+			}
+			confirm = "⚠️ Xác nhận merge vào " + d.TargetBranch
+		} else {
+			text += "\nTask không có thay đổi file nào; nhận kết quả chỉ đánh dấu task đã xong."
+		}
+		s.sayTask(ctx, id, text, keyboard{
+			{{Text: confirm, Data: boundData("accok", id, s.latestRun(ctx, id))}},
+			{{Text: "Thôi", Data: taskData("x", id)}},
+		})
+		return result{toast: "Xác nhận ở tin nhắn mới"}
+
+	case "accok":
+		if err := b.eng.Accept(ctx, id); err != nil {
+			return fail(err)
+		}
+		return done("Đã nhận kết quả", "nhận kết quả", "Đã nhận kết quả. Task xong.")
+
+	case "dis":
+		if !store.Automated(t.Assignee) {
+			return fail(engine.Error("Chỉ bỏ được task giao cho agent hoặc cụm agent."))
+		}
+		s.sayTask(ctx, id, head(t)+"\nBỏ task này? Worktree và nhánh của task bị xóa, phần agent đã làm sẽ mất. Repo gốc không thay đổi.", keyboard{
+			{{Text: "⚠️ Xác nhận bỏ", Data: taskData("disok", id)}},
+			{{Text: "Thôi", Data: taskData("x", id)}},
+		})
+		return result{toast: "Xác nhận ở tin nhắn mới"}
+
+	case "disok":
+		if err := b.eng.Discard(ctx, id); err != nil {
+			return fail(err)
+		}
+		return done("Đã bỏ task", "bỏ task", "Đã bỏ task. Repo gốc không thay đổi.")
+
+	case "x":
+		return result{toast: "Đã thôi", strip: true}
+
+	case "diff":
+		return s.sendDiff(ctx, t)
+
+	case "cm":
+		if t.Status == store.StatusDone || t.Status == store.StatusDiscarded {
+			return fail(engine.Error("Task đã đóng nên không nhận thêm bình luận."))
+		}
+		b.setPending(&pendingInput{kind: "comment", taskID: id, expires: time.Now().Add(staleAfter)})
+		s.ask(ctx, head(t)+"\nViết nội dung gửi cho agent rồi gửi đi.", "Nội dung gửi cho agent")
+		return result{toast: "Viết nội dung rồi gửi"}
+
+	case "start", "done", "todo":
+		status := map[string]string{"start": store.StatusDoing, "done": store.StatusDone, "todo": store.StatusTodo}[act]
+		if err := b.eng.Move(ctx, id, status); err != nil {
+			return fail(err)
+		}
+		reply := map[string]string{"start": "Đã chuyển sang Đang làm.", "done": "Đã đánh dấu xong.", "todo": "Đã chuyển về Cần làm."}[act]
+		return done(reply, "chuyển task sang "+status, reply)
+	}
+	return result{toast: "Nút này không còn dùng được.", strip: true}
+}
+
+func (s *session) sendDiff(ctx context.Context, t store.Task) result {
+	b := s.b
+	cfg := b.config()
+	if !cfg.Details {
+		s.say(ctx, head(t)+"\nĐang tắt gửi nội dung qua Telegram (trong Cài đặt), nên diff chỉ xem được trên workbench.")
+		return result{toast: "Diff chỉ xem được trên workbench"}
+	}
+	d, err := b.eng.Diff(ctx, t.ID)
+	if err != nil {
+		s.say(ctx, head(t)+"\n"+err.Error())
+		return result{toast: "Không đọc được diff"}
+	}
+	if !d.HasWorktree {
+		s.say(ctx, head(t)+"\nTask chưa có thay đổi nào để xem: agent chưa chạy, hoặc kết quả đã được nhận hay bỏ.")
+		return result{toast: "Chưa có thay đổi"}
+	}
+	stat := strings.TrimSpace(d.Stat)
+	if stat == "" {
+		s.say(ctx, head(t)+"\nAgent chưa thay đổi file nào so với lúc tách nhánh.")
+		return result{toast: "Không có thay đổi"}
+	}
+	s.sayTask(ctx, t.ID, fmt.Sprintf("%s\nThay đổi so với lúc tách nhánh (sẽ merge vào %s):\n\n%s", head(t), d.TargetBranch, stat), nil)
+	if d.Patch != "" {
+		caption := fmt.Sprintf("#%d diff đầy đủ", t.ID)
+		if d.Truncated {
+			caption += " (đã cắt bớt vì quá dài; xem trọn vẹn trên workbench)"
+		}
+		// Đuôi .txt để điện thoại mở được ngay.
+		if err := s.c.sendDocument(ctx, cfg.ChatID, fmt.Sprintf("task-%d.diff.txt", t.ID), caption, []byte(d.Patch)); err != nil {
+			s.logSend(ctx, err)
+			s.say(ctx, head(t)+"\nKhông gửi được file diff: "+explain(err))
+		}
+	}
+	return result{toast: "Đã gửi diff"}
+}
+
+// ---------- Tổng quan ----------
+
+func (s *session) status(ctx context.Context) {
+	b := s.b
+	st, err := b.eng.Status(ctx)
+	if err != nil {
+		s.say(ctx, "Không đọc được tình hình: "+err.Error())
+		return
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Đang chạy: %d · Hàng chờ: %d · Chờ bạn: %d\n", st.Running, st.Queued, st.Review)
+	if st.DailyTokenCap > 0 {
+		fmt.Fprintf(&sb, "Token hôm nay: %s / %s", engine.Num(st.TokensToday), engine.Num(st.DailyTokenCap))
+	} else {
+		fmt.Fprintf(&sb, "Token hôm nay: %s (không đặt trần)", engine.Num(st.TokensToday))
+	}
+	if st.Paused != "" {
+		sb.WriteString("\n" + st.Paused)
+	}
+	tasks, err := b.st.ListTasks(ctx)
+	if err == nil {
+		s.section(&sb, "Chờ bạn", tasks, func(t store.Task) bool {
+			return store.Automated(t.Assignee) && (t.Status == store.StatusWaiting || t.Status == store.StatusReview)
+		})
+		s.section(&sb, "Đang chạy", tasks, func(t store.Task) bool { return t.Status == store.StatusRunning })
+		s.section(&sb, "Lỗi hoặc bị dừng", tasks, func(t store.Task) bool { return t.Status == store.StatusFailed || t.Status == store.StatusCanceled })
+	}
+	s.say(ctx, sb.String())
+}
+
+func (s *session) tasks(ctx context.Context) {
+	tasks, err := s.b.st.ListTasks(ctx)
+	if err != nil {
+		s.say(ctx, "Không đọc được danh sách task: "+err.Error())
+		return
+	}
+	var sb strings.Builder
+	s.section(&sb, "Chờ duyệt", tasks, func(t store.Task) bool { return t.Status == store.StatusWaiting || t.Status == store.StatusReview })
+	s.section(&sb, "Đang làm", tasks, func(t store.Task) bool {
+		return t.Status == store.StatusDoing || t.Status == store.StatusQueued || t.Status == store.StatusRunning
+	})
+	s.section(&sb, "Cần làm", tasks, func(t store.Task) bool {
+		return t.Status == store.StatusTodo || t.Status == store.StatusFailed || t.Status == store.StatusCanceled
+	})
+	if sb.Len() == 0 {
+		s.say(ctx, "Không còn task nào đang mở. Gửi /new để tạo task.")
+		return
+	}
+	s.say(ctx, strings.TrimSpace(sb.String()))
+}
+
+// section viết một nhóm task vào sb: tiêu đề nhóm rồi mỗi task một dòng; nhóm trống thì không viết gì.
+func (s *session) section(sb *strings.Builder, title string, tasks []store.Task, keep func(store.Task) bool) {
+	const maxLines = 15
+	n := 0
+	for _, t := range tasks {
+		if !keep(t) {
+			continue
+		}
+		if n == 0 {
+			sb.WriteString("\n\n" + title + ":")
+		}
+		if n++; n <= maxLines {
+			sb.WriteString("\n" + taskLine(t))
+		}
+	}
+	if n > maxLines {
+		fmt.Fprintf(sb, "\n… và %d task khác", n-maxLines)
+	}
+}

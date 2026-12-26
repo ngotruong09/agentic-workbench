@@ -258,6 +258,21 @@ export interface Settings {
   claudeDeniedTools: string;
 }
 
+/** Kết nối tới bot Telegram. Token không bao giờ được backend trả về. */
+export interface Telegram {
+  enabled: boolean;
+  hasToken: boolean;
+  /** Gửi kèm nội dung: plan, câu hỏi, trả lời của agent, diff. */
+  details: boolean;
+  botName: string;
+  paired: boolean;
+  userName: string;
+  state: "off" | "connecting" | "ok" | "error";
+  error: string;
+  /** Mã ghép đôi đang chờ bạn gửi cho bot; null khi không có. */
+  pairing: { code: string; link: string; expiresAt: string } | null;
+}
+
 export interface Status {
   running: number;
   queued: number;
@@ -383,6 +398,13 @@ export const api = {
 
   usage: (days: number) => get<Usage>(`/api/usage?days=${days}`),
   activity: () => get<{ activity: Activity[] }>("/api/activity").then((d) => d.activity),
+  telegram: () => get<Telegram>("/api/telegram"),
+  /** Token rỗng là giữ token đang lưu. */
+  saveTelegram: (input: { token: string; enabled: boolean; details: boolean }) => request<Telegram>("PUT", "/api/telegram", input),
+  removeTelegram: () => request<Telegram>("DELETE", "/api/telegram"),
+  pairTelegram: () => request<Telegram>("POST", "/api/telegram/pair"),
+  unpairTelegram: () => request<Telegram>("POST", "/api/telegram/unpair"),
+  testTelegram: () => request<Telegram>("POST", "/api/telegram/test"),
   settings: () => get<Settings>("/api/settings"),
   saveSettings: (input: Settings) => request<Settings>("PUT", "/api/settings", input),
 };

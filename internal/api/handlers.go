@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"workbench/internal/engine"
 	"workbench/internal/gitx"
 	"workbench/internal/runner"
 	"workbench/internal/store"
@@ -402,52 +403,65 @@ func (s *server) createTask(r *http.Request) (any, error) {
 	case f.ProviderID != 0:
 		f.Assignee = store.AssigneeAgent // có provider mà không nói người nhận: hiểu là giao cho agent
 	}
-	if err := s.cleanTask(ctx, &f); err != nil {
-		return nil, err
-	}
-	// Phase ban đầu. Task giao cho agent hoặc cụm agent chỉ nằm ở cần làm (chưa chạy) hoặc đang làm (chạy ngay).
-	status, run := store.StatusTodo, req.Run
+	status := store.StatusTodo
 	if req.Status != nil {
 		status = *req.Status
-	}
-	switch {
-	case !manualStatus(status):
-		return nil, badRequest("Phase phải là todo, doing, review hoặc done.")
-	case store.Automated(f.Assignee) && status == store.StatusDoing:
-		status, run = store.StatusTodo, true
-	case store.Automated(f.Assignee) && status != store.StatusTodo:
-		return nil, badRequest("Task giao cho agent hoặc cụm agent chỉ tạo được ở Cần làm (chưa chạy) hoặc Đang làm (chạy ngay). Chờ duyệt và Xong là kết quả của lần chạy.")
-	case status == store.StatusDoing && f.Assignee == store.AssigneeNone:
-		f.Assignee = store.AssigneeMe // bắt đầu làm một task chưa gán nghĩa là bạn nhận nó
 	}
 	var deps []int64
 	if req.DependsOn != nil {
 		deps = *req.DependsOn
 	}
-	statuses, err := s.store.TaskStatuses(ctx, deps)
+	task, err := s.newTask(ctx, f, status, req.Run, deps)
 	if err != nil {
 		return nil, err
 	}
+	v, err := s.view(ctx, task)
+	return created{v}, err
+}
+
+// newTask kiểm tra các trường rồi tạo task ở phase status; run là đưa vào hàng chờ ngay.
+func (s *server) newTask(ctx context.Context, f store.TaskFields, status string, run bool, deps []int64) (store.Task, error) {
+	if err := s.cleanTask(ctx, &f); err != nil {
+		return store.Task{}, err
+	}
+	// Phase ban đầu. Task giao cho agent hoặc cụm agent chỉ nằm ở cần làm (chưa chạy) hoặc đang làm (chạy ngay).
+	switch {
+	case !manualStatus(status):
+		return store.Task{}, badRequest("Phase phải là todo, doing, review hoặc done.")
+	case store.Automated(f.Assignee) && status == store.StatusDoing:
+		status, run = store.StatusTodo, true
+	case store.Automated(f.Assignee) && status != store.StatusTodo:
+		return store.Task{}, badRequest("Task giao cho agent hoặc cụm agent chỉ tạo được ở Cần làm (chưa chạy) hoặc Đang làm (chạy ngay). Chờ duyệt và Xong là kết quả của lần chạy.")
+	case status == store.StatusDoing && f.Assignee == store.AssigneeNone:
+		f.Assignee = store.AssigneeMe // bắt đầu làm một task chưa gán nghĩa là bạn nhận nó
+	}
+	statuses, err := s.store.TaskStatuses(ctx, deps)
+	if err != nil {
+		return store.Task{}, err
+	}
 	for _, dep := range deps {
 		if _, ok := statuses[dep]; !ok {
-			return nil, badRequest(fmt.Sprintf("Task phụ thuộc #%d không tồn tại.", dep))
+			return store.Task{}, badRequest(fmt.Sprintf("Task phụ thuộc #%d không tồn tại.", dep))
 		}
 	}
 	task, err := s.store.CreateTask(ctx, store.NewTask{TaskFields: f, Status: status, DependsOn: deps})
 	if err != nil {
-		return nil, err
+		return store.Task{}, err
 	}
 	s.note(ctx, "task.created", &task.ID, fmt.Sprintf("Tạo task %q.", task.Title))
 	if run {
 		if err := s.engine.Enqueue(ctx, task.ID, "manual"); err != nil {
-			return nil, err
+			return store.Task{}, err
 		}
-		if task, err = s.store.GetTask(ctx, task.ID); err != nil {
-			return nil, err
-		}
+		return s.store.GetTask(ctx, task.ID)
 	}
-	v, err := s.view(ctx, task)
-	return created{v}, err
+	return task, nil
+}
+
+// CreateTask tạo một task theo đúng quy tắc của POST /api/tasks, cho kênh nhận lệnh khác ngoài HTTP (bot Telegram).
+// run là đưa task vào hàng chờ ngay.
+func CreateTask(ctx context.Context, st *store.Store, eng *engine.Engine, f store.TaskFields, run bool) (store.Task, error) {
+	return (&server{store: st, engine: eng}).newTask(ctx, f, store.StatusTodo, run, nil)
 }
 
 // updateTask sửa thông tin task; kèm status để chuyển trạng thái task bạn tự làm, kèm run để giao luôn cho agent.

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings } from "../api";
-import { ConfirmButton, ErrorText, Icon, message, useAction, usePoll } from "../ui";
+import { api, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
+import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll } from "../ui";
 
 export default function SettingsPage() {
   return (
@@ -8,6 +8,7 @@ export default function SettingsPage() {
       <ProjectsSection />
       <ProvidersSection />
       <McpSection />
+      <TelegramSection />
       <LimitsSection />
     </div>
   );
@@ -398,6 +399,171 @@ function McpSection() {
         </form>
       )}
       {editing === null && <ErrorText>{action.error}</ErrorText>}
+    </section>
+  );
+}
+
+const TELEGRAM_STATE: Record<Telegram["state"], string> = {
+  off: "Đang tắt",
+  connecting: "Đang nối tới Telegram…",
+  ok: "Đã nối",
+  error: "Chưa nối được",
+};
+
+function TelegramSection() {
+  const view = usePoll(api.telegram, 3000);
+  const action = useAction();
+  const [form, setForm] = useState<{ token: string; enabled: boolean; details: boolean } | null>(null);
+  const [note, setNote] = useState("");
+  const data = view.data;
+
+  // Điền form một lần từ cấu hình đang lưu; sau đó form là của bạn cho tới khi bấm Lưu.
+  useEffect(() => {
+    if (data && !form) setForm({ token: "", enabled: data.enabled, details: data.details });
+  }, [data, form]);
+
+  /** Chạy một thao tác trả về tình trạng mới của kết nối rồi hiện ngay, không chờ lượt tải kế tiếp. */
+  const act = (fn: () => Promise<Telegram>, done = "") => {
+    setNote("");
+    return action.run(async () => {
+      view.setData(await fn());
+      setNote(done);
+    });
+  };
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!form) return;
+    const ok = await act(() => api.saveTelegram(form), "Đã lưu.");
+    if (ok) setForm({ ...form, token: "" });
+  }
+
+  if (!data || !form) {
+    return (
+      <section className="card" aria-labelledby="telegram-heading">
+        <h3 id="telegram-heading">Telegram</h3>
+        {view.error ? <ErrorText>{view.error}</ErrorText> : <p className="muted">Đang tải…</p>}
+      </section>
+    );
+  }
+
+  const bot = data.botName ? `@${data.botName}` : "bot";
+  return (
+    <section className="card" aria-labelledby="telegram-heading">
+      <h3 id="telegram-heading">Telegram</h3>
+      <p className="muted small">
+        Nối workbench với một bot Telegram của riêng bạn để nhận tin khi task cần bạn (duyệt plan, trả lời agent, duyệt kết quả, lỗi) và ra
+        lệnh từ điện thoại. Workbench tự gọi ra Telegram nên không mở cổng nào trên máy này. Bot chỉ nhận lệnh từ một tài khoản đã ghép đôi;
+        tài khoản đó ra lệnh được cho agent trên máy này, nên hãy bật xác minh 2 bước cho Telegram.
+      </p>
+      <p>
+        <span className={`pill pill-${data.state === "ok" ? "done" : data.state === "error" ? "failed" : "todo"}`}>
+          {TELEGRAM_STATE[data.state]}
+          {data.state === "ok" && data.botName ? ` ${bot}` : ""}
+        </span>{" "}
+        <span className="muted small">{data.paired ? `Ghép đôi với ${data.userName}` : "Chưa ghép đôi với tài khoản nào"}</span>
+      </p>
+      {data.state === "error" && <p className="banner banner-error">{data.error}</p>}
+
+      <form className="subform" onSubmit={submit}>
+        <label>
+          Token của bot {data.hasToken && "(để trống để giữ token đang lưu)"}
+          <input
+            type="password"
+            value={form.token}
+            onChange={(e) => setForm({ ...form, token: e.target.value })}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder={data.hasToken ? "••••••••" : "123456789:AA…"}
+          />
+          <span className="small">
+            Lấy từ @BotFather trong Telegram (lệnh /newbot, hoặc /mybots rồi chọn bot, API Token). Token được lưu trong file database trên máy
+            này, không mã hóa, và không bao giờ hiển thị lại. Đổi sang token của bot khác thì phải ghép đôi lại.
+          </span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={form.enabled} onChange={(e) => setForm({ ...form, enabled: e.target.checked })} />
+          Bật Telegram
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={form.details} onChange={(e) => setForm({ ...form, details: e.target.checked })} />
+          <span>
+            Gửi kèm nội dung
+            <span className="small">
+              Tin nhắn có cả plan, câu hỏi, trả lời của agent và diff, để bạn đọc rồi quyết định ngay trên điện thoại. Các nội dung này đi qua
+              máy chủ của Telegram. Tắt đi thì tin nhắn chỉ có tên task, trạng thái và các nút; nội dung phải mở workbench để đọc.
+            </span>
+          </span>
+        </label>
+        <div className="actions">
+          <button type="submit" disabled={action.busy || (!data.hasToken && !form.token.trim())}>
+            Lưu
+          </button>
+          {data.hasToken && (
+            <ConfirmButton
+              className="ghost"
+              label="Xóa token"
+              confirmLabel="Xóa token và ghép đôi"
+              disabled={action.busy}
+              onConfirm={() => void act(api.removeTelegram, "Đã xóa.").then(() => setForm({ token: "", enabled: false, details: true }))}
+            />
+          )}
+        </div>
+      </form>
+
+      {data.hasToken && (
+        <div className="subform">
+          <h4>Ghép đôi</h4>
+          {data.pairing ? (
+            <>
+              <p>
+                Mở chat với {bot} trong Telegram và gửi mã này: <code className="pair-code">{data.pairing.code}</code>
+              </p>
+              <p className="muted small">
+                Mã dùng một lần, hết hạn lúc {clock(data.pairing.expiresAt)}. Tài khoản gửi đúng mã sẽ là tài khoản duy nhất nhận tin và ra lệnh
+                {data.paired ? `, thay cho ${data.userName}` : ""}.{" "}
+                {data.pairing.link && (
+                  <a href={data.pairing.link} target="_blank" rel="noreferrer">
+                    Mở Telegram và gửi mã
+                  </a>
+                )}
+              </p>
+            </>
+          ) : (
+            <p className="muted small">
+              {data.paired
+                ? `Bot đang gửi tin cho ${data.userName} và chỉ nhận lệnh từ tài khoản đó.`
+                : "Bot chưa gửi tin cho ai và chưa nhận lệnh của ai. Tạo mã rồi gửi mã đó cho bot từ tài khoản Telegram của bạn."}
+            </p>
+          )}
+          <div className="actions">
+            <button type="button" className={data.paired ? "ghost" : undefined} disabled={action.busy || !data.enabled} onClick={() => void act(api.pairTelegram)}>
+              {data.pairing ? "Tạo mã khác" : data.paired ? "Ghép đôi với tài khoản khác" : "Tạo mã ghép đôi"}
+            </button>
+            {data.paired && (
+              <>
+                <button type="button" className="ghost" disabled={action.busy} onClick={() => void act(api.testTelegram, "Đã gửi tin thử, hãy xem Telegram.")}>
+                  Gửi thử
+                </button>
+                <ConfirmButton
+                  className="ghost"
+                  label="Bỏ ghép đôi"
+                  confirmLabel="Bot ngừng gửi tin và nhận lệnh"
+                  disabled={action.busy}
+                  onConfirm={() => void act(api.unpairTelegram, "Đã bỏ ghép đôi.")}
+                />
+              </>
+            )}
+            {!data.enabled && <span className="muted small">Bật Telegram và lưu trước khi ghép đôi.</span>}
+          </div>
+        </div>
+      )}
+      <ErrorText>{action.error}</ErrorText>
+      {note && !action.error && (
+        <p className="ok small" role="status">
+          {note}
+        </p>
+      )}
     </section>
   );
 }

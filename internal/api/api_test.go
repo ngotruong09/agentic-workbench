@@ -17,6 +17,7 @@ import (
 	"workbench/internal/engine"
 	"workbench/internal/runner"
 	"workbench/internal/store"
+	"workbench/internal/telegram"
 	"workbench/internal/testutil"
 )
 
@@ -61,13 +62,18 @@ func newEnvWith(t *testing.T, crewRunner runner.Runner) *env {
 		"index.html":    {Data: []byte("<!doctype html><title>Workbench</title>")},
 		"assets/app.js": {Data: []byte("console.log(1)")},
 	}
-	srv := httptest.NewServer(New(st, eng, dist, nil))
+	bot := telegram.New(st, eng, nil, telegram.Options{APIBase: "http://127.0.0.1:1"})
+	if err := bot.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(New(st, eng, dist, nil, bot))
 	eng.SetA2AURL(srv.URL + A2APath)
 	eng.SetCrewClaudeURL(srv.URL + CrewClaudePath)
 	t.Cleanup(func() {
 		srv.Close()
 		cancel()
 		eng.Wait()
+		bot.Wait()
 		st.Close()
 	})
 	return &env{t: t, srv: srv, st: st, eng: eng}
@@ -509,7 +515,7 @@ func TestSPAFallback(t *testing.T) {
 	st, _ := store.Open(filepath.Join(t.TempDir(), "w.db"))
 	defer st.Close()
 	eng, _ := engine.New(st, t.TempDir(), nil)
-	empty := httptest.NewServer(New(st, eng, fstest.MapFS{}, nil))
+	empty := httptest.NewServer(New(st, eng, fstest.MapFS{}, nil, nil))
 	defer empty.Close()
 	resp, err := http.Get(empty.URL + "/")
 	if err != nil {

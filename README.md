@@ -93,7 +93,7 @@ Trần tính trên **token mới**: token vào không lấy từ cache cộng to
 | Số agent chạy cùng lúc | 2 | Task còn lại nằm chờ |
 | Số lượt tối đa của một lần chạy | 50 | Lần chạy bị dừng, phần đã làm được giữ lại |
 
-Workbench không có nhịp tự chạy nền: agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp, duyệt plan, hoặc khi tới giờ bắt đầu của task hay giờ của lịch.
+Workbench không có nhịp tự chạy nền: agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp, duyệt plan (trên web hoặc qua Telegram), hoặc khi tới giờ bắt đầu của task hay giờ của lịch.
 
 Trong lúc Claude Code đang chạy, số token ra của tin nhắn đang sinh được ước lượng từ độ dài nội dung; con số chính xác được ghi lại khi lần chạy kết thúc bình thường.
 
@@ -127,6 +127,47 @@ Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy
 
 - Agent chỉ thấy các server mà task chọn, và được dùng **mọi tool** của chúng mà không hỏi lại. Hãy cân nhắc quyền của tài khoản mà server dùng, nhất là với database.
 - Biến môi trường và header lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện. Lúc chạy, chúng nằm trong một file cấu hình tạm và bị xóa khi phiên kết thúc.
+
+## Telegram
+
+Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, và nhận lệnh từ điện thoại. Workbench tự gọi ra Telegram (long polling) nên không mở cổng nào trên máy; bot không gọi model nên không tốn thêm token.
+
+**Thiết lập.**
+
+1. Trong Telegram, mở chat với **@BotFather** (tài khoản có dấu tick), gửi `/newbot` để tạo bot và nhận token. Nên gửi thêm `/setjoingroups` rồi chọn **Disable** để bot không bị thêm vào nhóm.
+2. Trong **Cài đặt** của workbench, mục **Telegram**: dán token, tích **Bật Telegram**, bấm **Lưu**. Trạng thái chuyển sang “Đã nối @tên_bot”.
+3. Bấm **Tạo mã ghép đôi**, rồi gửi mã đó cho bot từ tài khoản Telegram của bạn (hoặc bấm link “Mở Telegram và gửi mã”). Mã dùng một lần, hết hạn sau 10 phút, và bị hủy sau 5 lần gửi sai.
+4. Bấm **Gửi thử** để kiểm tra.
+
+**Bot báo khi nào.** Agent lập xong plan, agent hỏi lại, agent chạy xong (chờ duyệt, hoặc đã tự nhận kết quả), lần chạy lỗi hoặc chạm trần token, hàng chờ tạm dừng vì trần ngày, và khi tới giờ bắt đầu một task bạn tự làm. Việc bạn đã xử lý trên web thì bot không báo lại. Không gửi được (mất mạng) thì bot thử lại trong 15 phút rồi bỏ.
+
+**Thao tác.** Mỗi thông báo kèm các nút hợp với tình trạng của task: Duyệt plan, Nhận kết quả, Xem diff, Chạy tiếp, Dừng agent, Bỏ task. Muốn trả lời agent, góp ý cho plan hoặc yêu cầu sửa thì **reply vào tin nhắn của task**: nội dung thành bình luận và agent chạy tiếp.
+
+| Lệnh | Việc |
+|---|---|
+| `/status` | Số task đang chạy, đang chờ, chờ bạn; token hôm nay |
+| `/tasks` | Task còn mở; bấm `/t12` trong danh sách để mở task 12 |
+| `/task 12` | Thẻ của task kèm các nút |
+| `/new tiêu đề` | Tạo task: dòng đầu là tiêu đề, phần sau là nội dung; rồi chọn người nhận, project, model bằng nút |
+| `/run 12`, `/stop 12` | Chạy hoặc chạy tiếp; dừng agent hoặc rút khỏi hàng chờ |
+| `/approve 12` | Duyệt plan |
+| `/accept 12`, `/discard 12` | Nhận kết quả (merge) hoặc bỏ task; cả hai đều hỏi lại |
+| `/diff 12` | Tóm tắt thay đổi và file diff |
+| `/c 12 nội dung` | Gửi bình luận cho task |
+
+**Các chốt an toàn.**
+
+- Bot chỉ nghe đúng một tài khoản đã ghép đôi, trong chat riêng. Tin của người khác và tin trong nhóm bị bỏ qua, không có phản hồi.
+- Nhận kết quả và bỏ task luôn qua một bước xác nhận. Nút duyệt plan và nhận kết quả gắn với lần chạy mà tin nhắn mô tả: task đã chạy thêm thì nút cũ bị từ chối, để bạn không duyệt thứ chưa đọc.
+- Những gì bạn gửi lúc workbench chưa chạy bị bỏ qua khi workbench mở lại, và tin tới trễ quá 10 phút cũng vậy; bot báo để bạn gửi lại.
+- Lệnh làm đổi trạng thái task phải có số task sau một khoảng trắng. Chữ `/lệnh` trong một tin nhắn Telegram bấm vào là gửi đi ngay, nên dạng bấm được chỉ có `/t12`, là lệnh mở thẻ.
+
+**Cần biết.**
+
+- Tài khoản đã ghép đôi cho agent chạy được trên máy này, mà agent có thể có quyền chạy lệnh shell. Hãy bật xác minh 2 bước cho Telegram; mất quyền kiểm soát tài khoản thì bấm **Bỏ ghép đôi** hoặc **Xóa token** trong Cài đặt.
+- Mặc định bật “Gửi kèm nội dung”: plan, câu hỏi, trả lời của agent và diff đi qua máy chủ của Telegram (chat với bot không mã hóa đầu cuối). Tắt đi thì tin nhắn chỉ có tên task, trạng thái và các nút. Tên task luôn được gửi.
+- Token của bot lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện hay ghi vào log. Lộ token thì gửi `/revoke` cho BotFather.
+- Bot chỉ hoạt động khi workbench đang chạy và máy gọi được `api.telegram.org`. Mỗi bot chỉ nối được với một workbench.
 
 ## Cụm agent (CrewAI)
 
@@ -167,7 +208,7 @@ Tool nằm ngoài danh sách thì không tồn tại trong phiên (cờ `--tools
 
 ## Bảo mật
 
-API chỉ nhận request tới localhost và từ origin localhost; request thay đổi dữ liệu phải có `Content-Type: application/json`. Workbench không có đăng nhập, nên đừng đổi `-addr` sang địa chỉ mà máy khác truy cập được. Địa chỉ A2A của các cụm (`/a2a/...`) chịu cùng giới hạn này.
+API chỉ nhận request tới localhost và từ origin localhost; request thay đổi dữ liệu phải có `Content-Type: application/json`. Workbench không có đăng nhập, nên đừng đổi `-addr` sang địa chỉ mà máy khác truy cập được. Địa chỉ A2A của các cụm (`/a2a/...`) chịu cùng giới hạn này. Kênh duy nhất nhận lệnh từ ngoài máy là bot Telegram, nếu bạn bật (xem [Telegram](#telegram)).
 
 ## Phát triển
 
@@ -186,7 +227,7 @@ pnpm --dir web build    # gồm cả kiểm tra kiểu TypeScript
 cd crew; .venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
 ```
 
-Test không gọi model thật: runner Claude Code được thử với một lệnh `claude` giả phát lại các sự kiện stream-json, runner chuẩn OpenAI được thử với một server HTTP giả, engine được thử với một runner giả trên repo git tạm. Cụm agent được thử với CrewAI thật và một LLM giả (`crew/tests/fake_llm.py`) trả lời theo chỉ thị trong prompt; cụm chạy bằng Claude Code được thử với một runner Claude Code giả. Các bài này tự bỏ qua khi chưa có `crew\.venv`.
+Test không gọi model thật: runner Claude Code được thử với một lệnh `claude` giả phát lại các sự kiện stream-json, runner chuẩn OpenAI được thử với một server HTTP giả, engine được thử với một runner giả trên repo git tạm, bot Telegram được thử với một máy chủ Telegram giả. Cụm agent được thử với CrewAI thật và một LLM giả (`crew/tests/fake_llm.py`) trả lời theo chỉ thị trong prompt; cụm chạy bằng Claude Code được thử với một runner Claude Code giả. Các bài này tự bỏ qua khi chưa có `crew\.venv`.
 
 ## Cấu trúc
 
@@ -198,6 +239,7 @@ Test không gọi model thật: runner Claude Code được thử với một l�
 | `internal/gitx` | Các lệnh git: worktree, commit, diff, merge |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent) và bộ tool của runner chuẩn OpenAI |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm |
+| `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
@@ -236,6 +278,8 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET, POST | `/skills` | POST `{"name", "description", "body"}` |
 | GET, PUT, DELETE | `/skills/{name}` | PUT `{"description", "body"}`; các file đi kèm được giữ nguyên |
 | GET, POST | `/skill-imports` | GET: skill có thể nhập từ Claude Code. POST `{"names"}` để nhập |
+| GET, PUT, DELETE | `/telegram` | GET: trạng thái kết nối, không bao giờ có token. PUT `{"token", "enabled", "details"}` (token rỗng thì giữ token cũ; đổi token thì phải ghép đôi lại). DELETE: xóa token và ghép đôi |
+| POST | `/telegram/pair`, `/telegram/unpair`, `/telegram/test` | Tạo mã ghép đôi; bỏ ghép đôi; gửi một tin thử |
 | GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task |
 | GET | `/activity` | 300 sự kiện gần nhất |
 | GET, PUT | `/settings` | Các giới hạn và quyền của agent |

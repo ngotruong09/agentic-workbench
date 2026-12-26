@@ -17,6 +17,7 @@ import (
 
 	"workbench/internal/engine"
 	"workbench/internal/store"
+	"workbench/internal/telegram"
 )
 
 const (
@@ -28,13 +29,15 @@ const (
 type server struct {
 	store     *store.Store
 	engine    *engine.Engine
-	crewReady func() error // kiểm tra môi trường chạy cụm agent; nil = coi như sẵn sàng
+	crewReady func() error  // kiểm tra môi trường chạy cụm agent; nil = coi như sẵn sàng
+	tg        *telegram.Bot // bot Telegram; nil = bản này không có Telegram
 }
 
 // New trả về handler gồm API dưới /api/ và giao diện (dist) cho mọi đường dẫn còn lại.
 // crewReady báo lỗi khi môi trường chạy cụm agent chưa được cài, để giao diện nhắc người dùng.
-func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewReady func() error) http.Handler {
-	s := &server{store: st, engine: eng, crewReady: crewReady}
+// tg là bot Telegram để cấu hình qua API; nil thì không có các đường dẫn /api/telegram.
+func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewReady func() error, tg *telegram.Bot) http.Handler {
+	s := &server{store: st, engine: eng, crewReady: crewReady, tg: tg}
 	mux := http.NewServeMux()
 	route := func(pattern string, fn func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -105,6 +108,15 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewReady func() error
 	route("DELETE /api/skills/{name}", s.deleteSkill)
 	route("GET /api/skill-imports", s.listSkillImports)
 	route("POST /api/skill-imports", s.importSkills)
+
+	if tg != nil {
+		route("GET /api/telegram", s.getTelegram)
+		route("PUT /api/telegram", s.putTelegram)
+		route("DELETE /api/telegram", s.deleteTelegram)
+		route("POST /api/telegram/pair", s.pairTelegram)
+		route("POST /api/telegram/unpair", s.unpairTelegram)
+		route("POST /api/telegram/test", s.testTelegram)
+	}
 
 	route("GET /api/usage", s.usage)
 	route("GET /api/activity", s.activity)
@@ -200,9 +212,12 @@ func (e badRequest) Error() string { return string(e) }
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var bad badRequest
 	var state engine.Error
+	var tgErr telegram.Error
 	switch {
 	case errors.As(err, &bad):
 		writeErr(w, http.StatusBadRequest, bad.Error())
+	case errors.As(err, &tgErr):
+		writeErr(w, http.StatusBadRequest, tgErr.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeErr(w, http.StatusNotFound, "không tìm thấy")
 	case errors.Is(err, store.ErrDuplicate):

@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"workbench/internal/gitx"
@@ -59,8 +60,9 @@ type Engine struct {
 	llmURL string                // nơi tiến trình của cụm gọi về để chạy một bước bằng Claude Code
 	scopes map[string]*callScope // token của cụm đang chạy → quyền giao việc của nó
 
-	skills *skills.Library         // thư viện skill, nằm cạnh database
-	open   func(path string) error // mở một thư mục bằng trình quản lý file của máy
+	skills *skills.Library             // thư viện skill, nằm cạnh database
+	open   func(path string) error     // mở một thư mục bằng trình quản lý file của máy
+	notify atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
 }
 
 // New tạo engine. dataDir là nơi đặt worktree của các task; runners ánh xạ loại provider sang cách chạy.
@@ -129,9 +131,23 @@ func (e *Engine) Wake() {
 	}
 }
 
+// Event là một sự kiện engine vừa ghi vào nhật ký hoạt động.
+type Event struct {
+	Kind    string
+	TaskID  *int64
+	Message string
+}
+
+// SetNotify đăng ký hàm nhận mọi sự kiện engine ghi vào nhật ký (ví dụ để báo ra kênh khác). Hàm được gọi ngay trong
+// luồng đang xử lý task nên phải trả về ngay, không chờ mạng hay database.
+func (e *Engine) SetNotify(fn func(Event)) { e.notify.Store(&fn) }
+
 func (e *Engine) log(ctx context.Context, kind string, taskID *int64, msg string) {
 	if err := e.st.AddActivity(context.WithoutCancel(ctx), kind, taskID, msg); err != nil {
 		log.Printf("ghi nhật ký: %v", err)
+	}
+	if fn := e.notify.Load(); fn != nil {
+		(*fn)(Event{Kind: kind, TaskID: taskID, Message: msg})
 	}
 }
 

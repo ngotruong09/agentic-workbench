@@ -17,6 +17,7 @@ import (
 	"workbench/internal/engine"
 	"workbench/internal/runner"
 	"workbench/internal/store"
+	"workbench/internal/telegram"
 	"workbench/web"
 )
 
@@ -47,6 +48,12 @@ func main() {
 		log.Fatalf("khởi tạo engine: %v", err)
 	}
 
+	// Bot Telegram: báo khi task cần bạn và nhận lệnh từ người đã ghép đôi. Chưa cấu hình thì nó không nối đi đâu.
+	bot := telegram.New(st, eng, func(ctx context.Context, f store.TaskFields, run bool) (store.Task, error) {
+		return api.CreateTask(ctx, st, eng, f, run)
+	}, telegram.Options{})
+	eng.SetNotify(bot.Notify)
+
 	eng.SetA2AURL(localURL(*addr) + api.A2APath)
 	eng.SetCrewClaudeURL(localURL(*addr) + api.CrewClaudePath)
 
@@ -55,10 +62,13 @@ func main() {
 	if err := eng.Start(ctx); err != nil {
 		log.Fatalf("khởi động engine: %v", err)
 	}
+	if err := bot.Start(ctx); err != nil {
+		log.Fatalf("khởi động bot Telegram: %v", err)
+	}
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           api.New(st, eng, web.Dist(), crew.Check),
+		Handler:           api.New(st, eng, web.Dist(), crew.Check, bot),
 		ReadHeaderTimeout: 10 * time.Second,
 		// Request đang mở (ví dụ luồng log SSE) kết thúc khi workbench tắt.
 		BaseContext: func(net.Listener) context.Context { return ctx },
@@ -76,6 +86,7 @@ func main() {
 	}
 	// Chờ agent đang chạy dừng hẳn và ghi xong trạng thái trước khi đóng database.
 	eng.Wait()
+	bot.Wait()
 }
 
 // localURL là địa chỉ để tiến trình trên cùng máy gọi vào server đang nghe ở addr.
