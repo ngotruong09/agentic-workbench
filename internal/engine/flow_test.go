@@ -1,0 +1,430 @@
+package engine
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"workbench/internal/runner"
+	"workbench/internal/store"
+	"workbench/internal/testutil"
+)
+
+// says trả về hành vi agent: không sửa file, chỉ trả lời bằng text.
+func says(text string) func(context.Context, runner.Request, runner.Sink) (runner.Result, error) {
+	return func(_ context.Context, _ runner.Request, sink runner.Sink) (runner.Result, error) {
+		u := runner.Usage{Input: 10, Turns: 1}
+		sink.Usage(u)
+		return runner.Result{Text: text, SessionID: "phiên-1", Usage: u}, nil
+	}
+}
+
+func (f *fixture) create(fields store.TaskFields, deps ...int64) store.Task {
+	f.t.Helper()
+	if store.Automated(fields.Assignee) {
+		fields.ProjectID, fields.ProviderID, fields.Model = f.project.ID, f.provider.ID, "haiku"
+	}
+	task, err := f.st.CreateTask(f.ctx, store.NewTask{TaskFields: fields, DependsOn: deps})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return task
+}
+
+// Task ở cột cần làm không tự chạy; tới giờ bắt đầu thì task của agent chạy, task của người sang đang làm.
+func TestStartTimeMovesTasksOutOfTodo(t *testing.T) {
+	f := setup(t)
+	now := time.Date(2027, 3, 1, 9, 0, 0, 0, time.Local)
+	f.e.now = func() time.Time { return now }
+	at := func(d time.Duration) int64 { return now.Add(d).UnixMilli() }
+
+	idle := f.create(store.TaskFields{Title: "Không hẹn giờ", Assignee: store.AssigneeAgent})
+	later := f.create(store.TaskFields{Title: "Hẹn 10 giờ", Assignee: store.AssigneeAgent, StartAt: at(time.Hour)})
+	mine := f.create(store.TaskFields{Title: "Việc của tôi", StartAt: at(-2 * time.Hour)})
+	missed := f.create(store.TaskFields{Title: "Lỡ giờ khi workbench tắt", Assignee: store.AssigneeAgent, StartAt: at(-24 * time.Hour)})
+	after := f.create(store.TaskFields{Title: "Việc của tôi, sau việc của agent", Assignee: store.AssigneeMe, StartAt: at(-time.Hour)}, later.ID)
+
+	f.e.Tick(f.ctx)
+	f.waitFor(missed.ID, store.StatusReview)
+	if got, _ := f.st.GetTask(f.ctx, mine.ID); got.Status != store.StatusDoing || got.Assignee != store.AssigneeMe {
+		t.Fatalf("task của người tới giờ phải sang đang làm và về tay bạn: %+v", got)
+	}
+	for _, id := range []int64{idle.ID, later.ID, after.ID} {
+		if f.status(id) != store.StatusTodo {
+			t.Fatalf("task #%d phải còn ở cần làm, đang là %s", id, f.status(id))
+		}
+	}
+	if f.fake.count() != 1 {
+		t.Fatalf("chỉ task tới giờ được chạy, đã chạy %d lần", f.fake.count())
+	}
+	runs, _ := f.st.ListRuns(f.ctx, missed.ID)
+	if len(runs) != 1 || runs[0].Cause != "start" {
+		t.Fatalf("lý do chạy phải là tới giờ bắt đầu: %+v", runs)
+	}
+
+	// Bạn kéo task về cần làm: giờ đã kích hoạt rồi nên không tự bật lại.
+	if err := f.e.Move(f.ctx, mine.ID, store.StatusTodo); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	if f.status(mine.ID) != store.StatusTodo {
+		t.Fatal("task đã kéo về cần làm không được tự bắt đầu lại")
+	}
+
+	// Tới 10 giờ: task hẹn giờ chạy. Task của người chờ nó nên vẫn đứng yên dù giờ của mình đã qua.
+	now = now.Add(time.Hour)
+	f.e.Tick(f.ctx)
+	f.waitFor(later.ID, store.StatusReview)
+	f.e.Tick(f.ctx)
+	if f.status(after.ID) != store.StatusTodo {
+		t.Fatal("task phải chờ task trước xong dù đã tới giờ")
+	}
+	if err := f.e.Accept(f.ctx, later.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	if f.status(after.ID) != store.StatusDoing || f.status(idle.ID) != store.StatusTodo {
+		t.Fatalf("sau khi task trước xong: #%d là %s, task không hẹn giờ là %s", after.ID, f.status(after.ID), f.status(idle.ID))
+	}
+}
+
+// Duyệt plan trước: lần chạy đầu agent chỉ có tool đọc và trả về plan; bạn góp ý thì lập lại, duyệt thì mới làm thật.
+func TestPlanFirstWaitsForApproval(t *testing.T) {
+	f := setup(t)
+	f.fake.fn = says("Plan: sửa file a rồi chạy test.")
+	task := f.create(store.TaskFields{Title: "Thêm API", Prompt: "đề bài", Assignee: store.AssigneeAgent, PlanFirst: true})
+
+	refused(t, f.e.ApprovePlan(f.ctx, task.ID), "không có plan nào")
+	f.enqueue(task.ID)
+	f.e.Tick(f.ctx)
+	got := f.waitFor(task.ID, store.StatusWaiting)
+	if got.WaitingFor != store.WaitPlan || got.PlanApproved {
+		t.Fatalf("chạy xong bước lập plan: %+v", got)
+	}
+	req := f.fake.request(0)
+	if !slices.Equal(req.Tools, runner.PlanTools(true, false)) || !req.ReadOnly || req.Chrome || len(req.MCPServers) != 0 || len(req.ExtraTools) != 0 {
+		t.Fatalf("bước lập plan chỉ được có tool đọc: %+v", req)
+	}
+	if !strings.HasSuffix(req.Prompt, planFooter) || strings.Contains(req.Prompt, "Không cần commit") {
+		t.Fatalf("lời mở đầu của bước lập plan: %q", req.Prompt)
+	}
+	comments, _ := f.st.ListComments(f.ctx, task.ID, 0, store.AuthorAgent)
+	if len(comments) != 1 || comments[0].Body != "Plan: sửa file a rồi chạy test." {
+		t.Fatalf("plan phải nằm trong phần trao đổi: %+v", comments)
+	}
+	refused(t, f.e.Accept(f.ctx, task.ID), "chờ duyệt")
+
+	// Góp ý: agent lập lại plan trong cùng phiên, vẫn chỉ có tool đọc.
+	f.fake.fn = says("Plan mới: thêm cả test.")
+	f.st.AddComment(f.ctx, task.ID, store.AuthorUser, "nhớ thêm test", nil)
+	if err := f.e.Enqueue(f.ctx, task.ID, "comment"); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	deadline := time.Now().Add(10 * time.Second)
+	for f.fake.count() < 2 || f.status(task.ID) != store.StatusWaiting {
+		if time.Now().After(deadline) {
+			t.Fatalf("chờ lần lập plan thứ hai: %s", f.status(task.ID))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	req = f.fake.request(1)
+	if req.SessionID != "phiên-1" || req.Tools == nil || req.Prompt != "nhớ thêm test"+planResumeNote {
+		t.Fatalf("lập lại plan: %+v", req)
+	}
+
+	// Duyệt: lần chạy sau nối phiên cũ, có đủ tool và được làm thật.
+	f.fake.fn = writes("api.go", "package api\n", 20)
+	if err := f.e.ApprovePlan(f.ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	done := f.waitFor(task.ID, store.StatusReview)
+	if !done.PlanApproved || done.WaitingFor != "" {
+		t.Fatalf("sau khi duyệt plan: %+v", done)
+	}
+	req = f.fake.request(2)
+	if req.Tools != nil || req.ReadOnly || req.SessionID != "phiên-1" || req.Prompt != planApproved+promptFooter {
+		t.Fatalf("lần chạy sau khi duyệt: %+v", req)
+	}
+	runs, _ := f.st.ListRuns(f.ctx, task.ID)
+	if len(runs) != 3 || runs[2].Cause != "plan" {
+		t.Fatalf("các lần chạy: %+v", runs)
+	}
+	if !testutil.Exists(filepath.Join(done.Worktree, "api.go")) {
+		t.Fatal("sau khi duyệt, agent phải ghi được file")
+	}
+}
+
+// Phiên lập plan không nối lại được: lần chạy sau khi duyệt nhận lại đề bài kèm plan đã duyệt.
+func TestApprovedPlanIsRestatedInFreshSession(t *testing.T) {
+	f := setup(t)
+	f.fake.fn = says("Plan: ba bước.")
+	task := f.create(store.TaskFields{Title: "Việc", Prompt: "đề bài", Assignee: store.AssigneeAgent, PlanFirst: true})
+	f.enqueue(task.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(task.ID, store.StatusWaiting)
+	f.st.SetTaskSession(f.ctx, task.ID, "", "")
+
+	f.fake.fn = writes("x.txt", "x\n", 5)
+	if err := f.e.ApprovePlan(f.ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(task.ID, store.StatusReview)
+	want := "Việc\n\nđề bài\n\nKế hoạch dưới đây đã được người giao việc duyệt, hãy làm theo:\nPlan: ba bước." + promptFooter
+	if got := f.fake.request(1).Prompt; got != want {
+		t.Fatalf("lời mở đầu phiên mới sau khi duyệt:\n%q\nmuốn:\n%q", got, want)
+	}
+}
+
+// Agent cần hỏi: lần chạy dừng ở trạng thái chờ bạn thay vì chờ duyệt; bạn trả lời bằng bình luận rồi agent chạy tiếp.
+func TestAgentQuestionWaitsForAnswer(t *testing.T) {
+	for text, want := range map[string]bool{
+		"Đã xong.":                              false,
+		"Tôi cần hỏi thêm vài điều.":            false,
+		"Chưa rõ.\nCẦN HỎI: dùng bảng nào?":     true,
+		"- **Cần hỏi:** dùng bảng nào?":         true,
+		"> cần hỏi : schema nào?\nphần còn lại": true,
+	} {
+		if asksUser(text) != want {
+			t.Errorf("asksUser(%q) phải là %v", text, want)
+		}
+	}
+
+	f := setup(t)
+	f.fake.fn = says("Thiếu thông tin.\nCẦN HỎI: API trả về JSON hay XML?")
+	task := f.task("Viết API")
+	f.enqueue(task.ID)
+	f.e.Tick(f.ctx)
+	got := f.waitFor(task.ID, store.StatusWaiting)
+	if got.WaitingFor != store.WaitQuestion {
+		t.Fatalf("agent hỏi: %+v", got)
+	}
+	if st, _ := f.e.Status(f.ctx); st.Review != 1 {
+		t.Fatalf("task đang chờ bạn phải được đếm: %+v", st)
+	}
+
+	f.fake.fn = writes("api.go", "package api\n", 10)
+	f.st.AddComment(f.ctx, task.ID, store.AuthorUser, "JSON", nil)
+	if err := f.e.Enqueue(f.ctx, task.ID, "comment"); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(task.ID, store.StatusReview)
+	if req := f.fake.request(1); req.Prompt != "JSON" || req.SessionID != "phiên-1" {
+		t.Fatalf("agent phải nhận câu trả lời trong cùng phiên: %+v", req)
+	}
+
+	// Bỏ một task đang chờ bạn thì được.
+	other := f.task("Việc khác")
+	f.fake.fn = says("CẦN HỎI: làm gì?")
+	f.enqueue(other.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(other.ID, store.StatusWaiting)
+	if err := f.e.Discard(f.ctx, other.ID); err != nil || f.status(other.ID) != store.StatusDiscarded {
+		t.Fatalf("bỏ task đang chờ: %v", err)
+	}
+}
+
+// Tự nhận kết quả: chạy xong là merge, nên task chạy sau nó bắt đầu được mà không cần bạn bấm.
+func TestAutoAcceptRunsAChainUnattended(t *testing.T) {
+	f := setup(t)
+	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		name := "một.txt"
+		if testutil.Exists(filepath.Join(req.Workdir, "một.txt")) {
+			name = "hai.txt" // task sau thấy kết quả của task trước trong worktree của nó
+		}
+		return writes(name, "x\n", 10)(ctx, req, sink)
+	}
+	first := f.create(store.TaskFields{Title: "Bước một", Assignee: store.AssigneeAgent, AutoAccept: true})
+	second := f.create(store.TaskFields{Title: "Bước hai", Assignee: store.AssigneeAgent}, first.ID)
+	f.enqueue(second.ID)
+	f.enqueue(first.ID)
+	f.e.Tick(f.ctx)
+	done := f.waitFor(first.ID, store.StatusDone)
+	if done.Worktree != "" || !testutil.Exists(filepath.Join(f.repo, "một.txt")) {
+		t.Fatalf("kết quả phải được merge vào repo và worktree được dọn: %+v", done)
+	}
+	f.e.Tick(f.ctx)
+	got := f.waitFor(second.ID, store.StatusReview)
+	if !testutil.Exists(filepath.Join(got.Worktree, "hai.txt")) {
+		t.Fatal("task sau phải chạy trên code đã có kết quả của task trước")
+	}
+
+	// Không merge được thì task ở lại chờ duyệt kèm lý do, không mất kết quả.
+	// Trong lúc agent làm, repo chính có thêm một commit đụng cùng file.
+	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		testutil.Write(t, filepath.Join(f.repo, "xung-dot.txt"), "của người\n")
+		testutil.Git(t, f.repo, "add", "-A")
+		testutil.Git(t, f.repo, "commit", "-m", "xung đột")
+		return writes("xung-dot.txt", "của agent\n", 10)(ctx, req, sink)
+	}
+	clash := f.create(store.TaskFields{Title: "Sẽ xung đột", Assignee: store.AssigneeAgent, AutoAccept: true})
+	f.enqueue(clash.ID)
+	f.e.Tick(f.ctx)
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		got, _ := f.st.GetTask(f.ctx, clash.ID)
+		if got.Status == store.StatusReview && got.Error != "" {
+			if !strings.Contains(got.Error, "Không tự nhận được kết quả") || got.Worktree == "" {
+				t.Fatalf("task không merge được: %+v", got)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("chờ task xung đột: %+v", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSetDepsRejectsCyclesAndBusyTasks(t *testing.T) {
+	f := setup(t)
+	a := f.own("A", store.AssigneeMe)
+	b := f.own("B", store.AssigneeMe, a.ID)
+	c := f.own("C", store.AssigneeMe, b.ID)
+
+	refused(t, f.e.SetDeps(f.ctx, a.ID, []int64{a.ID}), "chính nó")
+	refused(t, f.e.SetDeps(f.ctx, a.ID, []int64{c.ID}), "không thể chờ ngược lại")
+	refused(t, f.e.SetDeps(f.ctx, a.ID, []int64{999}), "không tồn tại")
+	if err := f.e.SetDeps(f.ctx, c.ID, []int64{a.ID, b.ID, a.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.st.GetTask(f.ctx, c.ID); !slices.Equal(got.DependsOn, []int64{a.ID, b.ID}) {
+		t.Fatalf("phụ thuộc mới: %v", got.DependsOn)
+	}
+	if err := f.e.SetDeps(f.ctx, c.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if blocked, _ := f.e.Blocked(f.ctx, mustTask(f, c.ID)); len(blocked) != 0 {
+		t.Fatalf("đã bỏ phụ thuộc mà vẫn bị chặn: %v", blocked)
+	}
+
+	f.fake.fn = blocks(5)
+	busy := f.task("Đang chạy")
+	f.enqueue(busy.ID)
+	refused(t, f.e.SetDeps(f.ctx, busy.ID, []int64{a.ID}), "hàng chờ hoặc đang chạy")
+	// Gửi lại đúng danh sách đang có thì không coi là thay đổi, kể cả với task đã đóng.
+	f.e.Move(f.ctx, a.ID, store.StatusDone)
+	if err := f.e.SetDeps(f.ctx, a.ID, nil); err != nil {
+		t.Fatalf("không đổi gì trên task đã đóng: %v", err)
+	}
+	refused(t, f.e.SetDeps(f.ctx, a.ID, []int64{b.ID}), "đã đóng")
+}
+
+func mustTask(f *fixture, id int64) store.Task {
+	f.t.Helper()
+	task, err := f.st.GetTask(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return task
+}
+
+// Skill và MCP server của task tới được phiên Claude Code, và skill không lọt vào kết quả của task.
+func TestTaskSkillsAndMCPReachClaudeCode(t *testing.T) {
+	f := setup(t)
+	if _, err := f.e.Skills().Save("viet-api", "Cách viết API ở đây", "Bước 1: đọc code.", true); err != nil {
+		t.Fatal(err)
+	}
+	mcp, err := f.st.CreateMCPServer(f.ctx, store.MCPServer{Name: "oracle", Kind: store.MCPStdio, Command: "npx", Args: []string{"-y", "pkg"}, Vars: map[string]string{"TOKEN": "bí mật"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	web, _ := f.st.CreateMCPServer(f.ctx, store.MCPServer{Name: "web", Kind: store.MCPHTTP, URL: "https://x/mcp", Vars: map[string]string{"Authorization": "Bearer t"}})
+	set := store.DefaultSettings()
+	set.ClaudeExtraTools, set.ClaudeDeniedTools = "Bash(git log *)", "WebSearch, Bash(rm *)"
+	f.st.SaveSettings(f.ctx, set)
+
+	var seen string
+	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		raw, _ := os.ReadFile(filepath.Join(req.Workdir, ".claude", "skills", "viet-api", "SKILL.md"))
+		seen = string(raw)
+		return writes("api.go", "package api\n", 10)(ctx, req, sink)
+	}
+	task := f.create(store.TaskFields{
+		Title: "Viết API", Prompt: "đề bài", Assignee: store.AssigneeAgent,
+		MCP: store.IDList([]int64{mcp.ID, web.ID, 999}), Skills: store.NameList([]string{"viet-api", "da-xoa"}), SkillsMust: true,
+	})
+	got := f.runToReview(task.ID)
+
+	if !strings.Contains(seen, "Bước 1: đọc code.") {
+		t.Fatalf("trong lúc chạy, skill phải nằm trong .claude/skills của worktree: %q", seen)
+	}
+	if testutil.Exists(filepath.Join(got.Worktree, ".claude")) {
+		t.Fatal("skill phải được gỡ khỏi worktree sau lần chạy")
+	}
+	if diff, _ := f.e.Diff(f.ctx, task.ID); strings.Contains(diff.Patch, "SKILL.md") || !strings.Contains(diff.Patch, "api.go") {
+		t.Fatalf("skill không được nằm trong kết quả của task:\n%s", diff.Stat)
+	}
+	req := f.fake.request(0)
+	if !strings.Contains(req.Prompt, "Skill có sẵn cho task này (gọi bằng tool Skill):\n- viet-api: Cách viết API ở đây\nBắt buộc dùng các skill trên") {
+		t.Fatalf("đề bài phải nhắc tới skill: %q", req.Prompt)
+	}
+	if !slices.Equal(req.ExtraTools, []string{"Bash(git log *)", "Skill"}) || !slices.Equal(req.DeniedTools, []string{"WebSearch", "Bash(rm *)"}) || req.Tools != nil {
+		t.Fatalf("tool cấp thêm và tool cấm: %+v / %+v", req.ExtraTools, req.DeniedTools)
+	}
+	if len(req.MCPServers) != 2 || req.MCPServers[0].Name != "oracle" || req.MCPServers[0].Config["command"] != "npx" ||
+		req.MCPServers[0].Config["env"].(map[string]string)["TOKEN"] != "bí mật" ||
+		req.MCPServers[1].Config["type"] != "http" || req.MCPServers[1].Config["headers"].(map[string]string)["Authorization"] != "Bearer t" {
+		t.Fatalf("MCP server gửi cho Claude Code: %+v", req.MCPServers)
+	}
+	events, _ := f.st.ListRunEvents(f.ctx, mustRun(f, task.ID).ID, 0, 100)
+	var log []string
+	for _, ev := range events {
+		log = append(log, ev.Content)
+	}
+	joined := strings.Join(log, "\n")
+	for _, want := range []string{"MCP server #999 mà task chọn không còn nữa", "MCP server được cấp cho lần chạy: oracle, web.", "Skill được nạp cho lần chạy: viet-api.", "Skill da-xoa: không còn trong thư viện skill."} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("log lần chạy thiếu %q:\n%s", want, joined)
+		}
+	}
+	if strings.Contains(joined, "bí mật") {
+		t.Fatal("giá trị bí mật của MCP server không được ghi vào log")
+	}
+}
+
+func mustRun(f *fixture, taskID int64) store.Run {
+	f.t.Helper()
+	runs, err := f.st.ListRuns(f.ctx, taskID)
+	if err != nil || len(runs) == 0 {
+		f.t.Fatalf("task #%d chưa có lần chạy nào (%v)", taskID, err)
+	}
+	return runs[len(runs)-1]
+}
+
+func TestOpenFolders(t *testing.T) {
+	f := setup(t)
+	var opened []string
+	f.e.SetOpener(func(path string) error {
+		opened = append(opened, path)
+		return nil
+	})
+	task := f.task("Việc")
+	refused(t, second(f.e.OpenTaskFolder(f.ctx, task.ID, true)), "chưa có thư mục làm việc")
+	if path, err := f.e.OpenTaskFolder(f.ctx, task.ID, false); err != nil || path != f.project.RepoPath {
+		t.Fatalf("mở repo của task: %q %v", path, err)
+	}
+	got := f.runToReview(task.ID)
+	if path, err := f.e.OpenTaskFolder(f.ctx, task.ID, true); err != nil || path != got.Worktree {
+		t.Fatalf("mở worktree: %q %v", path, err)
+	}
+	if path, err := f.e.OpenProjectFolder(f.ctx, f.project.ID); err != nil || path != f.project.RepoPath {
+		t.Fatalf("mở project: %q %v", path, err)
+	}
+	if !slices.Equal(opened, []string{f.project.RepoPath, got.Worktree, f.project.RepoPath}) {
+		t.Fatalf("các thư mục đã mở: %v", opened)
+	}
+	loose := f.own("Không có project", store.AssigneeMe)
+	refused(t, second(f.e.OpenTaskFolder(f.ctx, loose.ID, false)), "chưa gắn với project")
+	gone, _ := f.st.CreateProject(f.ctx, "mất", filepath.Join(t.TempDir(), "khong-co"))
+	refused(t, second(f.e.OpenProjectFolder(f.ctx, gone.ID)), "không còn trên máy")
+}
+
+func second(_ string, err error) error { return err }

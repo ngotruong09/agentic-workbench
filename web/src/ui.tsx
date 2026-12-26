@@ -201,6 +201,26 @@ export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: unk
   return { data, error, reload, setData };
 }
 
+/** Giữ một giá trị trong sessionStorage để bộ lọc còn nguyên khi mở một task rồi quay lại trang. */
+export function useStored<T>(key: string, initial: T) {
+  const [value, setValue] = useState<T>(() => {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw === null ? initial : { ...initial, ...(JSON.parse(raw) as T) };
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(value));
+    } catch {
+      // Không lưu được thì bộ lọc chỉ mất khi rời trang.
+    }
+  }, [key, value]);
+  return [value, setValue] as const;
+}
+
 /** Chạy một thao tác bất đồng bộ, giữ trạng thái đang chạy và lỗi để hiển thị. */
 export function useAction() {
   const [busy, setBusy] = useState(false);

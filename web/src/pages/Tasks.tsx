@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ManualStatus, type Task, type TaskStatus } from "../api";
 import { TaskDialog } from "../TaskDialog";
-import { Avatar, ErrorText, Icon, PRIORITY_LABELS, StatusPill, assigneeLabel, automated, dueInfo, message, num, usePoll, when } from "../ui";
+import { Avatar, ErrorText, Icon, PRIORITY_LABELS, StatusPill, assigneeLabel, automated, dueInfo, message, num, usePoll, useStored, when } from "../ui";
 
 type ColumnKey = "todo" | "doing" | "review" | "done";
 
@@ -65,26 +65,6 @@ function dropAction(task: Task, column: ColumnKey): Drop {
     case "done":
       return { kind: "status", status: "done" };
   }
-}
-
-/** Giữ một giá trị trong sessionStorage để bộ lọc còn nguyên khi mở một task rồi quay lại bảng. */
-function useStored<T>(key: string, initial: T) {
-  const [value, setValue] = useState<T>(() => {
-    try {
-      const raw = sessionStorage.getItem(key);
-      return raw === null ? initial : (JSON.parse(raw) as T);
-    } catch {
-      return initial;
-    }
-  });
-  useEffect(() => {
-    try {
-      sessionStorage.setItem(key, JSON.stringify(value));
-    } catch {
-      // Không lưu được thì bộ lọc chỉ mất khi rời trang.
-    }
-  }, [key, value]);
-  return [value, setValue] as const;
 }
 
 const NO_FILTER = { q: "", project: 0, who: "all", priority: "all", discarded: false };

@@ -28,7 +28,8 @@ func TestMain(m *testing.M) {
 
 func fakeClaude(mode string) {
 	prompt, _ := io.ReadAll(os.Stdin)
-	args := strings.Join(os.Args[1:], " ")
+	// Dấu gạch chéo ngược trong đường dẫn Windows sẽ làm hỏng chuỗi JSON in ra bên dưới.
+	args := strings.ReplaceAll(strings.Join(os.Args[1:], " "), `\`, "/")
 	usage := func(in, create, read, out int) string {
 		return fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}`, in, create, read, out)
 	}

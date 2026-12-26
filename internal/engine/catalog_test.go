@@ -36,7 +36,7 @@ func TestOwnTaskMovesByHand(t *testing.T) {
 	refused(t, f.e.Enqueue(f.ctx, mine.ID, "manual"), "chưa được giao cho agent")
 	refused(t, f.e.Cancel(f.ctx, mine.ID), "chỉ dành cho task giao cho agent")
 	refused(t, f.e.Discard(f.ctx, mine.ID), "chỉ dành cho task giao cho agent")
-	refused(t, f.e.Move(f.ctx, mine.ID, store.StatusReview), "Không chuyển được")
+	refused(t, f.e.Move(f.ctx, mine.ID, store.StatusQueued), "Không chuyển được")
 	refused(t, f.e.Move(f.ctx, next.ID, store.StatusDone), "giao cho agent")
 
 	// Bắt đầu làm một task chưa gán thì bạn là người nhận.

@@ -36,6 +36,7 @@ type env struct {
 	t   *testing.T
 	srv *httptest.Server
 	st  *store.Store
+	eng *engine.Engine
 }
 
 func newEnv(t *testing.T) *env { return newEnvWith(t, fakeRunner{}) }
@@ -69,7 +70,7 @@ func newEnvWith(t *testing.T, crewRunner runner.Runner) *env {
 		eng.Wait()
 		st.Close()
 	})
-	return &env{t: t, srv: srv, st: st}
+	return &env{t: t, srv: srv, st: st, eng: eng}
 }
 
 // call gửi một request JSON và giải mã phản hồi vào out (nếu có); trả về mã HTTP.
@@ -282,7 +283,7 @@ func TestCatalogOverHTTP(t *testing.T) {
 	for name, body := range map[string]map[string]any{
 		"độ ưu tiên lạ":            {"priority": "gấp"},
 		"hạn chót sai dạng":        {"dueDate": "01/03/2027"},
-		"trạng thái không tự đổi":  {"status": "review"},
+		"trạng thái không tự đổi":  {"status": "queued"},
 		"người nhận lạ":            {"assignee": "ai đó"},
 		"giao agent thiếu project": {"assignee": "agent", "providerId": providerID},
 		"xóa tiêu đề":              {"title": " "},
