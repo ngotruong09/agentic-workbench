@@ -1,0 +1,414 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	st, err := Open(filepath.Join(t.TempDir(), "workbench.db"))
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return st
+}
+
+// seed tạo một project và trả về id của nó cùng id provider Claude Code có sẵn.
+func seed(t *testing.T, st *Store) (projectID, providerID int64) {
+	t.Helper()
+	ctx := context.Background()
+	p, err := st.CreateProject(ctx, "demo", `C:\repo`)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	providers, err := st.ListProviders(ctx)
+	if err != nil || len(providers) != 1 || providers[0].Kind != KindClaudeCLI {
+		t.Fatalf("muốn đúng một provider Claude Code có sẵn, nhận %+v (%v)", providers, err)
+	}
+	return p.ID, providers[0].ID
+}
+
+func TestTasksRoundTripAndSurviveReopen(t *testing.T) {
+	ctx := context.Background()
+	// Tên thư mục có dấu cách và ký tự đặc biệt của URI để kiểm tra việc dựng DSN.
+	path := filepath.Join(t.TempDir(), "thư mục #1 100%", "workbench.db")
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	projectID, providerID := seed(t, st)
+	first, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "Việc đầu", Prompt: "làm gì đó", Assignee: AssigneeAgent, ProjectID: projectID, ProviderID: providerID, Model: "haiku"}})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	second, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "Việc hai", Assignee: AssigneeAgent, ProjectID: projectID, ProviderID: providerID}, DependsOn: []int64{first.ID}})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	if first.ID == second.ID || first.Status != StatusTodo || first.CreatedAt.IsZero() || first.ProjectName != "demo" {
+		t.Fatalf("task tạo ra không hợp lệ: %+v %+v", first, second)
+	}
+	if len(first.DependsOn) != 0 || len(second.DependsOn) != 1 || second.DependsOn[0] != first.ID {
+		t.Fatalf("phụ thuộc sai: %v %v", first.DependsOn, second.DependsOn)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	// Mở lại: migration không chạy lại, dữ liệu còn nguyên.
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("Open lần hai: %v", err)
+	}
+	defer st.Close()
+
+	tasks, err := st.ListTasks(ctx)
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 2 || tasks[0].ID != second.ID || tasks[1].ID != first.ID {
+		t.Fatalf("muốn 2 task, mới nhất trước; nhận %+v", tasks)
+	}
+	got, err := st.GetTask(ctx, first.ID)
+	if err != nil {
+		t.Fatalf("GetTask: %v", err)
+	}
+	if got.Title != "Việc đầu" || got.Prompt != "làm gì đó" || got.Model != "haiku" || !got.CreatedAt.Equal(first.CreatedAt) {
+		t.Fatalf("GetTask trả sai: %+v", got)
+	}
+	if _, err := st.GetTask(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("task không tồn tại: muốn ErrNotFound, nhận %v", err)
+	}
+}
+
+func TestListTasksEmptyIsNotNil(t *testing.T) {
+	st := open(t)
+	tasks, err := st.ListTasks(context.Background())
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if tasks == nil || len(tasks) != 0 {
+		t.Fatalf("muốn slice rỗng (JSON []), nhận %#v", tasks)
+	}
+}
+
+// Database tạo bởi bản giai đoạn 1 (chỉ có migration 1) phải nâng cấp được mà không mất task cũ.
+func TestUpgradeFromPhase1Database(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		migrations[0],
+		`INSERT INTO tasks (title, prompt, status, created_at, updated_at) VALUES ('task cũ', 'p', 'todo', 1, 1)`,
+		`PRAGMA user_version = 1`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open database giai đoạn 1: %v", err)
+	}
+	defer st.Close()
+	tasks, err := st.ListTasks(ctx)
+	if err != nil || len(tasks) != 1 {
+		t.Fatalf("ListTasks: %v %+v", err, tasks)
+	}
+	if got := tasks[0]; got.Title != "task cũ" || got.ProjectID != nil || got.ProviderID != nil || got.ProjectName != "" {
+		t.Fatalf("task cũ sau nâng cấp sai: %+v", got)
+	}
+	if got := tasks[0]; got.Assignee != AssigneeNone || got.Priority != PriorityNormal || got.DueDate != "" {
+		t.Fatalf("task cũ không có provider phải thành chưa gán, ưu tiên thường: %+v", got)
+	}
+}
+
+// Database của bản trước khi có danh mục (migration 1 và 2): task đã có provider phải được coi là giao cho agent.
+func TestUpgradeMarksOldAgentTasks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		migrations[0], migrations[1],
+		`INSERT INTO projects (name, repo_path, created_at) VALUES ('demo', 'C:/repo', 1)`,
+		`INSERT INTO tasks (title, status, project_id, provider_id, model, created_at, updated_at) VALUES ('của agent', 'review', 1, 1, 'haiku', 1, 1)`,
+		`PRAGMA user_version = 2`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.40s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	got, err := st.GetTask(context.Background(), 1)
+	if err != nil || got.Assignee != AssigneeAgent || got.Status != StatusReview || got.Priority != PriorityNormal {
+		t.Fatalf("task cũ của agent sau nâng cấp: %+v %v", got, err)
+	}
+}
+
+func TestCatalogFieldsQueueOrderAndDelete(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	projectID, providerID := seed(t, st)
+
+	// Task tự làm không cần project hay provider.
+	mine, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "tự làm", Assignee: AssigneeMe, Priority: PriorityHigh, DueDate: "2027-01-15"}})
+	if err != nil || mine.ProjectID != nil || mine.ProviderID != nil || mine.Assignee != AssigneeMe || mine.Priority != PriorityHigh || mine.DueDate != "2027-01-15" {
+		t.Fatalf("task tự làm: %+v %v", mine, err)
+	}
+
+	agent := func(title, priority string) Task {
+		task, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: title, Assignee: AssigneeAgent, Priority: priority, ProjectID: projectID, ProviderID: providerID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.QueueTask(ctx, task.ID); err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	low, normal, high := agent("thấp", PriorityLow), agent("thường", ""), agent("cao", PriorityHigh)
+	queued, err := st.QueuedTasks(ctx)
+	if err != nil || len(queued) != 3 || queued[0].ID != high.ID || queued[1].ID != normal.ID || queued[2].ID != low.ID {
+		t.Fatalf("hàng chờ phải xếp ưu tiên cao trước: %+v %v", queued, err)
+	}
+
+	// Sửa: giữ thông báo lỗi khi trạng thái không đổi, xóa khi đổi.
+	st.SetTaskStatus(ctx, low.ID, StatusFailed, "hỏng")
+	f := low.Fields()
+	f.Title, f.Priority = "thấp, đã sửa", PriorityHigh
+	if err := st.UpdateTask(ctx, low.ID, f, StatusFailed); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetTask(ctx, low.ID); got.Title != "thấp, đã sửa" || got.Priority != PriorityHigh || got.Error != "hỏng" {
+		t.Fatalf("sửa mà không đổi trạng thái: %+v", got)
+	}
+	f.Assignee, f.ProviderID = AssigneeMe, 0
+	if err := st.UpdateTask(ctx, low.ID, f, StatusTodo); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetTask(ctx, low.ID); got.Assignee != AssigneeMe || got.ProviderID != nil || got.ProjectID == nil || got.Error != "" || got.Status != StatusTodo {
+		t.Fatalf("đổi người nhận: %+v", got)
+	}
+	if err := st.UpdateTask(ctx, 9999, f, StatusTodo); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("sửa task không tồn tại: %v", err)
+	}
+
+	// Xóa: quan hệ phụ thuộc và bình luận đi theo task.
+	waiting, _ := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "chờ"}, DependsOn: []int64{mine.ID}})
+	if deps, err := st.OpenDependents(ctx, mine.ID); err != nil || len(deps) != 1 || deps[0] != waiting.ID {
+		t.Fatalf("OpenDependents: %v %v", deps, err)
+	}
+	st.SetTaskStatus(ctx, waiting.ID, StatusDone, "")
+	if deps, _ := st.OpenDependents(ctx, mine.ID); len(deps) != 0 {
+		t.Fatalf("task đã xong không còn tính là đang chờ: %v", deps)
+	}
+	st.AddComment(ctx, mine.ID, AuthorUser, "ghi chú", nil)
+	if err := st.DeleteTask(ctx, mine.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetTask(ctx, mine.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("task đã xóa vẫn còn: %v", err)
+	}
+	if got, _ := st.GetTask(ctx, waiting.ID); len(got.DependsOn) != 0 {
+		t.Fatalf("phụ thuộc vào task đã xóa phải mất theo: %v", got.DependsOn)
+	}
+	if err := st.DeleteTask(ctx, mine.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("xóa lần hai: %v", err)
+	}
+}
+
+func TestRunsUsageAndComments(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	projectID, providerID := seed(t, st)
+	task, _ := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "t", Assignee: AssigneeAgent, ProjectID: projectID, ProviderID: providerID}})
+
+	c1, err := st.AddComment(ctx, task.ID, AuthorUser, "ghi chú", nil)
+	if err != nil {
+		t.Fatalf("AddComment: %v", err)
+	}
+	if err := st.QueueTask(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	queued, _ := st.QueuedTasks(ctx)
+	if len(queued) != 1 || queued[0].QueuedAt == nil {
+		t.Fatalf("QueuedTasks: %+v", queued)
+	}
+
+	run, err := st.StartRun(ctx, task.ID, "Claude Code (CLI)", "haiku", "manual", c1.ID)
+	if err != nil {
+		t.Fatalf("StartRun: %v", err)
+	}
+	if got, _ := st.GetTask(ctx, task.ID); got.Status != StatusRunning {
+		t.Fatalf("StartRun phải chuyển task sang running, nhận %s", got.Status)
+	}
+	if err := st.AddRunEvent(ctx, run.ID, "text", "xin chào"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpdateRunUsage(ctx, run.ID, 100, 5000, 20, 0.5, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AddComment(ctx, task.ID, AuthorAgent, "xong", &run.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.FinishRun(ctx, run.ID, RunSucceeded, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	got, _ := st.GetRun(ctx, run.ID)
+	if got.Status != RunSucceeded || got.FinishedAt == nil || got.InputTokens != 100 || got.CachedTokens != 5000 || got.Turns != 3 {
+		t.Fatalf("GetRun: %+v", got)
+	}
+	// Trần tính theo token mới (vào + ra), không tính phần đọc từ cache.
+	if n, _ := st.TaskTokens(ctx, task.ID); n != 120 {
+		t.Fatalf("TaskTokens = %d, muốn 120", n)
+	}
+	if n, _ := st.TokensSince(ctx, time.Now().Add(-time.Hour)); n != 120 {
+		t.Fatalf("TokensSince = %d, muốn 120", n)
+	}
+	if n, _ := st.TokensSince(ctx, time.Now().Add(time.Hour)); n != 0 {
+		t.Fatalf("TokensSince tương lai = %d, muốn 0", n)
+	}
+	if after, _ := st.GetTask(ctx, task.ID); after.Tokens != 120 || after.Cost != 0.5 {
+		t.Fatalf("tổng trên task sai: %+v", after)
+	}
+	if last, _ := st.LastRunCommentID(ctx, task.ID); last != c1.ID {
+		t.Fatalf("LastRunCommentID = %d, muốn %d", last, c1.ID)
+	}
+	events, _ := st.ListRunEvents(ctx, run.ID, 0, 10)
+	if len(events) != 1 || events[0].Content != "xin chào" {
+		t.Fatalf("ListRunEvents: %+v", events)
+	}
+	if more, _ := st.ListRunEvents(ctx, run.ID, events[0].ID, 10); len(more) != 0 {
+		t.Fatalf("ListRunEvents sau id cuối phải rỗng: %+v", more)
+	}
+	userOnly, _ := st.ListComments(ctx, task.ID, 0, AuthorUser)
+	all, _ := st.ListComments(ctx, task.ID, 0, "")
+	if len(userOnly) != 1 || len(all) != 2 || all[1].RunID == nil || *all[1].RunID != run.ID {
+		t.Fatalf("ListComments: %+v / %+v", userOnly, all)
+	}
+	rows, _ := st.UsageRows(ctx, time.Now().Add(-time.Hour))
+	if len(rows) != 1 || rows[0].Model != "haiku" || rows[0].TaskTitle != "t" {
+		t.Fatalf("UsageRows: %+v", rows)
+	}
+}
+
+func TestFailInterrupted(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	projectID, providerID := seed(t, st)
+	task, _ := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "t", Assignee: AssigneeAgent, ProjectID: projectID, ProviderID: providerID}})
+	run, _ := st.StartRun(ctx, task.ID, "p", "m", "manual", 0)
+
+	n, err := st.FailInterrupted(ctx, "bị tắt")
+	if err != nil || n != 1 {
+		t.Fatalf("FailInterrupted: %d %v", n, err)
+	}
+	gotTask, _ := st.GetTask(ctx, task.ID)
+	gotRun, _ := st.GetRun(ctx, run.ID)
+	if gotTask.Status != StatusFailed || gotTask.Error != "bị tắt" || gotRun.Status != RunFailed || gotRun.FinishedAt == nil {
+		t.Fatalf("sau FailInterrupted: %+v %+v", gotTask, gotRun)
+	}
+}
+
+func TestProviderKeyIsKeptAndInUseIsProtected(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	projectID, _ := seed(t, st)
+
+	p, err := st.CreateProvider(ctx, Provider{Name: "hub", Kind: KindOpenAI, BaseURL: "https://x/v1", APIKey: "k1", Models: []string{"a", "b"}, PriceIn: 1, PriceOut: 2})
+	if err != nil {
+		t.Fatalf("CreateProvider: %v", err)
+	}
+	if !p.HasKey || len(p.Models) != 2 {
+		t.Fatalf("provider: %+v", p)
+	}
+	// Sửa mà để trống key thì giữ key cũ.
+	p.Name, p.APIKey = "hub 2", ""
+	p, err = st.UpdateProvider(ctx, p)
+	if err != nil || p.Name != "hub 2" || p.APIKey != "k1" {
+		t.Fatalf("UpdateProvider phải giữ key cũ: %+v %v", p, err)
+	}
+	p.APIKey = "k2"
+	if p, _ = st.UpdateProvider(ctx, p); p.APIKey != "k2" {
+		t.Fatalf("UpdateProvider phải đổi key: %+v", p)
+	}
+
+	if _, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "t", Assignee: AssigneeAgent, ProjectID: projectID, ProviderID: p.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteProvider(ctx, p.ID); !errors.Is(err, ErrInUse) {
+		t.Fatalf("xóa provider đang dùng: muốn ErrInUse, nhận %v", err)
+	}
+	if err := st.DeleteProject(ctx, projectID); !errors.Is(err, ErrInUse) {
+		t.Fatalf("xóa project đang dùng: muốn ErrInUse, nhận %v", err)
+	}
+	if err := st.DeleteProject(ctx, 9999); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("xóa project không tồn tại: muốn ErrNotFound, nhận %v", err)
+	}
+}
+
+func TestSettingsAndSchedules(t *testing.T) {
+	ctx := context.Background()
+	st := open(t)
+	projectID, providerID := seed(t, st)
+
+	set, err := st.GetSettings(ctx)
+	if err != nil || set != DefaultSettings() {
+		t.Fatalf("mặc định: %+v %v", set, err)
+	}
+	set.DailyTokenCap, set.AllowCommands, set.ClaudeAllTools = 123, true, false
+	if err := st.SaveSettings(ctx, set); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetSettings(ctx); got != set {
+		t.Fatalf("GetSettings sau khi lưu: %+v", got)
+	}
+
+	next := time.Now().Add(time.Hour).Truncate(time.Millisecond)
+	sc, err := st.CreateSchedule(ctx, Schedule{Name: "sáng", Cron: "0 8 * * *", ProjectID: projectID, ProviderID: providerID, Prompt: "p", Enabled: true, NextRunAt: &next})
+	if err != nil {
+		t.Fatalf("CreateSchedule: %v", err)
+	}
+	if !sc.Enabled || sc.NextRunAt == nil || !sc.NextRunAt.Equal(next) || sc.LastRunAt != nil || sc.ProjectName != "demo" {
+		t.Fatalf("schedule: %+v", sc)
+	}
+	last, after := time.Now().Truncate(time.Millisecond), next.Add(24*time.Hour)
+	if err := st.MarkScheduleRun(ctx, sc.ID, last, after); err != nil {
+		t.Fatal(err)
+	}
+	// last = zero nghĩa là chỉ dời giờ chạy kế tiếp, giữ nguyên lần chạy gần nhất.
+	if err := st.MarkScheduleRun(ctx, sc.ID, time.Time{}, after); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := st.GetSchedule(ctx, sc.ID)
+	if got.LastRunAt == nil || !got.LastRunAt.Equal(last) || !got.NextRunAt.Equal(after) {
+		t.Fatalf("sau MarkScheduleRun: %+v", got)
+	}
+	if err := st.DeleteSchedule(ctx, sc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.DeleteSchedule(ctx, sc.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("xóa lần hai: muốn ErrNotFound, nhận %v", err)
+	}
+}

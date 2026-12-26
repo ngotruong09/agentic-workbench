@@ -1,0 +1,896 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"workbench/internal/gitx"
+	"workbench/internal/runner"
+	"workbench/internal/store"
+)
+
+func (s *server) status(r *http.Request) (any, error) {
+	return s.engine.Status(r.Context())
+}
+
+func (s *server) note(ctx context.Context, kind string, taskID *int64, msg string) {
+	s.store.AddActivity(ctx, kind, taskID, msg)
+}
+
+// ---------- Project ----------
+
+func (s *server) listProjects(r *http.Request) (any, error) {
+	projects, err := s.store.ListProjects(r.Context())
+	return map[string]any{"projects": projects}, err
+}
+
+func (s *server) createProject(r *http.Request) (any, error) {
+	var req struct {
+		Name     string `json:"name"`
+		RepoPath string `json:"repoPath"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	repoPath := strings.Trim(strings.TrimSpace(req.RepoPath), `"`)
+	if repoPath == "" {
+		return nil, badRequest("Thiếu đường dẫn repo.")
+	}
+	root, err := gitx.RepoRoot(r.Context(), repoPath)
+	if err != nil {
+		return nil, badRequest("Đường dẫn không dùng được: " + err.Error())
+	}
+	root = filepath.FromSlash(root)
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = filepath.Base(root)
+	}
+	p, err := s.store.CreateProject(r.Context(), name, root)
+	if err != nil {
+		return nil, err
+	}
+	s.note(r.Context(), "project.created", nil, fmt.Sprintf("Thêm project %q (%s).", p.Name, p.RepoPath))
+	return created{p}, nil
+}
+
+func (s *server) deleteProject(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, s.store.DeleteProject(r.Context(), id)
+}
+
+// ---------- Provider ----------
+
+type providerReq struct {
+	Name     string   `json:"name"`
+	BaseURL  string   `json:"baseUrl"`
+	APIKey   string   `json:"apiKey"`
+	Models   []string `json:"models"`
+	PriceIn  float64  `json:"priceIn"`
+	PriceOut float64  `json:"priceOut"`
+}
+
+func (q *providerReq) clean(kind string) error {
+	q.Name = strings.TrimSpace(q.Name)
+	q.BaseURL = strings.TrimRight(strings.TrimSpace(q.BaseURL), "/")
+	q.APIKey = strings.TrimSpace(q.APIKey)
+	models := []string{}
+	for _, m := range q.Models {
+		if m = strings.TrimSpace(m); m != "" && !strings.Contains(m, ",") {
+			models = append(models, m)
+		}
+	}
+	q.Models = models
+	switch {
+	case q.Name == "":
+		return badRequest("Thiếu tên provider.")
+	case len(q.Models) == 0:
+		return badRequest("Cần ít nhất một tên model.")
+	case q.PriceIn < 0 || q.PriceOut < 0:
+		return badRequest("Giá không được âm.")
+	}
+	if kind == store.KindOpenAI {
+		u, err := url.Parse(q.BaseURL)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return badRequest("Base URL phải có dạng http(s)://máy-chủ/v1.")
+		}
+	} else {
+		q.BaseURL, q.APIKey, q.PriceIn, q.PriceOut = "", "", 0, 0
+	}
+	return nil
+}
+
+func (s *server) listProviders(r *http.Request) (any, error) {
+	providers, err := s.store.ListProviders(r.Context())
+	return map[string]any{"providers": providers}, err
+}
+
+func (s *server) createProvider(r *http.Request) (any, error) {
+	var req providerReq
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if err := req.clean(store.KindOpenAI); err != nil {
+		return nil, err
+	}
+	p, err := s.store.CreateProvider(r.Context(), store.Provider{
+		Name: req.Name, Kind: store.KindOpenAI, BaseURL: req.BaseURL, APIKey: req.APIKey,
+		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut,
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.note(r.Context(), "provider.created", nil, fmt.Sprintf("Thêm provider %q (%s).", p.Name, p.BaseURL))
+	return created{p}, nil
+}
+
+func (s *server) updateProvider(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.store.GetProvider(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	var req providerReq
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if err := req.clean(current.Kind); err != nil {
+		return nil, err
+	}
+	return s.store.UpdateProvider(r.Context(), store.Provider{
+		ID: id, Name: req.Name, BaseURL: req.BaseURL, APIKey: req.APIKey,
+		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut,
+	})
+}
+
+func (s *server) deleteProvider(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.store.GetProvider(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	if p.Kind == store.KindClaudeCLI {
+		return nil, badRequest("Provider Claude Code có sẵn, không xóa được.")
+	}
+	return map[string]bool{"ok": true}, s.store.DeleteProvider(r.Context(), id)
+}
+
+func (s *server) testProvider(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.store.GetProvider(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	var req struct {
+		Model string `json:"model"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if req.Model == "" && len(p.Models) > 0 {
+		req.Model = p.Models[0]
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+	defer cancel()
+	if p.Kind == store.KindClaudeCLI {
+		// Chỉ kiểm tra lệnh claude có trên máy; không gọi model nên không tốn token.
+		out, err := exec.CommandContext(ctx, "claude", "--version").Output()
+		if err != nil {
+			return runner.ProbeResult{Message: "Không chạy được lệnh claude: " + err.Error()}, nil
+		}
+		return runner.ProbeResult{OK: true, ToolCalling: true, Message: "Tìm thấy Claude Code " + strings.TrimSpace(string(out)) + ". Phiên đăng nhập sẽ được kiểm tra khi chạy task đầu tiên."}, nil
+	}
+	return runner.OpenAI{}.Probe(ctx, p.BaseURL, p.APIKey, req.Model), nil
+}
+
+// ---------- Task ----------
+
+type taskView struct {
+	store.Task
+	BlockedBy []int64 `json:"blockedBy"` // task phụ thuộc chưa hoàn tất
+}
+
+func (s *server) view(ctx context.Context, t store.Task) (taskView, error) {
+	blocked, err := s.engine.Blocked(ctx, t)
+	return taskView{Task: t, BlockedBy: blocked}, err
+}
+
+func (s *server) listTasks(r *http.Request) (any, error) {
+	tasks, err := s.store.ListTasks(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	views := make([]taskView, 0, len(tasks))
+	for _, t := range tasks {
+		v, err := s.view(r.Context(), t)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
+	}
+	return map[string]any{"tasks": views}, nil
+}
+
+// taskReq là body của request tạo và sửa task. Trường bỏ trống (null) nghĩa là giữ giá trị hiện có.
+type taskReq struct {
+	Title      *string   `json:"title"`
+	Prompt     *string   `json:"prompt"`
+	Assignee   *string   `json:"assignee"`
+	Priority   *string   `json:"priority"`
+	DueDate    *string   `json:"dueDate"`
+	ProjectID  *int64    `json:"projectId"`
+	ProviderID *int64    `json:"providerId"`
+	CrewID     *int64    `json:"crewId"`
+	Model      *string   `json:"model"`
+	StartAt    *string   `json:"startAt"` // giờ bắt đầu dạng RFC 3339; chuỗi rỗng = bỏ giờ bắt đầu
+	AutoAccept *bool     `json:"autoAccept"`
+	PlanFirst  *bool     `json:"planFirst"`
+	MCPIDs     *[]int64  `json:"mcpIds"`
+	Skills     *[]string `json:"skills"`
+	SkillsMust *bool     `json:"skillsRequired"`
+	DependsOn  *[]int64  `json:"dependsOn"` // các task phải xong trước
+	// Status: khi tạo là phase ban đầu (todo, doing, review, done; với task giao cho agent, doing nghĩa là chạy ngay);
+	// khi sửa là chuyển trạng thái task bạn tự làm.
+	Status *string `json:"status"`
+	Run    bool    `json:"run"` // đưa task vào hàng chờ ngay (task giao cho agent hoặc cụm agent)
+}
+
+func (q taskReq) apply(f *store.TaskFields) error {
+	if q.StartAt != nil {
+		f.StartAt = 0
+		if v := strings.TrimSpace(*q.StartAt); v != "" {
+			at, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return badRequest("Giờ bắt đầu không đúng dạng ngày giờ.")
+			}
+			f.StartAt = at.UnixMilli()
+		}
+	}
+	setBool := func(dst, src *bool) {
+		if src != nil {
+			*dst = *src
+		}
+	}
+	setBool(&f.AutoAccept, q.AutoAccept)
+	setBool(&f.PlanFirst, q.PlanFirst)
+	setBool(&f.SkillsMust, q.SkillsMust)
+	if q.MCPIDs != nil {
+		f.MCP = store.IDList(*q.MCPIDs)
+	}
+	if q.Skills != nil {
+		f.Skills = store.NameList(*q.Skills)
+	}
+	set := func(dst, src *string) {
+		if src != nil {
+			*dst = *src
+		}
+	}
+	set(&f.Title, q.Title)
+	set(&f.Prompt, q.Prompt)
+	set(&f.Assignee, q.Assignee)
+	set(&f.Priority, q.Priority)
+	set(&f.DueDate, q.DueDate)
+	set(&f.Model, q.Model)
+	if q.ProjectID != nil {
+		f.ProjectID = *q.ProjectID
+	}
+	if q.ProviderID != nil {
+		f.ProviderID = *q.ProviderID
+	}
+	if q.CrewID != nil {
+		f.CrewID = *q.CrewID
+	}
+	return nil
+}
+
+func manualStatus(s string) bool {
+	return s == store.StatusTodo || s == store.StatusDoing || s == store.StatusReview || s == store.StatusDone
+}
+
+// cleanTask chuẩn hóa và kiểm tra các trường của task trước khi lưu.
+func (s *server) cleanTask(ctx context.Context, f *store.TaskFields) error {
+	f.Title, f.Prompt, f.Model, f.DueDate = strings.TrimSpace(f.Title), strings.TrimSpace(f.Prompt), strings.TrimSpace(f.Model), strings.TrimSpace(f.DueDate)
+	if f.Priority == "" {
+		f.Priority = store.PriorityNormal
+	}
+	switch {
+	case f.Title == "":
+		return badRequest("Thiếu tiêu đề.")
+	case utf8.RuneCountInString(f.Title) > maxTitleRunes:
+		return badRequest("Tiêu đề dài quá " + strconv.Itoa(maxTitleRunes) + " ký tự.")
+	case len(f.Prompt) > maxPromptLen:
+		return badRequest("Nội dung giao việc quá dài.")
+	case !store.ValidPriority(f.Priority):
+		return badRequest("Độ ưu tiên phải là low, normal hoặc high.")
+	case f.Assignee != store.AssigneeNone && f.Assignee != store.AssigneeMe && !store.Automated(f.Assignee):
+		return badRequest("Người nhận phải là me, agent, crew hoặc để trống.")
+	}
+	if f.DueDate != "" {
+		_, dayErr := time.Parse("2006-01-02", f.DueDate)
+		_, timeErr := time.Parse("2006-01-02T15:04", f.DueDate)
+		if dayErr != nil && timeErr != nil {
+			return badRequest("Hạn chót phải có dạng YYYY-MM-DD hoặc YYYY-MM-DDTHH:MM.")
+		}
+	}
+	if f.ProjectID != 0 {
+		if _, err := s.store.GetProject(ctx, f.ProjectID); err != nil {
+			return badRequest("Hãy chọn một project có sẵn.")
+		}
+	}
+	if !store.Automated(f.Assignee) {
+		f.ProviderID, f.CrewID, f.Model = 0, 0, ""
+		f.AutoAccept, f.PlanFirst, f.MCP, f.Skills, f.SkillsMust = false, false, "", "", false
+		return nil
+	}
+	// MCP server hoặc skill đã bị xóa thì bỏ khỏi task, để việc sửa các trường khác không bị chặn.
+	var mcp []int64
+	for _, id := range store.ParseIDs(f.MCP) {
+		if _, err := s.store.GetMCPServer(ctx, id); err == nil {
+			mcp = append(mcp, id)
+		}
+	}
+	var names []string
+	for _, name := range store.ParseNames(f.Skills) {
+		if _, err := s.engine.Skills().Get(name); err == nil {
+			names = append(names, name)
+		}
+	}
+	f.MCP, f.Skills = store.IDList(mcp), store.NameList(names)
+	if f.Skills == "" {
+		f.SkillsMust = false
+	}
+	if f.ProjectID == 0 {
+		return badRequest("Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.")
+	}
+	if f.Assignee == store.AssigneeCrew {
+		// Provider và model của task giao cho cụm nằm trong định nghĩa cụm. Cụm có quy trình riêng nên không có bước duyệt plan.
+		f.ProviderID, f.Model, f.PlanFirst = 0, "", false
+		if _, err := s.store.GetCrew(ctx, f.CrewID); err != nil {
+			return badRequest("Hãy chọn một cụm agent có sẵn.")
+		}
+		return nil
+	}
+	f.CrewID = 0
+	provider, err := s.store.GetProvider(ctx, f.ProviderID)
+	if err != nil {
+		return badRequest("Hãy chọn một provider có sẵn.")
+	}
+	if f.Model == "" && len(provider.Models) > 0 {
+		f.Model = provider.Models[0]
+	}
+	if provider.Kind != store.KindClaudeCLI {
+		f.MCP = "" // MCP server là tính năng của Claude Code
+	}
+	return nil
+}
+
+func (s *server) createTask(r *http.Request) (any, error) {
+	ctx := r.Context()
+	var req taskReq
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	var f store.TaskFields
+	if err := req.apply(&f); err != nil {
+		return nil, err
+	}
+	switch {
+	case req.Assignee != nil:
+	case f.CrewID != 0:
+		f.Assignee = store.AssigneeCrew // có cụm mà không nói người nhận: hiểu là giao cho cụm
+	case f.ProviderID != 0:
+		f.Assignee = store.AssigneeAgent // có provider mà không nói người nhận: hiểu là giao cho agent
+	}
+	if err := s.cleanTask(ctx, &f); err != nil {
+		return nil, err
+	}
+	// Phase ban đầu. Task giao cho agent hoặc cụm agent chỉ nằm ở cần làm (chưa chạy) hoặc đang làm (chạy ngay).
+	status, run := store.StatusTodo, req.Run
+	if req.Status != nil {
+		status = *req.Status
+	}
+	switch {
+	case !manualStatus(status):
+		return nil, badRequest("Phase phải là todo, doing, review hoặc done.")
+	case store.Automated(f.Assignee) && status == store.StatusDoing:
+		status, run = store.StatusTodo, true
+	case store.Automated(f.Assignee) && status != store.StatusTodo:
+		return nil, badRequest("Task giao cho agent hoặc cụm agent chỉ tạo được ở Cần làm (chưa chạy) hoặc Đang làm (chạy ngay). Chờ duyệt và Xong là kết quả của lần chạy.")
+	case status == store.StatusDoing && f.Assignee == store.AssigneeNone:
+		f.Assignee = store.AssigneeMe // bắt đầu làm một task chưa gán nghĩa là bạn nhận nó
+	}
+	var deps []int64
+	if req.DependsOn != nil {
+		deps = *req.DependsOn
+	}
+	statuses, err := s.store.TaskStatuses(ctx, deps)
+	if err != nil {
+		return nil, err
+	}
+	for _, dep := range deps {
+		if _, ok := statuses[dep]; !ok {
+			return nil, badRequest(fmt.Sprintf("Task phụ thuộc #%d không tồn tại.", dep))
+		}
+	}
+	task, err := s.store.CreateTask(ctx, store.NewTask{TaskFields: f, Status: status, DependsOn: deps})
+	if err != nil {
+		return nil, err
+	}
+	s.note(ctx, "task.created", &task.ID, fmt.Sprintf("Tạo task %q.", task.Title))
+	if run {
+		if err := s.engine.Enqueue(ctx, task.ID, "manual"); err != nil {
+			return nil, err
+		}
+		if task, err = s.store.GetTask(ctx, task.ID); err != nil {
+			return nil, err
+		}
+	}
+	v, err := s.view(ctx, task)
+	return created{v}, err
+}
+
+// updateTask sửa thông tin task; kèm status để chuyển trạng thái task bạn tự làm, kèm run để giao luôn cho agent.
+func (s *server) updateTask(r *http.Request) (any, error) {
+	var req taskReq
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	if st := req.Status; st != nil && !manualStatus(*st) {
+		return nil, badRequest("Trạng thái chỉ đổi được sang todo, doing, review hoặc done.")
+	}
+	return s.taskAction(r, func(ctx context.Context, id int64) error {
+		task, err := s.store.GetTask(ctx, id)
+		if err != nil {
+			return err
+		}
+		f := task.Fields()
+		if err := req.apply(&f); err != nil {
+			return err
+		}
+		if err := s.cleanTask(ctx, &f); err != nil {
+			return err
+		}
+		if err := s.engine.Edit(ctx, id, f); err != nil {
+			return err
+		}
+		if req.DependsOn != nil {
+			if err := s.engine.SetDeps(ctx, id, *req.DependsOn); err != nil {
+				return err
+			}
+		}
+		if req.Status != nil {
+			if err := s.engine.Move(ctx, id, *req.Status); err != nil {
+				return err
+			}
+		}
+		if req.Run {
+			return s.engine.Enqueue(ctx, id, "manual")
+		}
+		return nil
+	})
+}
+
+func (s *server) deleteTask(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, s.engine.Delete(r.Context(), id)
+}
+
+func (s *server) taskDetail(ctx context.Context, id int64) (any, error) {
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.view(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	comments, err := s.store.ListComments(ctx, id, 0, "")
+	if err != nil {
+		return nil, err
+	}
+	runs, err := s.store.ListRuns(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"task": v, "comments": comments, "runs": runs}, nil
+}
+
+func (s *server) getTask(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.taskDetail(r.Context(), id)
+}
+
+// taskAction chạy một thao tác trên task rồi trả về chi tiết mới nhất của task.
+func (s *server) taskAction(r *http.Request, action func(ctx context.Context, id int64) error) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := action(r.Context(), id); err != nil {
+		return nil, err
+	}
+	return s.taskDetail(r.Context(), id)
+}
+
+func (s *server) runTask(r *http.Request) (any, error) {
+	return s.taskAction(r, func(ctx context.Context, id int64) error { return s.engine.Enqueue(ctx, id, "manual") })
+}
+
+func (s *server) cancelTask(r *http.Request) (any, error) {
+	return s.taskAction(r, s.engine.Cancel)
+}
+
+func (s *server) approvePlan(r *http.Request) (any, error) {
+	return s.taskAction(r, s.engine.ApprovePlan)
+}
+
+func (s *server) acceptTask(r *http.Request) (any, error) {
+	return s.taskAction(r, s.engine.Accept)
+}
+
+func (s *server) discardTask(r *http.Request) (any, error) {
+	return s.taskAction(r, s.engine.Discard)
+}
+
+func (s *server) addComment(r *http.Request) (any, error) {
+	var req struct {
+		Body string `json:"body"`
+		Run  bool   `json:"run"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	body := strings.TrimSpace(req.Body)
+	if body == "" || len(body) > maxPromptLen {
+		return nil, badRequest("Bình luận trống hoặc quá dài.")
+	}
+	return s.taskAction(r, func(ctx context.Context, id int64) error {
+		if _, err := s.store.GetTask(ctx, id); err != nil {
+			return err
+		}
+		if _, err := s.store.AddComment(ctx, id, store.AuthorUser, body, nil); err != nil {
+			return err
+		}
+		if req.Run {
+			return s.engine.Enqueue(ctx, id, "comment")
+		}
+		return nil
+	})
+}
+
+func (s *server) taskDiff(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.engine.Diff(r.Context(), id)
+}
+
+// ---------- Log của lần chạy ----------
+
+func (s *server) runEvents(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	after, _ := strconv.ParseInt(r.URL.Query().Get("after"), 10, 64)
+	run, err := s.store.GetRun(r.Context(), id)
+	if err != nil {
+		return nil, err
+	}
+	events, err := s.store.ListRunEvents(r.Context(), id, after, 1000)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"events": events, "done": run.Status != store.RunRunning && len(events) < 1000}, nil
+}
+
+// streamRun đẩy log của lần chạy qua SSE cho tới khi lần chạy kết thúc.
+func (s *server) streamRun(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	id, err := pathID(r)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	if _, err := s.store.GetRun(ctx, id); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, "kết nối không hỗ trợ streaming")
+		return
+	}
+	after, _ := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+	for {
+		// Đọc trạng thái trước log: lần chạy ghi log xong mới ghi trạng thái kết thúc, nên không sót dòng cuối.
+		run, err := s.store.GetRun(ctx, id)
+		if err != nil {
+			return
+		}
+		events, err := s.store.ListRunEvents(ctx, id, after, 500)
+		if err != nil {
+			return
+		}
+		for _, ev := range events {
+			data, _ := json.Marshal(ev)
+			fmt.Fprintf(w, "id: %d\ndata: %s\n\n", ev.ID, data)
+			after = ev.ID
+		}
+		if len(events) == 0 && run.Status != store.RunRunning {
+			fmt.Fprint(w, "event: done\ndata: {}\n\n")
+			flusher.Flush()
+			return
+		}
+		flusher.Flush()
+		if len(events) == 500 {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+}
+
+// ---------- Lịch định kỳ ----------
+
+type scheduleReq struct {
+	Name       string `json:"name"`
+	Cron       string `json:"cron"`
+	ProjectID  int64  `json:"projectId"`
+	ProviderID int64  `json:"providerId"`
+	Model      string `json:"model"`
+	Prompt     string `json:"prompt"`
+	Enabled    bool   `json:"enabled"`
+}
+
+func (s *server) scheduleFrom(r *http.Request) (store.Schedule, error) {
+	ctx := r.Context()
+	var req scheduleReq
+	if err := decode(r, &req); err != nil {
+		return store.Schedule{}, err
+	}
+	sc := store.Schedule{
+		Name: strings.TrimSpace(req.Name), Cron: strings.TrimSpace(req.Cron),
+		ProjectID: req.ProjectID, ProviderID: req.ProviderID,
+		Model: strings.TrimSpace(req.Model), Prompt: strings.TrimSpace(req.Prompt), Enabled: req.Enabled,
+	}
+	switch {
+	case sc.Name == "":
+		return sc, badRequest("Thiếu tên lịch.")
+	case sc.Prompt == "":
+		return sc, badRequest("Thiếu nội dung giao việc.")
+	case len(sc.Prompt) > maxPromptLen:
+		return sc, badRequest("Nội dung giao việc quá dài.")
+	}
+	next, err := s.engine.NextRun(sc.Cron)
+	if err != nil {
+		return sc, badRequest(err.Error())
+	}
+	if _, err := s.store.GetProject(ctx, sc.ProjectID); err != nil {
+		return sc, badRequest("Hãy chọn một project có sẵn.")
+	}
+	provider, err := s.store.GetProvider(ctx, sc.ProviderID)
+	if err != nil {
+		return sc, badRequest("Hãy chọn một provider có sẵn.")
+	}
+	if sc.Model == "" && len(provider.Models) > 0 {
+		sc.Model = provider.Models[0]
+	}
+	if sc.Enabled {
+		sc.NextRunAt = &next
+	}
+	return sc, nil
+}
+
+func (s *server) listSchedules(r *http.Request) (any, error) {
+	schedules, err := s.store.ListSchedules(r.Context())
+	return map[string]any{"schedules": schedules}, err
+}
+
+func (s *server) createSchedule(r *http.Request) (any, error) {
+	sc, err := s.scheduleFrom(r)
+	if err != nil {
+		return nil, err
+	}
+	sc, err = s.store.CreateSchedule(r.Context(), sc)
+	if err != nil {
+		return nil, err
+	}
+	s.note(r.Context(), "schedule.created", nil, fmt.Sprintf("Tạo lịch %q (%s).", sc.Name, sc.Cron))
+	return created{sc}, nil
+}
+
+func (s *server) updateSchedule(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	sc, err := s.scheduleFrom(r)
+	if err != nil {
+		return nil, err
+	}
+	sc.ID = id
+	return s.store.UpdateSchedule(r.Context(), sc)
+}
+
+func (s *server) deleteSchedule(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]bool{"ok": true}, s.store.DeleteSchedule(r.Context(), id)
+}
+
+func (s *server) runSchedule(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	return s.engine.FireSchedule(r.Context(), id)
+}
+
+// ---------- Mức sử dụng ----------
+
+type usageTotals struct {
+	Runs         int     `json:"runs"`
+	InputTokens  int64   `json:"inputTokens"`  // token vào không tính phần đọc từ cache
+	CachedTokens int64   `json:"cachedTokens"` // token vào đọc từ cache
+	OutputTokens int64   `json:"outputTokens"`
+	Cost         float64 `json:"cost"`
+}
+
+func (t *usageTotals) add(u store.UsageRow) {
+	t.Runs++
+	t.InputTokens += u.InputTokens
+	t.CachedTokens += u.CachedTokens
+	t.OutputTokens += u.OutputTokens
+	t.Cost += u.Cost
+}
+
+type usageGroup struct {
+	Day      string `json:"day,omitempty"`
+	Provider string `json:"provider,omitempty"`
+	Model    string `json:"model,omitempty"`
+	TaskID   int64  `json:"taskId,omitempty"`
+	Title    string `json:"title,omitempty"`
+	usageTotals
+}
+
+func (s *server) usage(r *http.Request) (any, error) {
+	days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+	if days < 1 || days > 365 {
+		days = 14
+	}
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	rows, err := s.store.UsageRows(r.Context(), today.AddDate(0, 0, -(days-1)))
+	if err != nil {
+		return nil, err
+	}
+	set, err := s.store.GetSettings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	var total, todayTotal usageTotals
+	byDay, byModel, byTask := map[string]*usageGroup{}, map[string]*usageGroup{}, map[int64]*usageGroup{}
+	for _, u := range rows {
+		total.add(u)
+		day := u.StartedAt.In(now.Location()).Format("2006-01-02")
+		if !u.StartedAt.Before(today) {
+			todayTotal.add(u)
+		}
+		if byDay[day] == nil {
+			byDay[day] = &usageGroup{Day: day}
+		}
+		byDay[day].add(u)
+		key := u.ProviderName + "\x00" + u.Model
+		if byModel[key] == nil {
+			byModel[key] = &usageGroup{Provider: u.ProviderName, Model: u.Model}
+		}
+		byModel[key].add(u)
+		if byTask[u.TaskID] == nil {
+			byTask[u.TaskID] = &usageGroup{TaskID: u.TaskID, Title: u.TaskTitle}
+		}
+		byTask[u.TaskID].add(u)
+	}
+	fresh := func(g *usageGroup) int64 { return g.InputTokens + g.OutputTokens }
+	dayList := collect(byDay, func(a, b *usageGroup) bool { return a.Day > b.Day })
+	modelList := collect(byModel, func(a, b *usageGroup) bool { return fresh(a) > fresh(b) })
+	taskList := collect(byTask, func(a, b *usageGroup) bool { return fresh(a) > fresh(b) })
+	if len(taskList) > 30 {
+		taskList = taskList[:30]
+	}
+	return map[string]any{
+		"days": days, "today": todayTotal, "total": total,
+		"byDay": dayList, "byModel": modelList, "byTask": taskList,
+		"dailyTokenCap": set.DailyTokenCap, "taskTokenCap": set.TaskTokenCap,
+	}, nil
+}
+
+func collect[K comparable](m map[K]*usageGroup, less func(a, b *usageGroup) bool) []*usageGroup {
+	out := make([]*usageGroup, 0, len(m))
+	for _, g := range m {
+		out = append(out, g)
+	}
+	sort.SliceStable(out, func(i, j int) bool { return less(out[i], out[j]) })
+	return out
+}
+
+// ---------- Nhật ký và cài đặt ----------
+
+func (s *server) activity(r *http.Request) (any, error) {
+	items, err := s.store.ListActivity(r.Context(), 300)
+	return map[string]any{"activity": items}, err
+}
+
+func (s *server) getSettings(r *http.Request) (any, error) {
+	return s.store.GetSettings(r.Context())
+}
+
+func (s *server) putSettings(r *http.Request) (any, error) {
+	set, err := s.store.GetSettings(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	old := set
+	if err := decode(r, &set); err != nil {
+		return nil, err
+	}
+	switch {
+	case set.DailyTokenCap < 0 || set.TaskTokenCap < 0:
+		return nil, badRequest("Trần token không được âm (0 nghĩa là không giới hạn).")
+	case set.MaxConcurrency < 1 || set.MaxConcurrency > 8:
+		return nil, badRequest("Số agent chạy cùng lúc phải từ 1 đến 8.")
+	case set.MaxTurns < 1 || set.MaxTurns > 500:
+		return nil, badRequest("Số lượt tối đa phải từ 1 đến 500.")
+	case len(set.ClaudeExtraTools) > 4000 || len(set.ClaudeDeniedTools) > 4000:
+		return nil, badRequest("Danh sách tool quá dài.")
+	}
+	set.ClaudeExtraTools = strings.Join(runner.SplitTools(set.ClaudeExtraTools), ", ")
+	set.ClaudeDeniedTools = strings.Join(runner.SplitTools(set.ClaudeDeniedTools), ", ")
+	if err := s.store.SaveSettings(r.Context(), set); err != nil {
+		return nil, err
+	}
+	if set != old {
+		s.note(r.Context(), "settings.changed", nil, fmt.Sprintf(
+			"Đổi cài đặt: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t.",
+			set.DailyTokenCap, set.TaskTokenCap, set.MaxConcurrency, set.MaxTurns, set.ClaudeAllTools, set.ClaudeChrome, set.ClaudeExtraTools, set.ClaudeDeniedTools, set.AllowCommands))
+	}
+	s.engine.Wake()
+	return set, nil
+}

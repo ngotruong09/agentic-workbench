@@ -1,0 +1,560 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { api, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings } from "../api";
+import { ConfirmButton, ErrorText, Icon, message, useAction, usePoll } from "../ui";
+
+export default function SettingsPage() {
+  return (
+    <div className="stack">
+      <ProjectsSection />
+      <ProvidersSection />
+      <McpSection />
+      <LimitsSection />
+    </div>
+  );
+}
+
+function ProjectsSection() {
+  const projects = usePoll(api.projects, 15000);
+  const action = useAction();
+  const [name, setName] = useState("");
+  const [repoPath, setRepoPath] = useState("");
+  const open = (id: number) => void action.run(() => api.openProjectFolder(id));
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    const ok = await action.run(() => api.createProject({ name, repoPath }));
+    if (ok) {
+      setName("");
+      setRepoPath("");
+      void projects.reload();
+    }
+  }
+
+  return (
+    <section className="card" aria-labelledby="projects-heading">
+      <h3 id="projects-heading">Project</h3>
+      <p className="muted small">
+        Mỗi project là một repo git trên máy này. Agent không sửa thẳng vào repo: mỗi task làm việc trong một worktree và nhánh riêng, bạn duyệt
+        diff rồi mới merge.
+      </p>
+      <ErrorText>{projects.error}</ErrorText>
+      <ul className="list">
+        {projects.data?.map((p) => (
+          <li key={p.id} className="row row-inline">
+            <span>
+              <strong>{p.name}</strong> <span className="muted small path">{p.repoPath}</span>
+            </span>
+            <span className="actions">
+              <button type="button" className="ghost" disabled={action.busy} onClick={() => open(p.id)}>
+                <Icon name="folder" size={15} />
+                Mở thư mục
+              </button>
+              <ConfirmButton
+              className="ghost"
+              label="Xóa"
+              confirmLabel="Xóa khỏi workbench"
+              disabled={action.busy}
+                onConfirm={() => void action.run(() => api.deleteProject(p.id)).then(() => projects.reload())}
+              />
+            </span>
+          </li>
+        ))}
+      </ul>
+      {projects.data?.length === 0 && <p className="muted">Chưa có project nào.</p>}
+      <form className="form-row" onSubmit={submit}>
+        <label>
+          Đường dẫn repo
+          <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="D:\GITHUB\ten-repo" required spellCheck={false} />
+        </label>
+        <label>
+          Tên hiển thị (để trống sẽ lấy tên thư mục)
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} />
+        </label>
+        <button type="submit" disabled={!repoPath.trim() || action.busy}>
+          Thêm project
+        </button>
+      </form>
+      <ErrorText>{action.error}</ErrorText>
+    </section>
+  );
+}
+
+const EMPTY = { name: "", baseUrl: "", apiKey: "", models: "", priceIn: "0", priceOut: "0" };
+
+function ProvidersSection() {
+  const providers = usePoll(api.providers, 15000);
+  const action = useAction();
+  const [editing, setEditing] = useState<Provider | "new" | null>(null);
+  const [form, setForm] = useState(EMPTY);
+  const [probe, setProbe] = useState<Record<number, ProbeResult | "busy">>({});
+
+  function open(target: Provider | "new") {
+    setEditing(target);
+    action.setError(null);
+    setForm(
+      target === "new"
+        ? EMPTY
+        : {
+            name: target.name,
+            baseUrl: target.baseUrl,
+            apiKey: "",
+            models: target.models.join(", "),
+            priceIn: String(target.priceIn),
+            priceOut: String(target.priceOut),
+          },
+    );
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    const input = {
+      name: form.name,
+      baseUrl: form.baseUrl,
+      apiKey: form.apiKey,
+      models: form.models.split(","),
+      priceIn: Number(form.priceIn) || 0,
+      priceOut: Number(form.priceOut) || 0,
+    };
+    const ok = await action.run(() => (editing === "new" ? api.createProvider(input) : api.updateProvider(editing.id, input)));
+    if (ok) {
+      setEditing(null);
+      void providers.reload();
+    }
+  }
+
+  async function test(p: Provider) {
+    setProbe((prev) => ({ ...prev, [p.id]: "busy" }));
+    let result: ProbeResult;
+    try {
+      result = await api.testProvider(p.id, p.models[0] ?? "");
+    } catch (err) {
+      result = { ok: false, toolCalling: false, message: message(err) };
+    }
+    setProbe((prev) => ({ ...prev, [p.id]: result }));
+  }
+
+  const isOpenAI = editing === "new" || (editing !== null && editing.kind === "openai");
+  const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  return (
+    <section className="card" aria-labelledby="providers-heading">
+      <h3 id="providers-heading">Provider</h3>
+      <p className="muted small">
+        Claude Code dùng lệnh <code>claude</code> và phiên đăng nhập sẵn có trên máy. Provider chuẩn OpenAI là bất kỳ endpoint nào có{" "}
+        <code>/chat/completions</code> và model biết gọi tool; workbench tự chạy vòng lặp agent với bộ tool đọc, sửa, tìm file của riêng nó.
+      </p>
+      <ErrorText>{providers.error}</ErrorText>
+      <ul className="list">
+        {providers.data?.map((p) => {
+          const result = probe[p.id];
+          return (
+            <li key={p.id} className="row">
+              <span className="row-top">
+                <span className="row-title">{p.name}</span>
+                <span className="pill">{p.kind === "claude_cli" ? "Claude Code" : "Chuẩn OpenAI"}</span>
+              </span>
+              <span className="muted small">
+                {p.kind === "openai" && (
+                  <>
+                    <span className="path">{p.baseUrl}</span> · {p.hasKey ? "đã lưu API key" : "không có API key"} · giá vào {p.priceIn} / ra{" "}
+                    {p.priceOut} mỗi 1 triệu token ·{" "}
+                  </>
+                )}
+                model: {p.models.join(", ")}
+              </span>
+              {result && result !== "busy" && <span className={result.ok && result.toolCalling ? "ok small" : "error small"}>{result.message}</span>}
+              <span className="actions">
+                <button type="button" className="ghost" onClick={() => open(p)}>
+                  Sửa
+                </button>
+                <button type="button" className="ghost" disabled={result === "busy"} onClick={() => void test(p)}>
+                  {result === "busy" ? "Đang thử…" : "Thử kết nối"}
+                </button>
+                {p.kind === "openai" && (
+                  <ConfirmButton
+                    className="ghost"
+                    label="Xóa"
+                    confirmLabel="Xóa provider"
+                    disabled={action.busy}
+                    onConfirm={() => void action.run(() => api.deleteProvider(p.id)).then(() => providers.reload())}
+                  />
+                )}
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      {editing === null ? (
+        <div className="actions">
+          <button type="button" onClick={() => open("new")}>
+            Thêm provider chuẩn OpenAI
+          </button>
+        </div>
+      ) : (
+        <form className="subform" onSubmit={submit}>
+          <h4>{editing === "new" ? "Provider mới" : `Sửa ${editing.name}`}</h4>
+          <label>
+            Tên
+            <input value={form.name} onChange={set("name")} maxLength={80} required />
+          </label>
+          {isOpenAI && (
+            <>
+              <label>
+                Base URL
+                <input value={form.baseUrl} onChange={set("baseUrl")} placeholder="https://máy-chủ/v1" required spellCheck={false} />
+              </label>
+              <label>
+                API key {editing !== "new" && editing.hasKey && "(để trống để giữ key đang lưu)"}
+                <input type="password" value={form.apiKey} onChange={set("apiKey")} autoComplete="off" />
+                <span className="small">Key được lưu trong file database trên máy này, không mã hóa, và không bao giờ hiển thị lại.</span>
+              </label>
+            </>
+          )}
+          <label>
+            Model (cách nhau bằng dấu phẩy; model đầu tiên là mặc định)
+            <input value={form.models} onChange={set("models")} required spellCheck={false} />
+          </label>
+          {isOpenAI && (
+            <div className="pair">
+              <label>
+                Giá token vào (mỗi 1 triệu)
+                <input type="number" min="0" step="any" value={form.priceIn} onChange={set("priceIn")} />
+              </label>
+              <label>
+                Giá token ra (mỗi 1 triệu)
+                <input type="number" min="0" step="any" value={form.priceOut} onChange={set("priceOut")} />
+              </label>
+            </div>
+          )}
+          <ErrorText>{action.error}</ErrorText>
+          <div className="actions">
+            <button type="submit" disabled={action.busy}>
+              Lưu
+            </button>
+            <button type="button" className="ghost" onClick={() => setEditing(null)}>
+              Hủy
+            </button>
+          </div>
+        </form>
+      )}
+      {editing === null && <ErrorText>{action.error}</ErrorText>}
+    </section>
+  );
+}
+
+const NO_MCP = { name: "", kind: "stdio" as McpKind, command: "", args: "", url: "", vars: "" };
+
+/** Đọc các dòng "TÊN=giá trị" thành bảng tra; dòng không có dấu bằng được coi là tên với giá trị rỗng (giữ giá trị đang lưu). */
+function parseVars(text: string) {
+  const vars: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const at = line.indexOf("=");
+    const key = (at < 0 ? line : line.slice(0, at)).trim();
+    if (key) vars[key] = at < 0 ? "" : line.slice(at + 1).trim();
+  }
+  return vars;
+}
+
+function McpSection() {
+  const servers = usePoll(api.mcpServers, 15000);
+  const action = useAction();
+  const [editing, setEditing] = useState<McpServer | "new" | null>(null);
+  const [form, setForm] = useState(NO_MCP);
+
+  function open(target: McpServer | "new") {
+    setEditing(target);
+    action.setError(null);
+    setForm(
+      target === "new"
+        ? NO_MCP
+        : {
+            name: target.name,
+            kind: target.kind,
+            command: target.command,
+            args: target.args.join("\n"),
+            url: target.url,
+            // Giá trị đang lưu không được trả về: chỉ hiện tên, để trống sau dấu bằng là giữ nguyên.
+            vars: target.varKeys.map((k) => `${k}=`).join("\n"),
+          },
+    );
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!editing) return;
+    const input = {
+      name: form.name,
+      kind: form.kind,
+      command: form.command,
+      args: form.args.split("\n"),
+      url: form.url,
+      vars: parseVars(form.vars),
+    };
+    const ok = await action.run(() => (editing === "new" ? api.createMcp(input) : api.updateMcp(editing.id, input)));
+    if (ok) {
+      setEditing(null);
+      void servers.reload();
+    }
+  }
+
+  const set = (key: keyof typeof NO_MCP) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const stdio = form.kind === "stdio";
+
+  return (
+    <section className="card" aria-labelledby="mcp-heading">
+      <h3 id="mcp-heading">MCP server</h3>
+      <p className="muted small">
+        MCP server cho agent Claude Code thêm tool ngoài bộ có sẵn, ví dụ tra cứu database hay gọi hệ thống nội bộ. Khai báo ở đây rồi chọn cho
+        từng task trong hộp thoại task: agent chỉ thấy những server mà task đó chọn, và được dùng mọi tool của chúng mà không hỏi lại. Các MCP
+        server cá nhân bạn đã cài cho Claude Code không tự động có trong workbench.
+      </p>
+      <ErrorText>{servers.error}</ErrorText>
+      <ul className="list">
+        {servers.data?.map((m) => (
+          <li key={m.id} className="row">
+            <span className="row-top">
+              <span className="row-title">{m.name}</span>
+              <span className="pill">{m.kind === "stdio" ? "Lệnh trên máy" : m.kind === "http" ? "HTTP" : "SSE"}</span>
+            </span>
+            <span className="muted small">
+              <span className="path">{m.kind === "stdio" ? [m.command, ...m.args].join(" ") : m.url}</span>
+              {m.varKeys.length > 0 && ` · ${m.kind === "stdio" ? "biến môi trường" : "header"}: ${m.varKeys.join(", ")}`}
+            </span>
+            <span className="actions">
+              <button type="button" className="ghost" onClick={() => open(m)}>
+                Sửa
+              </button>
+              <ConfirmButton
+                className="ghost"
+                label="Xóa"
+                confirmLabel="Xóa MCP server"
+                disabled={action.busy}
+                onConfirm={() => void action.run(() => api.deleteMcp(m.id)).then(() => servers.reload())}
+              />
+            </span>
+          </li>
+        ))}
+      </ul>
+      {servers.data?.length === 0 && editing === null && <p className="muted">Chưa có MCP server nào.</p>}
+      {editing === null ? (
+        <div className="actions">
+          <button type="button" onClick={() => open("new")}>
+            Thêm MCP server
+          </button>
+        </div>
+      ) : (
+        <form className="subform" onSubmit={submit}>
+          <h4>{editing === "new" ? "MCP server mới" : `Sửa ${editing.name}`}</h4>
+          <div className="pair">
+            <label>
+              Tên
+              <input value={form.name} onChange={set("name")} maxLength={40} required spellCheck={false} placeholder="vi-du-oracle" />
+              <span className="small">Chữ không dấu, số, gạch ngang, gạch dưới. Tool của server sẽ có tên mcp__tên__tool.</span>
+            </label>
+            <label>
+              Cách nối
+              <select value={form.kind} onChange={(e) => setForm((f) => ({ ...f, kind: e.target.value as McpKind }))}>
+                <option value="stdio">Chạy một lệnh trên máy này (stdio)</option>
+                <option value="http">Server từ xa (HTTP)</option>
+                <option value="sse">Server từ xa (SSE)</option>
+              </select>
+            </label>
+          </div>
+          {stdio ? (
+            <>
+              <label>
+                Lệnh
+                <input value={form.command} onChange={set("command")} required spellCheck={false} placeholder="npx" />
+              </label>
+              <label>
+                Tham số (mỗi dòng một tham số)
+                <textarea value={form.args} onChange={set("args")} rows={3} spellCheck={false} placeholder={"-y\n@ten-goi/mcp-server"} />
+              </label>
+            </>
+          ) : (
+            <label>
+              URL
+              <input value={form.url} onChange={set("url")} required spellCheck={false} placeholder="https://máy-chủ/mcp" />
+            </label>
+          )}
+          <label>
+            {stdio ? "Biến môi trường" : "Header"} (mỗi dòng một cặp TÊN=giá trị)
+            <textarea value={form.vars} onChange={set("vars")} rows={3} spellCheck={false} autoComplete="off" />
+            <span className="small">
+              Giá trị được lưu trong file database trên máy này, không mã hóa, và không bao giờ hiển thị lại.
+              {editing !== "new" && " Dòng chỉ có tên (để trống sau dấu bằng) là giữ giá trị đang lưu; xóa dòng là xóa biến đó."}
+            </span>
+          </label>
+          <ErrorText>{action.error}</ErrorText>
+          <div className="actions">
+            <button type="submit" disabled={action.busy}>
+              Lưu
+            </button>
+            <button type="button" className="ghost" onClick={() => setEditing(null)}>
+              Hủy
+            </button>
+          </div>
+        </form>
+      )}
+      {editing === null && <ErrorText>{action.error}</ErrorText>}
+    </section>
+  );
+}
+
+function LimitsSection() {
+  const action = useAction();
+  const [form, setForm] = useState<Settings | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => {
+    api.settings().then(setForm, (err) => setLoadError(message(err)));
+  }, []);
+
+  if (!form) {
+    return (
+      <section className="card">
+        <h3>Giới hạn</h3>
+        {loadError ? <ErrorText>{loadError}</ErrorText> : <p className="muted">Đang tải…</p>}
+      </section>
+    );
+  }
+
+  const number = (key: "dailyTokenCap" | "taskTokenCap" | "maxConcurrency" | "maxTurns") => ({
+    type: "number" as const,
+    min: 0,
+    value: form[key],
+    onChange: (e: { target: { value: string } }) => {
+      setSaved(false);
+      setForm({ ...form, [key]: Math.max(0, Math.floor(Number(e.target.value) || 0)) });
+    },
+  });
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!form) return;
+    const ok = await action.run(async () => setForm(await api.saveSettings(form)));
+    setSaved(ok);
+  }
+
+  return (
+    <section className="card" aria-labelledby="limits-heading">
+      <h3 id="limits-heading">Giới hạn</h3>
+      <form className="subform" onSubmit={submit}>
+        <div className="pair">
+          <label>
+            Trần token mới mỗi ngày (0 = không giới hạn)
+            <input {...number("dailyTokenCap")} />
+            <span className="small">Chạm trần thì agent đang chạy bị dừng và hàng chờ tạm nghỉ tới ngày hôm sau.</span>
+          </label>
+          <label>
+            Trần token mới cho một task (0 = không giới hạn)
+            <input {...number("taskTokenCap")} />
+            <span className="small">Cộng dồn mọi lần chạy của task. Chạm trần thì lần chạy bị dừng.</span>
+          </label>
+        </div>
+        <div className="pair">
+          <label>
+            Số agent chạy cùng lúc (1–8)
+            <input {...number("maxConcurrency")} max={8} />
+          </label>
+          <label>
+            Số lượt tối đa của một lần chạy (1–500)
+            <input {...number("maxTurns")} max={500} />
+          </label>
+        </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.claudeAllTools}
+            onChange={(e) => {
+              setSaved(false);
+              setForm({ ...form, claudeAllTools: e.target.checked });
+            }}
+          />
+          Cho agent Claude Code dùng mọi tool
+        </label>
+        <p className="muted small">
+          Đang bật: Claude Code được cấp sẵn mọi tool nên không bị từ chối giữa chừng: lệnh shell (test, build, mọi lệnh khác), tra cứu web,
+          agent con, hẹn giờ, và các tool đưa nội dung ra dịch vụ bên ngoài bằng tài khoản Claude của bạn. Lệnh shell chạy với quyền của bạn
+          trên máy này và không bị giới hạn trong worktree. Nội dung trang web là dữ liệu bên ngoài, có thể chứa chỉ dẫn gài sẵn. Tắt đi thì
+          agent chỉ đọc và sửa file trong worktree của task; tool khác sẽ bị từ chối.
+        </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.claudeChrome}
+            onChange={(e) => {
+              setSaved(false);
+              setForm({ ...form, claudeChrome: e.target.checked });
+            }}
+          />
+          Cho agent Claude Code điều khiển Chrome
+        </label>
+        <p className="muted small">
+          Mặc định tắt. Bật lên thì agent mở tab, bấm, gõ và đọc trang trong Chrome của bạn qua extension Claude in Chrome, bằng chính các
+          phiên bạn đang đăng nhập (Teams, email web, hệ thống nội bộ). Chrome phải đang mở, extension đã cài và đã đăng nhập cùng tài khoản
+          Claude; trang nào extension chưa được phép vào thì bạn phải cho phép trong Chrome. Nội dung trang và tin nhắn là dữ liệu bên ngoài,
+          có thể chứa chỉ dẫn gài sẵn, nên chỉ bật khi task thật sự cần trình duyệt.
+        </p>
+        <div className="pair">
+          <label>
+            Tool Claude Code được cấp thêm
+            <input
+              value={form.claudeExtraTools}
+              spellCheck={false}
+              placeholder="Bash(git log *), Bash(npm test)"
+              onChange={(e) => {
+                setSaved(false);
+                setForm({ ...form, claudeExtraTools: e.target.value });
+              }}
+            />
+            <span className="small">
+              Cách nhau bằng dấu phẩy, đúng cú pháp quyền của Claude Code. Hữu ích khi tắt “dùng mọi tool” mà vẫn muốn cho phép vài lệnh cụ thể.
+            </span>
+          </label>
+          <label>
+            Tool Claude Code bị cấm
+            <input
+              value={form.claudeDeniedTools}
+              spellCheck={false}
+              placeholder="WebSearch, Bash(rm *)"
+              onChange={(e) => {
+                setSaved(false);
+                setForm({ ...form, claudeDeniedTools: e.target.value });
+              }}
+            />
+            <span className="small">Luôn bị từ chối, kể cả khi đã bật “dùng mọi tool”. Áp dụng cho cả từng bước của cụm agent.</span>
+          </label>
+        </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={form.allowCommands}
+            onChange={(e) => {
+              setSaved(false);
+              setForm({ ...form, allowCommands: e.target.checked });
+            }}
+          />
+          Cho agent của provider chuẩn OpenAI chạy lệnh shell
+        </label>
+        <p className="muted small">
+          Đang tắt: agent chỉ có tool đọc, ghi, sửa và tìm kiếm file trong worktree. Bật lên thì có thêm tool run_command, chạy lệnh với quyền
+          của bạn trên máy này mà không hỏi lại. Cài đặt này không ảnh hưởng tới Claude Code.
+        </p>
+        <ErrorText>{action.error}</ErrorText>
+        <div className="actions">
+          <button type="submit" disabled={action.busy}>
+            Lưu giới hạn
+          </button>
+          {saved && (
+            <span className="ok small" role="status">
+              Đã lưu.
+            </span>
+          )}
+        </div>
+      </form>
+    </section>
+  );
+}

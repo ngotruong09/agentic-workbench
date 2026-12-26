@@ -1,0 +1,584 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"workbench/internal/runner"
+	"workbench/internal/store"
+	"workbench/internal/testutil"
+)
+
+// fakeRunner đóng vai agent: mỗi lần chạy gọi fn, và ghi lại các request đã nhận.
+type fakeRunner struct {
+	mu       sync.Mutex
+	requests []runner.Request
+	fn       func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error)
+}
+
+func (f *fakeRunner) Run(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+	f.mu.Lock()
+	f.requests = append(f.requests, req)
+	fn := f.fn
+	f.mu.Unlock()
+	return fn(ctx, req, sink)
+}
+
+func (f *fakeRunner) request(i int) runner.Request {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.requests[i]
+}
+
+func (f *fakeRunner) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.requests)
+}
+
+// writes trả về hành vi agent: ghi một file vào worktree rồi báo đã dùng tokens token.
+func writes(name, content string, tokens int64) func(context.Context, runner.Request, runner.Sink) (runner.Result, error) {
+	return func(_ context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		if err := writeFile(filepath.Join(req.Workdir, name), content); err != nil {
+			return runner.Result{}, err
+		}
+		sink.Event(runner.EventText, "đang ghi "+name)
+		u := runner.Usage{Input: tokens, Cached: 9_000_000, Output: 0, Cost: 0.25, Turns: 1}
+		sink.Usage(u)
+		return runner.Result{Text: "Đã ghi " + name, SessionID: "phiên-1", Usage: u}, nil
+	}
+}
+
+// blocks trả về hành vi agent: báo mức dùng rồi treo cho tới khi bị dừng.
+func blocks(tokens int64) func(context.Context, runner.Request, runner.Sink) (runner.Result, error) {
+	return func(ctx context.Context, _ runner.Request, sink runner.Sink) (runner.Result, error) {
+		u := runner.Usage{Input: tokens, Turns: 1}
+		sink.Usage(u)
+		<-ctx.Done()
+		return runner.Result{Usage: u}, context.Cause(ctx)
+	}
+}
+
+type fixture struct {
+	t        *testing.T
+	ctx      context.Context
+	st       *store.Store
+	e        *Engine
+	fake     *fakeRunner
+	repo     string
+	project  store.Project
+	provider store.Provider
+}
+
+func setup(t *testing.T) *fixture {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	dataDir := t.TempDir()
+	st, err := store.Open(filepath.Join(dataDir, "workbench.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &fakeRunner{fn: writes("out.txt", "kết quả\n", 100)}
+	e, err := New(st, dataDir, map[string]runner.Runner{store.KindClaudeCLI: fake})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Dừng mọi lần chạy và chờ chúng ghi xong trước khi đóng database và xóa thư mục tạm.
+	t.Cleanup(func() {
+		cancel()
+		e.Wait()
+		st.Close()
+	})
+	repo := testutil.NewRepo(t)
+	project, err := st.CreateProject(ctx, "demo", repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	providers, _ := st.ListProviders(ctx)
+	return &fixture{t: t, ctx: ctx, st: st, e: e, fake: fake, repo: repo, project: project, provider: providers[0]}
+}
+
+func (f *fixture) task(title string, deps ...int64) store.Task {
+	f.t.Helper()
+	task, err := f.st.CreateTask(f.ctx, store.NewTask{TaskFields: store.TaskFields{Title: title, Prompt: "đề bài", Assignee: store.AssigneeAgent, ProjectID: f.project.ID, ProviderID: f.provider.ID, Model: "haiku"}, DependsOn: deps})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return task
+}
+
+func (f *fixture) enqueue(id int64) {
+	f.t.Helper()
+	if err := f.e.Enqueue(f.ctx, id, "manual"); err != nil {
+		f.t.Fatalf("Enqueue: %v", err)
+	}
+}
+
+// waitFor chờ task đạt trạng thái mong muốn rồi trả về task.
+func (f *fixture) waitFor(id int64, status string) store.Task {
+	f.t.Helper()
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		task, err := f.st.GetTask(f.ctx, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if task.Status == status {
+			return task
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("task #%d: chờ trạng thái %s nhưng vẫn là %s (lỗi: %s)", id, status, task.Status, task.Error)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// runToReview xếp hàng task, chạy một vòng điều phối và chờ agent xong.
+func (f *fixture) runToReview(id int64) store.Task {
+	f.t.Helper()
+	f.enqueue(id)
+	f.e.Tick(f.ctx)
+	return f.waitFor(id, store.StatusReview)
+}
+
+func (f *fixture) status(id int64) string {
+	f.t.Helper()
+	task, err := f.st.GetTask(f.ctx, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return task.Status
+}
+
+func TestRunReviewAcceptLifecycle(t *testing.T) {
+	f := setup(t)
+	task := f.task("Viết file")
+	if _, err := f.st.AddComment(f.ctx, task.ID, store.AuthorUser, "nhớ dùng tiếng Việt", nil); err != nil {
+		t.Fatal(err)
+	}
+	done := f.runToReview(task.ID)
+
+	// Agent làm việc trong worktree riêng, repo gốc chưa đổi.
+	req := f.fake.request(0)
+	if req.Workdir != done.Worktree || !strings.HasPrefix(done.Branch, "workbench/task-") || req.Model != "haiku" {
+		t.Fatalf("request: %+v, task: %+v", req, done)
+	}
+	if req.Prompt != "Viết file\n\nđề bài\n\nGhi chú bổ sung của người giao việc:\n- nhớ dùng tiếng Việt"+promptFooter {
+		t.Fatalf("prompt lần đầu: %q", req.Prompt)
+	}
+	if req.AllowCommands || !req.AllTools || req.Chrome || req.MaxTurns != store.DefaultSettings().MaxTurns {
+		t.Fatalf("cài đặt mặc định: Claude Code được cấp mọi tool nhưng không điều khiển Chrome, provider chuẩn OpenAI không có tool chạy lệnh: %+v", req)
+	}
+	if testutil.Exists(filepath.Join(f.repo, "out.txt")) {
+		t.Fatal("repo gốc đã bị đổi trước khi duyệt")
+	}
+
+	// Trần chỉ tính token mới (100), không tính 9 triệu token đọc từ cache.
+	if done.Tokens != 100 || done.Cost != 0.25 {
+		t.Fatalf("tổng mức dùng trên task: tokens=%d cost=%v", done.Tokens, done.Cost)
+	}
+	runs, _ := f.st.ListRuns(f.ctx, task.ID)
+	if len(runs) != 1 || runs[0].Status != store.RunSucceeded || runs[0].CachedTokens != 9_000_000 || runs[0].FinishedAt == nil {
+		t.Fatalf("runs: %+v", runs)
+	}
+	comments, _ := f.st.ListComments(f.ctx, task.ID, 0, store.AuthorAgent)
+	if len(comments) != 1 || comments[0].Body != "Đã ghi out.txt" {
+		t.Fatalf("bình luận của agent: %+v", comments)
+	}
+	events, _ := f.st.ListRunEvents(f.ctx, runs[0].ID, 0, 100)
+	if len(events) < 2 || events[0].Content != "đang ghi out.txt" {
+		t.Fatalf("log lần chạy: %+v", events)
+	}
+
+	diff, err := f.e.Diff(f.ctx, task.ID)
+	if err != nil || !diff.HasWorktree || !strings.Contains(diff.Patch, "+kết quả") || diff.TargetBranch != "main" {
+		t.Fatalf("diff: %+v %v", diff, err)
+	}
+
+	if err := f.e.Accept(f.ctx, task.ID); err != nil {
+		t.Fatalf("Accept: %v", err)
+	}
+	if got := testutil.Read(t, filepath.Join(f.repo, "out.txt")); got != "kết quả\n" {
+		t.Fatalf("file trong repo gốc sau khi nhận: %q", got)
+	}
+	after, _ := f.st.GetTask(f.ctx, task.ID)
+	if after.Status != store.StatusDone || after.Worktree != "" || testutil.Exists(done.Worktree) {
+		t.Fatalf("sau Accept: %+v", after)
+	}
+	if out := testutil.Git(t, f.repo, "branch", "--list", "workbench/*"); out != "" {
+		t.Fatalf("nhánh của task chưa được dọn: %s", out)
+	}
+	if err := f.e.Accept(f.ctx, task.ID); err == nil {
+		t.Fatal("Accept lần hai phải bị từ chối")
+	}
+}
+
+func TestCommentResumesSameSessionWithOnlyNewComments(t *testing.T) {
+	f := setup(t)
+	task := f.task("Việc")
+	f.runToReview(task.ID)
+
+	if _, err := f.st.AddComment(f.ctx, task.ID, store.AuthorUser, "sửa thêm phần A", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.fn = writes("out.txt", "bản hai\n", 50)
+	if err := f.e.Enqueue(f.ctx, task.ID, "comment"); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	for f.fake.count() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	second := f.waitFor(task.ID, store.StatusReview)
+
+	first, resumed := f.fake.request(0), f.fake.request(1)
+	if resumed.SessionID != "phiên-1" || resumed.Prompt != "sửa thêm phần A" || resumed.Workdir != first.Workdir {
+		t.Fatalf("lần chạy nối tiếp: %+v", resumed)
+	}
+	runs, _ := f.st.ListRuns(f.ctx, task.ID)
+	if len(runs) != 2 || runs[1].Cause != "comment" || second.Tokens != 150 {
+		t.Fatalf("runs: %+v, tokens=%d", runs, second.Tokens)
+	}
+	diff, _ := f.e.Diff(f.ctx, task.ID)
+	if !strings.Contains(diff.Patch, "+bản hai") || strings.Contains(diff.Patch, "+kết quả") {
+		t.Fatalf("diff phải là tổng thay đổi so với lúc tách nhánh: %s", diff.Patch)
+	}
+
+	// Chạy lại mà không có bình luận mới: nhắc agent làm tiếp.
+	f.runToReview(task.ID)
+	if got := f.fake.request(2).Prompt; got != "Hãy tiếp tục công việc còn dang dở của task này." {
+		t.Fatalf("prompt khi không có bình luận mới: %q", got)
+	}
+}
+
+func TestDependentTaskWaitsUntilDependencyIsAccepted(t *testing.T) {
+	f := setup(t)
+	a := f.task("A")
+	b := f.task("B", a.ID)
+	f.fake.fn = writes("a.txt", "A\n", 10)
+	f.enqueue(b.ID)
+	f.enqueue(a.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(a.ID, store.StatusReview)
+	f.e.Tick(f.ctx)
+	if f.status(b.ID) != store.StatusQueued || f.fake.count() != 1 {
+		t.Fatalf("B phải chờ A được nhận: status=%s, số lần chạy=%d", f.status(b.ID), f.fake.count())
+	}
+	bTask, _ := f.st.GetTask(f.ctx, b.ID)
+	if blocked, _ := f.e.Blocked(f.ctx, bTask); len(blocked) != 1 || blocked[0] != a.ID {
+		t.Fatalf("Blocked: %v", blocked)
+	}
+
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		// B tách nhánh sau khi A được merge nên phải thấy file của A.
+		if !testutil.Exists(filepath.Join(req.Workdir, "a.txt")) {
+			return runner.Result{}, errors.New("worktree của B không có file của A")
+		}
+		return writes("b.txt", "B\n", 10)(ctx, req, sink)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(b.ID, store.StatusReview)
+}
+
+func TestDailyCapPausesQueue(t *testing.T) {
+	f := setup(t)
+	set := store.DefaultSettings()
+	set.DailyTokenCap = 150
+	f.st.SaveSettings(f.ctx, set)
+	first, second := f.task("một"), f.task("hai")
+
+	f.fake.fn = writes("x.txt", "x", 200) // một lần chạy đã vượt trần ngày
+	f.runToReview(first.ID)
+	f.enqueue(second.ID)
+	f.e.Tick(f.ctx)
+	f.e.Tick(f.ctx)
+	if f.status(second.ID) != store.StatusQueued || f.fake.count() != 1 {
+		t.Fatalf("task thứ hai phải nằm chờ: %s, số lần chạy=%d", f.status(second.ID), f.fake.count())
+	}
+	status, err := f.e.Status(f.ctx)
+	if err != nil || !strings.Contains(status.Paused, "200 / 150") || status.TokensToday != 200 || status.Queued != 1 || status.Review != 1 {
+		t.Fatalf("Status: %+v %v", status, err)
+	}
+	activity, _ := f.st.ListActivity(f.ctx, 100)
+	capNotes := 0
+	for _, a := range activity {
+		if a.Kind == "cap.daily" {
+			capNotes++
+		}
+	}
+	if capNotes != 1 {
+		t.Fatalf("nhật ký phải ghi việc tạm dừng đúng một lần, nhận %d", capNotes)
+	}
+
+	// Sang ngày mới thì hàng chờ chạy lại.
+	f.e.now = func() time.Time { return time.Now().AddDate(0, 0, 1) }
+	f.e.Tick(f.ctx)
+	f.waitFor(second.ID, store.StatusReview)
+	if status, _ := f.e.Status(f.ctx); status.Paused != "" {
+		t.Fatalf("hết tạm dừng: %+v", status)
+	}
+}
+
+func TestCapsStopARunInProgress(t *testing.T) {
+	for name, tc := range map[string]struct {
+		set  func(*store.Settings)
+		want string
+	}{
+		"trần task": {func(s *store.Settings) { s.TaskTokenCap = 500 }, errTaskCap.Error()},
+		"trần ngày": {func(s *store.Settings) { s.DailyTokenCap = 500 }, errDailyCap.Error()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := setup(t)
+			set := store.DefaultSettings()
+			tc.set(&set)
+			f.st.SaveSettings(f.ctx, set)
+			task := f.task("tốn token")
+			f.fake.fn = blocks(600)
+			f.enqueue(task.ID)
+			f.e.Tick(f.ctx)
+			failed := f.waitFor(task.ID, store.StatusFailed)
+			runs, _ := f.st.ListRuns(f.ctx, task.ID)
+			if failed.Error != tc.want || len(runs) != 1 || runs[0].Status != store.RunFailed || runs[0].InputTokens != 600 {
+				t.Fatalf("task=%+v runs=%+v", failed, runs)
+			}
+		})
+	}
+}
+
+func TestTaskOverItsCapIsNotStartedAgain(t *testing.T) {
+	f := setup(t)
+	task := f.task("đã tốn nhiều")
+	f.fake.fn = writes("x.txt", "x", 300)
+	f.runToReview(task.ID)
+
+	set := store.DefaultSettings()
+	set.TaskTokenCap = 300
+	f.st.SaveSettings(f.ctx, set)
+	f.enqueue(task.ID)
+	f.e.Tick(f.ctx)
+	failed := f.waitFor(task.ID, store.StatusFailed)
+	if f.fake.count() != 1 || !strings.Contains(failed.Error, "chạm trần") {
+		t.Fatalf("không được chạy thêm: số lần chạy=%d, lỗi=%q", f.fake.count(), failed.Error)
+	}
+}
+
+func TestCancelRunningAndQueued(t *testing.T) {
+	f := setup(t)
+	set := store.DefaultSettings()
+	set.MaxConcurrency = 1
+	f.st.SaveSettings(f.ctx, set)
+	running, waiting := f.task("đang chạy"), f.task("đang chờ")
+	f.fake.fn = blocks(10)
+	f.enqueue(running.ID)
+	f.enqueue(waiting.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(running.ID, store.StatusRunning)
+	if f.status(waiting.ID) != store.StatusQueued {
+		t.Fatalf("giới hạn chạy cùng lúc = 1 nên task thứ hai phải chờ, nhận %s", f.status(waiting.ID))
+	}
+	if err := f.e.Discard(f.ctx, running.ID); err == nil {
+		t.Fatal("không được bỏ task đang chạy")
+	}
+
+	if err := f.e.Cancel(f.ctx, waiting.ID); err != nil || f.status(waiting.ID) != store.StatusCanceled {
+		t.Fatalf("hủy task đang chờ: %v, %s", err, f.status(waiting.ID))
+	}
+	if err := f.e.Cancel(f.ctx, running.ID); err != nil {
+		t.Fatal(err)
+	}
+	canceled := f.waitFor(running.ID, store.StatusCanceled)
+	runs, _ := f.st.ListRuns(f.ctx, running.ID)
+	if runs[0].Status != store.RunCanceled || canceled.Error != errUserCancel.Error() {
+		t.Fatalf("sau khi hủy: %+v %+v", canceled, runs)
+	}
+	if err := f.e.Cancel(f.ctx, running.ID); err == nil {
+		t.Fatal("hủy task đã hủy phải bị từ chối")
+	}
+}
+
+// Chạy lại ngay khi lần chạy trước vừa xong: lần chạy mới vẫn phải dừng được.
+func TestRerunRightAfterFinishCanStillBeCanceled(t *testing.T) {
+	f := setup(t)
+	task := f.task("chạy lại ngay")
+	for i := 0; i < 3; i++ {
+		f.fake.fn = writes("out.txt", "x\n", 1)
+		f.runToReview(task.ID)
+		f.fake.fn = blocks(1)
+		f.enqueue(task.ID)
+		f.e.Tick(f.ctx)
+		f.waitFor(task.ID, store.StatusRunning)
+		if err := f.e.Cancel(f.ctx, task.ID); err != nil {
+			t.Fatalf("vòng %d: Cancel: %v", i, err)
+		}
+		f.waitFor(task.ID, store.StatusCanceled)
+		if n := f.e.activeCount(); n != 0 {
+			t.Fatalf("vòng %d: còn %d lần chạy trong danh sách đang chạy", i, n)
+		}
+	}
+}
+
+func TestDiscardRemovesWorktreeAndLeavesRepoAlone(t *testing.T) {
+	f := setup(t)
+	task := f.task("bỏ đi")
+	done := f.runToReview(task.ID)
+	head := testutil.Git(t, f.repo, "rev-parse", "HEAD")
+
+	if err := f.e.Discard(f.ctx, task.ID); err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	if f.status(task.ID) != store.StatusDiscarded || testutil.Exists(done.Worktree) {
+		t.Fatalf("sau Discard: %s, worktree còn=%v", f.status(task.ID), testutil.Exists(done.Worktree))
+	}
+	if got := testutil.Git(t, f.repo, "rev-parse", "HEAD"); got != head || testutil.Exists(filepath.Join(f.repo, "out.txt")) {
+		t.Fatal("repo gốc bị đổi sau khi bỏ kết quả")
+	}
+	if out := testutil.Git(t, f.repo, "branch", "--list", "workbench/*"); out != "" {
+		t.Fatalf("nhánh chưa được xóa: %s", out)
+	}
+	if err := f.e.Enqueue(f.ctx, task.ID, "manual"); err == nil {
+		t.Fatal("task đã bỏ không được chạy lại")
+	}
+}
+
+func TestAcceptConflictKeepsTaskInReview(t *testing.T) {
+	f := setup(t)
+	task := f.task("đụng README")
+	f.fake.fn = writes("README.md", "# agent\n", 10)
+	f.runToReview(task.ID)
+	testutil.Write(t, filepath.Join(f.repo, "README.md"), "# người\n")
+	testutil.Git(t, f.repo, "commit", "-qam", "người sửa")
+
+	err := f.e.Accept(f.ctx, task.ID)
+	var userErr Error
+	if !errors.As(err, &userErr) || !strings.Contains(err.Error(), "main") {
+		t.Fatalf("Accept khi xung đột phải trả lỗi dễ hiểu, nhận %v", err)
+	}
+	if f.status(task.ID) != store.StatusReview || testutil.Git(t, f.repo, "status", "--porcelain") != "" {
+		t.Fatalf("task phải còn chờ duyệt và repo phải sạch: %s", f.status(task.ID))
+	}
+}
+
+func TestFailedRunKeepsWorkAndCanRetry(t *testing.T) {
+	f := setup(t)
+	task := f.task("lỗi giữa chừng")
+	f.fake.fn = func(_ context.Context, req runner.Request, _ runner.Sink) (runner.Result, error) {
+		writeFile(filepath.Join(req.Workdir, "nửa chừng.txt"), "dở")
+		return runner.Result{SessionID: "phiên-lỗi"}, runner.ErrMaxTurns
+	}
+	f.enqueue(task.ID)
+	f.e.Tick(f.ctx)
+	failed := f.waitFor(task.ID, store.StatusFailed)
+	if failed.Error != runner.ErrMaxTurns.Error() {
+		t.Fatalf("lỗi của task: %q", failed.Error)
+	}
+	if diff, _ := f.e.Diff(f.ctx, task.ID); !strings.Contains(diff.Patch, "+dở") {
+		t.Fatalf("phần đã làm phải được commit lại: %+v", diff)
+	}
+	f.fake.fn = writes("out.txt", "xong\n", 10)
+	f.runToReview(task.ID)
+	if got := f.fake.request(1); got.SessionID != "phiên-lỗi" || got.Workdir != failed.Worktree {
+		t.Fatalf("chạy lại phải nối phiên và dùng lại worktree: %+v", got)
+	}
+}
+
+func TestStartMarksInterruptedRunsFailed(t *testing.T) {
+	f := setup(t)
+	task := f.task("dở dang")
+	if _, err := f.st.StartRun(f.ctx, task.ID, "p", "m", "manual", 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	failed := f.waitFor(task.ID, store.StatusFailed)
+	if failed.Error != interruptedMsg || f.fake.count() != 0 {
+		t.Fatalf("task dở dang: %+v", failed)
+	}
+}
+
+func TestScheduleFiresOnceWhenDueAndSkipsWhileBusy(t *testing.T) {
+	f := setup(t)
+	now := time.Date(2026, 12, 22, 8, 0, 30, 0, time.Local)
+	f.e.now = func() time.Time { return now }
+	due := now.Add(-30 * time.Second)
+	sc, err := f.st.CreateSchedule(f.ctx, store.Schedule{
+		Name: "báo cáo sáng", Cron: "0 8 * * *", ProjectID: f.project.ID, ProviderID: f.provider.ID,
+		Model: "haiku", Prompt: "tổng hợp", Enabled: true, NextRunAt: &due,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.fake.fn = blocks(10)
+	f.e.Tick(f.ctx)
+	f.e.Tick(f.ctx)
+
+	tasks, _ := f.st.ListTasks(f.ctx)
+	if len(tasks) != 1 || tasks[0].Title != "báo cáo sáng · 22/12 08:00" || tasks[0].Prompt != "tổng hợp" || tasks[0].ScheduleID == nil {
+		t.Fatalf("lịch phải tạo đúng một task: %+v", tasks)
+	}
+	f.waitFor(tasks[0].ID, store.StatusRunning)
+	got, _ := f.st.GetSchedule(f.ctx, sc.ID)
+	wantNext := time.Date(2026, 12, 23, 8, 0, 0, 0, time.Local)
+	if got.LastRunAt == nil || !got.LastRunAt.Equal(now) || !got.NextRunAt.Equal(wantNext) {
+		t.Fatalf("giờ chạy của lịch: last=%v next=%v", got.LastRunAt, got.NextRunAt)
+	}
+
+	// Hôm sau tới giờ mà task hôm trước vẫn đang chạy: bỏ lượt, không dồn thêm task.
+	now = wantNext.Add(time.Second)
+	f.e.Tick(f.ctx)
+	if tasks, _ := f.st.ListTasks(f.ctx); len(tasks) != 1 {
+		t.Fatalf("không được tạo thêm task khi lần trước chưa xong: %d task", len(tasks))
+	}
+	if got, _ := f.st.GetSchedule(f.ctx, sc.ID); !got.NextRunAt.Equal(wantNext.AddDate(0, 0, 1)) {
+		t.Fatalf("giờ kế tiếp sau khi bỏ lượt: %v", got.NextRunAt)
+	}
+
+	// Lịch đã tắt thì không chạy dù quá giờ.
+	got.Enabled = false
+	f.st.UpdateSchedule(f.ctx, got)
+	now = now.AddDate(0, 0, 5)
+	f.e.Tick(f.ctx)
+	if tasks, _ := f.st.ListTasks(f.ctx); len(tasks) != 1 {
+		t.Fatal("lịch đã tắt vẫn tạo task")
+	}
+}
+
+func TestMissedSchedulesAreNotCaughtUpOnStart(t *testing.T) {
+	f := setup(t)
+	missed := time.Now().Add(-3 * time.Hour)
+	sc, err := f.st.CreateSchedule(f.ctx, store.Schedule{
+		Name: "mỗi giờ", Cron: "@every 1h", ProjectID: f.project.ID, ProviderID: f.provider.ID, Prompt: "p", Enabled: true, NextRunAt: &missed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.Start(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if tasks, _ := f.st.ListTasks(f.ctx); len(tasks) != 0 {
+		t.Fatalf("lịch bị lỡ không được chạy bù: %+v", tasks)
+	}
+	if got, _ := f.st.GetSchedule(f.ctx, sc.ID); !got.NextRunAt.After(time.Now()) {
+		t.Fatalf("giờ kế tiếp phải ở tương lai: %v", got.NextRunAt)
+	}
+	if _, err := f.e.NextRun("không phải cron"); err == nil {
+		t.Fatal("cron sai phải báo lỗi")
+	}
+}
+
+func TestNum(t *testing.T) {
+	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1.000", 1234567: "1.234.567", -1234: "-1.234"} {
+		if got := Num(n); got != want {
+			t.Errorf("Num(%d) = %q, muốn %q", n, got, want)
+		}
+	}
+}

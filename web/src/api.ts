@@ -1,0 +1,388 @@
+export type TaskStatus = "todo" | "doing" | "queued" | "running" | "review" | "waiting" | "done" | "failed" | "canceled" | "discarded";
+/** Người nhận: "" là chưa gán, "me" là bạn tự làm, "agent" là giao cho agent của provider đã chọn, "crew" là giao cho một cụm agent. */
+export type Assignee = "" | "me" | "agent" | "crew";
+export type Priority = "low" | "normal" | "high";
+/** Trạng thái mà bạn tự đổi được trên task không giao cho agent; cũng là các phase chọn được khi tạo task. */
+export type ManualStatus = "todo" | "doing" | "review" | "done";
+
+export interface Task {
+  id: number;
+  title: string;
+  prompt: string;
+  status: TaskStatus;
+  /** Khi status là "waiting": agent chờ bạn duyệt plan hay trả lời câu hỏi. */
+  waitingFor: "" | "plan" | "question";
+  assignee: Assignee;
+  priority: Priority;
+  /** YYYY-MM-DD hoặc YYYY-MM-DDTHH:MM theo giờ máy, rỗng nếu không có hạn. */
+  dueDate: string;
+  /** Giờ bắt đầu (ISO): tới giờ thì task rời cột Cần làm. null = không hẹn. */
+  startAt: string | null;
+  autoAccept: boolean;
+  planFirst: boolean;
+  planApproved: boolean;
+  mcpIds: number[];
+  skills: string[];
+  skillsRequired: boolean;
+  /** Lần chạy đầu tiên bắt đầu và lần chạy cuối cùng kết thúc (null khi chưa chạy hoặc còn đang chạy). */
+  runStartedAt: string | null;
+  runEndedAt: string | null;
+  projectId: number | null;
+  projectName: string;
+  providerId: number | null;
+  providerName: string;
+  crewId: number | null;
+  crewName: string;
+  model: string;
+  branch: string;
+  worktree: string;
+  error: string;
+  scheduleId: number | null;
+  dependsOn: number[];
+  blockedBy: number[];
+  tokens: number;
+  cost: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Các trường bạn nhập cho một task. projectId, providerId và crewId bằng 0 nghĩa là không có. */
+export interface TaskInput {
+  title: string;
+  prompt: string;
+  assignee: Assignee;
+  priority: Priority;
+  dueDate: string;
+  projectId: number;
+  providerId: number;
+  crewId: number;
+  model: string;
+  /** Giờ bắt đầu dạng ISO, rỗng = không hẹn. */
+  startAt: string;
+  autoAccept: boolean;
+  planFirst: boolean;
+  mcpIds: number[];
+  skills: string[];
+  skillsRequired: boolean;
+}
+
+export interface Comment {
+  id: number;
+  author: "user" | "agent";
+  body: string;
+  runId: number | null;
+  createdAt: string;
+}
+
+export interface Run {
+  id: number;
+  providerName: string;
+  model: string;
+  cause: string;
+  status: "running" | "succeeded" | "failed" | "canceled";
+  error: string;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  cost: number;
+  turns: number;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface RunEvent {
+  id: number;
+  kind: "text" | "tool" | "tool_result" | "system" | "step" | "error";
+  content: string;
+  createdAt: string;
+}
+
+export interface TaskDetail {
+  task: Task;
+  comments: Comment[];
+  runs: Run[];
+}
+
+export interface Diff {
+  hasWorktree: boolean;
+  stat: string;
+  patch: string;
+  truncated: boolean;
+  branch: string;
+  targetBranch: string;
+}
+
+export interface Project {
+  id: number;
+  name: string;
+  repoPath: string;
+}
+
+export interface Provider {
+  id: number;
+  name: string;
+  kind: "claude_cli" | "openai";
+  baseUrl: string;
+  hasKey: boolean;
+  models: string[];
+  priceIn: number;
+  priceOut: number;
+}
+
+export interface ProviderInput {
+  name: string;
+  baseUrl: string;
+  apiKey: string;
+  models: string[];
+  priceIn: number;
+  priceOut: number;
+}
+
+/** Nhóm quyền của một agent trong cụm: đọc file, sửa file, chạy lệnh shell. */
+export type CrewTool = "read" | "write" | "commands";
+
+export interface CrewAgent {
+  /** Mã ngắn để các bước trỏ tới, duy nhất trong cụm. */
+  key: string;
+  role: string;
+  goal: string;
+  backstory: string;
+  /** Rỗng = model mặc định của cụm. */
+  model: string;
+  tools: CrewTool[];
+}
+
+export interface CrewStep {
+  /** Mã của agent phụ trách. */
+  agent: string;
+  description: string;
+  expectedOutput: string;
+}
+
+export interface CrewInput {
+  name: string;
+  description: string;
+  providerId: number;
+  model: string;
+  agents: CrewAgent[];
+  steps: CrewStep[];
+  /** Id các cụm mà cụm này được giao việc sang. */
+  calls: number[];
+}
+
+export interface Crew extends CrewInput {
+  id: number;
+  providerName: string;
+}
+
+export interface CrewList {
+  crews: Crew[];
+  /** Môi trường chạy cụm (Python và CrewAI) đã cài chưa; message nói cách cài khi chưa. */
+  runtime: { ready: boolean; message: string };
+}
+
+export type McpKind = "stdio" | "http" | "sse";
+
+export interface McpServer {
+  id: number;
+  name: string;
+  kind: McpKind;
+  command: string;
+  args: string[];
+  url: string;
+  /** Tên các biến môi trường (stdio) hoặc header (http, sse) đang lưu; giá trị không bao giờ được trả về. */
+  varKeys: string[];
+}
+
+export interface McpInput {
+  name: string;
+  kind: McpKind;
+  command: string;
+  args: string[];
+  url: string;
+  /** Khi sửa, khóa có giá trị rỗng nghĩa là giữ giá trị đang lưu; khóa không gửi lên thì bị xóa. */
+  vars: Record<string, string>;
+}
+
+export interface Skill {
+  name: string;
+  description: string;
+  /** Nội dung hướng dẫn; chỉ có khi đọc một skill. */
+  body: string;
+  /** Các file khác đi kèm skill (script, tài liệu). */
+  files: string[];
+  /** Với skill có thể nhập: thư viện đã có skill cùng tên. */
+  imported: boolean;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  toolCalling: boolean;
+  message: string;
+}
+
+export interface Schedule {
+  id: number;
+  name: string;
+  cron: string;
+  projectId: number;
+  projectName: string;
+  providerId: number;
+  providerName: string;
+  model: string;
+  prompt: string;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+}
+
+export interface ScheduleInput {
+  name: string;
+  cron: string;
+  projectId: number;
+  providerId: number;
+  model: string;
+  prompt: string;
+  enabled: boolean;
+}
+
+export interface Settings {
+  dailyTokenCap: number;
+  taskTokenCap: number;
+  maxConcurrency: number;
+  maxTurns: number;
+  allowCommands: boolean;
+  claudeAllTools: boolean;
+  claudeChrome: boolean;
+  claudeExtraTools: string;
+  claudeDeniedTools: string;
+}
+
+export interface Status {
+  running: number;
+  queued: number;
+  review: number;
+  paused: string;
+  tokensToday: number;
+  dailyTokenCap: number;
+}
+
+export interface UsageTotals {
+  runs: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  cost: number;
+}
+
+export interface UsageGroup extends UsageTotals {
+  day?: string;
+  provider?: string;
+  model?: string;
+  taskId?: number;
+  title?: string;
+}
+
+export interface Usage {
+  days: number;
+  today: UsageTotals;
+  total: UsageTotals;
+  byDay: UsageGroup[];
+  byModel: UsageGroup[];
+  byTask: UsageGroup[];
+  dailyTokenCap: number;
+  taskTokenCap: number;
+}
+
+export interface Activity {
+  id: number;
+  kind: string;
+  taskId: number | null;
+  message: string;
+  createdAt: string;
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let res: Response;
+  try {
+    // Backend chỉ nhận thay đổi dạng JSON (chống request giả từ trang web khác), nên luôn gửi body JSON.
+    res = await fetch(path, method === "GET" ? undefined : {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body ?? {}),
+    });
+  } catch {
+    throw new Error("Không kết nối được tới backend workbench.");
+  }
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(data?.error ?? `Lỗi ${res.status}`);
+  }
+  return data as T;
+}
+
+const get = <T,>(path: string) => request<T>("GET", path);
+
+export const api = {
+  status: () => get<Status>("/api/status"),
+
+  tasks: () => get<{ tasks: Task[] }>("/api/tasks").then((d) => d.tasks),
+  task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
+  /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
+  createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus }) => request<Task>("POST", "/api/tasks", input),
+  /** Sửa task. Kèm status để chuyển trạng thái task bạn tự làm; kèm run để giao luôn cho agent. */
+  updateTask: (id: number, patch: Partial<TaskInput> & { status?: ManualStatus; run?: boolean; dependsOn?: number[] }) =>
+    request<TaskDetail>("PATCH", `/api/tasks/${id}`, patch),
+  approvePlan: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/approve-plan`),
+  /** Mở thư mục của task bằng trình quản lý file của máy: worktree (nơi agent ghi file) hoặc repo của project. */
+  openTaskFolder: (id: number, worktree: boolean) => request<{ path: string }>("POST", `/api/tasks/${id}/open`, { worktree }),
+  deleteTask: (id: number) => request<unknown>("DELETE", `/api/tasks/${id}`),
+  runTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/run`),
+  cancelTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/cancel`),
+  acceptTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/accept`),
+  discardTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/discard`),
+  comment: (id: number, body: string, run: boolean) =>
+    request<TaskDetail>("POST", `/api/tasks/${id}/comments`, { body, run }),
+  diff: (id: number) => get<Diff>(`/api/tasks/${id}/diff`),
+
+  projects: () => get<{ projects: Project[] }>("/api/projects").then((d) => d.projects),
+  createProject: (input: { name: string; repoPath: string }) => request<Project>("POST", "/api/projects", input),
+  deleteProject: (id: number) => request<unknown>("DELETE", `/api/projects/${id}`),
+  openProjectFolder: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open`),
+
+  mcpServers: () => get<{ servers: McpServer[] }>("/api/mcp-servers").then((d) => d.servers),
+  createMcp: (input: McpInput) => request<McpServer>("POST", "/api/mcp-servers", input),
+  updateMcp: (id: number, input: McpInput) => request<McpServer>("PUT", `/api/mcp-servers/${id}`, input),
+  deleteMcp: (id: number) => request<unknown>("DELETE", `/api/mcp-servers/${id}`),
+
+  skills: () => get<{ skills: Skill[] }>("/api/skills").then((d) => d.skills),
+  skill: (name: string) => get<Skill>(`/api/skills/${name}`),
+  createSkill: (input: { name: string; description: string; body: string }) => request<Skill>("POST", "/api/skills", input),
+  updateSkill: (name: string, input: { description: string; body: string }) => request<Skill>("PUT", `/api/skills/${name}`, input),
+  deleteSkill: (name: string) => request<unknown>("DELETE", `/api/skills/${name}`),
+  /** Skill cá nhân của Claude Code trên máy này mà thư viện có thể nhập. */
+  skillImports: () => get<{ skills: Skill[]; source: string }>("/api/skill-imports"),
+  importSkills: (names: string[]) => request<{ skills: Skill[] }>("POST", "/api/skill-imports", { names }),
+
+  providers: () => get<{ providers: Provider[] }>("/api/providers").then((d) => d.providers),
+  createProvider: (input: ProviderInput) => request<Provider>("POST", "/api/providers", input),
+  updateProvider: (id: number, input: ProviderInput) => request<Provider>("PUT", `/api/providers/${id}`, input),
+  deleteProvider: (id: number) => request<unknown>("DELETE", `/api/providers/${id}`),
+  testProvider: (id: number, model: string) => request<ProbeResult>("POST", `/api/providers/${id}/test`, { model }),
+
+  crews: () => get<CrewList>("/api/crews"),
+  createCrew: (input: CrewInput) => request<Crew>("POST", "/api/crews", input),
+  updateCrew: (id: number, input: CrewInput) => request<Crew>("PUT", `/api/crews/${id}`, input),
+  deleteCrew: (id: number) => request<unknown>("DELETE", `/api/crews/${id}`),
+
+  schedules: () => get<{ schedules: Schedule[] }>("/api/schedules").then((d) => d.schedules),
+  createSchedule: (input: ScheduleInput) => request<Schedule>("POST", "/api/schedules", input),
+  updateSchedule: (id: number, input: ScheduleInput) => request<Schedule>("PUT", `/api/schedules/${id}`, input),
+  deleteSchedule: (id: number) => request<unknown>("DELETE", `/api/schedules/${id}`),
+  runSchedule: (id: number) => request<Task>("POST", `/api/schedules/${id}/run`),
+
+  usage: (days: number) => get<Usage>(`/api/usage?days=${days}`),
+  activity: () => get<{ activity: Activity[] }>("/api/activity").then((d) => d.activity),
+  settings: () => get<Settings>("/api/settings"),
+  saveSettings: (input: Settings) => request<Settings>("PUT", "/api/settings", input),
+};

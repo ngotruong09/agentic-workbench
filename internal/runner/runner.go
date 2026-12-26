@@ -1,0 +1,146 @@
+// Package runner chạy một lượt làm việc của agent trong thư mục của task.
+// Có ba cách chạy: gọi thẳng Claude Code (`claude -p`), tự chạy vòng lặp agent trên một endpoint chuẩn OpenAI,
+// hoặc chạy một cụm agent CrewAI (cũng trên endpoint chuẩn OpenAI).
+package runner
+
+import (
+	"context"
+	"errors"
+	"os/exec"
+	"runtime"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Loại sự kiện ghi vào log của lần chạy.
+const (
+	EventText       = "text"        // lời của agent
+	EventTool       = "tool"        // agent gọi tool
+	EventToolResult = "tool_result" // kết quả tool
+	EventSystem     = "system"      // thông tin từ workbench hoặc runner
+	EventStep       = "step"        // cụm agent: bắt đầu một bước, dòng đầu là "Bước i/n · vai trò"
+	EventError      = "error"
+)
+
+// ErrMaxTurns trả về khi lần chạy vượt số lượt cho phép.
+var ErrMaxTurns = errors.New("vượt số lượt tối đa của một lần chạy")
+
+// Usage là mức dùng cộng dồn của một lần chạy.
+type Usage struct {
+	Input  int64 // token vào không tính phần đọc từ cache
+	Cached int64 // token vào đọc từ cache
+	Output int64
+	Cost   float64
+	Turns  int
+}
+
+type Request struct {
+	Workdir       string
+	Prompt        string
+	Model         string
+	MaxTurns      int
+	AllowCommands bool // provider chuẩn OpenAI: có thêm tool run_command (lệnh shell tùy ý)
+	AllTools      bool // Claude Code: cấp sẵn mọi tool (shell, web, agent con...) để không bị từ chối giữa chừng
+	Chrome        bool // Claude Code: bật Claude in Chrome và cấp sẵn các tool trình duyệt
+
+	ReadOnly bool // provider chuẩn OpenAI: chỉ có tool đọc và tìm kiếm (bước lập plan)
+
+	// Claude Code: giới hạn và mở rộng bộ tool của phiên.
+	Tools       []string    // khác nil: phiên chỉ có đúng các tool dựng sẵn này (kể cả danh sách rỗng), thay cho AllTools
+	ExtraTools  []string    // tool cấp sẵn thêm, đúng cú pháp --allowedTools, ví dụ "Bash(git *)"
+	DeniedTools []string    // tool bị cấm (--disallowedTools)
+	MCPConfig   string      // file cấu hình MCP nạp thêm cho phiên; rỗng = không có
+	MCPTools    []string    // tên tool MCP của MCPConfig được cấp sẵn
+	MCPServers  []MCPServer // MCP server của task: runner tự ghi file cấu hình tạm và cấp sẵn mọi tool của chúng
+
+	Crew          *CrewSpec // cụm agent: định nghĩa cụm cần chạy
+	A2A           *A2ASpec  // cụm agent: token của lần chạy và các cụm khác mà cụm này được giao việc sang; nil = không có
+	CrewClaudeURL string    // cụm agent chạy bằng Claude Code: nơi tiến trình của cụm gọi về để chạy một bước
+
+	SessionID   string // Claude Code: id phiên để nối lại
+	SessionData string // OpenAI: lịch sử tin nhắn (JSON) của các lần chạy trước
+
+	// Dùng cho endpoint chuẩn OpenAI và cụm agent.
+	BaseURL  string
+	APIKey   string
+	PriceIn  float64 // giá mỗi 1 triệu token vào
+	PriceOut float64 // giá mỗi 1 triệu token ra
+}
+
+// MCPServer là một MCP server nạp vào phiên Claude Code. Config đúng dạng một mục trong "mcpServers" của file
+// cấu hình MCP: {"command", "args", "env"} hoặc {"type", "url", "headers"}.
+type MCPServer struct {
+	Name   string
+	Config map[string]any
+}
+
+// SplitTools tách danh sách tool do người dùng nhập, cách nhau bằng dấu phẩy hoặc xuống dòng. Dấu phẩy trong ngoặc
+// đơn thuộc về quy tắc của tool, ví dụ "Bash(git log, git diff)".
+func SplitTools(s string) []string {
+	out := []string{}
+	depth, start := 0, 0
+	flush := func(end int) {
+		if part := strings.TrimSpace(s[start:end]); part != "" {
+			out = append(out, part)
+		}
+	}
+	for i, r := range s {
+		switch {
+		case r == '(':
+			depth++
+		case r == ')' && depth > 0:
+			depth--
+		case (r == ',' && depth == 0) || r == '\n':
+			flush(i)
+			start = i + 1
+		}
+	}
+	flush(len(s))
+	return out
+}
+
+// Sink nhận log và mức dùng trong lúc chạy. Usage luôn là số cộng dồn từ đầu lần chạy.
+type Sink interface {
+	Event(kind, content string)
+	Usage(u Usage)
+}
+
+// Result được trả về kể cả khi có lỗi, để phiên và mức dùng đã phát sinh không bị mất.
+type Result struct {
+	Text        string
+	SessionID   string
+	SessionData string
+	Usage       Usage
+}
+
+type Runner interface {
+	Run(ctx context.Context, req Request, sink Sink) (Result, error)
+}
+
+// command tạo tiến trình con bị dừng cả cây tiến trình khi ctx bị hủy.
+func command(ctx context.Context, name string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Cancel = func() error {
+		if runtime.GOOS == "windows" {
+			// Process.Kill trên Windows chỉ dừng tiến trình cha; agent hay sinh tiến trình con (shell, test).
+			if exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run() == nil {
+				return nil
+			}
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = 10 * time.Second
+	return cmd
+}
+
+func truncate(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && cut < len(s) && s[cut]&0xC0 == 0x80 { // không cắt giữa một ký tự UTF-8
+		cut--
+	}
+	return s[:cut] + "\n… (đã cắt bớt, còn " + strconv.Itoa(len(s)-cut) + " byte)"
+}

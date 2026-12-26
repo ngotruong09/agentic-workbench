@@ -1,0 +1,169 @@
+import { useEffect, useState } from "react";
+import { api } from "./api";
+import { Icon, Meter, num, usePoll, type IconName } from "./ui";
+import ActivityPage from "./pages/Activity";
+import CrewsPage from "./pages/Crews";
+import GanttPage from "./pages/Gantt";
+import SchedulesPage from "./pages/Schedules";
+import SettingsPage from "./pages/Settings";
+import SkillsPage from "./pages/Skills";
+import TaskDetailPage from "./pages/TaskDetail";
+import TasksPage from "./pages/Tasks";
+import UsagePage from "./pages/Usage";
+
+const NAV: { path: string; label: string; icon: IconName; title: string; desc: string }[] = [
+  {
+    path: "/tasks",
+    label: "Task",
+    icon: "board",
+    title: "Bảng task",
+    desc: "Danh mục việc cần làm. Task giao cho agent hoặc một cụm agent chạy khi bạn chuyển nó sang Đang làm hoặc khi tới giờ bắt đầu; bạn duyệt kết quả trước khi đưa vào repo.",
+  },
+  {
+    path: "/gantt",
+    label: "Gantt",
+    icon: "gantt",
+    title: "Biểu đồ Gantt",
+    desc: "Các task theo thời gian: kế hoạch từ giờ bắt đầu tới hạn chót, thời gian agent thực chạy, và thứ tự giữa các task.",
+  },
+  {
+    path: "/crews",
+    label: "Cụm agent",
+    icon: "team",
+    title: "Cụm agent",
+    desc: "Dựng cụm nhiều agent chạy nối tiếp bằng CrewAI, ví dụ viết code rồi review rồi bàn giao. Mỗi cụm có tên riêng để giao task.",
+  },
+  {
+    path: "/skills",
+    label: "Skill",
+    icon: "book",
+    title: "Thư viện skill",
+    desc: "Skill là bản hướng dẫn cách làm một loại việc. Thêm, sửa, xóa skill ở đây rồi chọn skill cho từng task trong hộp thoại task.",
+  },
+  {
+    path: "/schedules",
+    label: "Lịch",
+    icon: "calendar",
+    title: "Lịch định kỳ",
+    desc: "Việc lặp lại theo giờ: tới giờ, lịch tạo một task mới và giao cho agent.",
+  },
+  {
+    path: "/usage",
+    label: "Mức dùng",
+    icon: "chart",
+    title: "Mức dùng",
+    desc: "Token và chi phí theo ngày, theo model và theo task.",
+  },
+  {
+    path: "/activity",
+    label: "Nhật ký",
+    icon: "activity",
+    title: "Nhật ký hoạt động",
+    desc: "300 sự kiện gần nhất: ai chạy gì, lúc nào, kết quả ra sao, và các lần hàng chờ bị dừng vì chạm trần.",
+  },
+  {
+    path: "/settings",
+    label: "Cài đặt",
+    icon: "settings",
+    title: "Cài đặt",
+    desc: "Project, provider, MCP server và các giới hạn dành cho agent.",
+  },
+];
+
+function useRoute() {
+  const read = () => window.location.hash.replace(/^#/, "") || "/tasks";
+  const [route, setRoute] = useState(read);
+  useEffect(() => {
+    const onChange = () => setRoute(read());
+    window.addEventListener("hashchange", onChange);
+    return () => window.removeEventListener("hashchange", onChange);
+  }, []);
+  return route;
+}
+
+export default function App() {
+  const route = useRoute();
+  const status = usePoll(api.status, 3000);
+  const section = "/" + (route.split("/")[1] ?? "");
+  const taskId = route.match(/^\/tasks\/(\d+)$/)?.[1];
+  const current = NAV.find((item) => item.path === section) ?? NAV[0];
+  const s = status.data;
+
+  return (
+    <div className="shell">
+      <aside className="sidebar">
+        <a className="brand" href="#/tasks">
+          <span className="brand-mark" aria-hidden="true">
+            W
+          </span>
+          <span className="brand-name">Workbench</span>
+        </a>
+        <nav className="nav" aria-label="Điều hướng chính">
+          {NAV.map((item) => (
+            <a key={item.path} className="nav-item" href={`#${item.path}`} aria-current={current.path === item.path ? "page" : undefined}>
+              <Icon name={item.icon} />
+              <span>{item.label}</span>
+              {item.path === "/tasks" && s && s.review > 0 && (
+                <span className="nav-badge">
+                  {s.review}
+                  <span className="sr-only"> task chờ duyệt</span>
+                </span>
+              )}
+            </a>
+          ))}
+        </nav>
+        {s && (
+          <div className="side-status">
+            <span className="live">
+              <span className={s.running > 0 ? "dot dot-live" : "dot"} aria-hidden="true" />
+              {s.running} đang chạy · {s.queued} chờ
+            </span>
+            <span className="side-label">Token mới hôm nay</span>
+            <span className="side-value">{num(s.tokensToday)}</span>
+            {s.dailyTokenCap > 0 ? (
+              <>
+                <Meter used={s.tokensToday} cap={s.dailyTokenCap} label="Token hôm nay so với trần ngày" />
+                <span className="side-note">
+                  {Math.round((s.tokensToday / s.dailyTokenCap) * 100)}% của trần {num(s.dailyTokenCap)}
+                </span>
+              </>
+            ) : (
+              <span className="side-note">Không đặt trần ngày</span>
+            )}
+          </div>
+        )}
+      </aside>
+      <main className={!taskId && (current.path === "/tasks" || current.path === "/gantt") ? "main main-wide" : "main"}>
+        <div className="main-inner">
+          {status.error && <p className="banner banner-error">{status.error}</p>}
+          {s?.paused && <p className="banner banner-warn">{s.paused}</p>}
+          {!taskId && (
+            <header className="page-head">
+              <h1>{current.title}</h1>
+              <p>{current.desc}</p>
+            </header>
+          )}
+          {taskId ? (
+            <TaskDetailPage key={taskId} id={Number(taskId)} />
+          ) : current.path === "/gantt" ? (
+            <GanttPage />
+          ) : current.path === "/crews" ? (
+            <CrewsPage />
+          ) : current.path === "/skills" ? (
+            <SkillsPage />
+          ) : current.path === "/schedules" ? (
+            <SchedulesPage />
+          ) : current.path === "/usage" ? (
+            <UsagePage />
+          ) : current.path === "/activity" ? (
+            <ActivityPage />
+          ) : current.path === "/settings" ? (
+            <SettingsPage />
+          ) : (
+            <TasksPage />
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}

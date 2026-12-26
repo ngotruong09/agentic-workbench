@@ -1,0 +1,243 @@
+// Package api chìa ra REST API của workbench và phục vụ giao diện React đã build.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"log"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"strconv"
+	"strings"
+
+	"workbench/internal/engine"
+	"workbench/internal/store"
+)
+
+const (
+	maxBodyBytes  = 1 << 20
+	maxTitleRunes = 200
+	maxPromptLen  = 200_000
+)
+
+type server struct {
+	store     *store.Store
+	engine    *engine.Engine
+	crewReady func() error // kiểm tra môi trường chạy cụm agent; nil = coi như sẵn sàng
+}
+
+// New trả về handler gồm API dưới /api/ và giao diện (dist) cho mọi đường dẫn còn lại.
+// crewReady báo lỗi khi môi trường chạy cụm agent chưa được cài, để giao diện nhắc người dùng.
+func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewReady func() error) http.Handler {
+	s := &server{store: st, engine: eng, crewReady: crewReady}
+	mux := http.NewServeMux()
+	route := func(pattern string, fn func(r *http.Request) (any, error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			v, err := fn(r)
+			if err != nil {
+				writeError(w, r, err)
+				return
+			}
+			status := http.StatusOK
+			if c, ok := v.(created); ok {
+				status, v = http.StatusCreated, c.v
+			}
+			writeJSON(w, status, v)
+		})
+	}
+
+	route("GET /api/health", func(*http.Request) (any, error) { return map[string]string{"status": "ok"}, nil })
+	route("GET /api/status", s.status)
+
+	route("GET /api/projects", s.listProjects)
+	route("POST /api/projects", s.createProject)
+	route("DELETE /api/projects/{id}", s.deleteProject)
+	route("POST /api/projects/{id}/open", s.openProject)
+
+	route("GET /api/providers", s.listProviders)
+	route("POST /api/providers", s.createProvider)
+	route("PUT /api/providers/{id}", s.updateProvider)
+	route("DELETE /api/providers/{id}", s.deleteProvider)
+	route("POST /api/providers/{id}/test", s.testProvider)
+
+	route("GET /api/crews", s.listCrews)
+	route("POST /api/crews", s.createCrew)
+	route("PUT /api/crews/{id}", s.updateCrew)
+	route("DELETE /api/crews/{id}", s.deleteCrew)
+
+	route("GET /api/tasks", s.listTasks)
+	route("POST /api/tasks", s.createTask)
+	route("GET /api/tasks/{id}", s.getTask)
+	route("PATCH /api/tasks/{id}", s.updateTask)
+	route("DELETE /api/tasks/{id}", s.deleteTask)
+	route("POST /api/tasks/{id}/run", s.runTask)
+	route("POST /api/tasks/{id}/cancel", s.cancelTask)
+	route("POST /api/tasks/{id}/comments", s.addComment)
+	route("GET /api/tasks/{id}/diff", s.taskDiff)
+	route("POST /api/tasks/{id}/accept", s.acceptTask)
+	route("POST /api/tasks/{id}/approve-plan", s.approvePlan)
+	route("POST /api/tasks/{id}/open", s.openTask)
+	route("POST /api/tasks/{id}/discard", s.discardTask)
+
+	route("GET /api/runs/{id}/events", s.runEvents)
+	mux.HandleFunc("GET /api/runs/{id}/stream", s.streamRun)
+
+	route("GET /api/schedules", s.listSchedules)
+	route("POST /api/schedules", s.createSchedule)
+	route("PUT /api/schedules/{id}", s.updateSchedule)
+	route("DELETE /api/schedules/{id}", s.deleteSchedule)
+	route("POST /api/schedules/{id}/run", s.runSchedule)
+
+	route("GET /api/mcp-servers", s.listMCP)
+	route("POST /api/mcp-servers", s.createMCP)
+	route("PUT /api/mcp-servers/{id}", s.updateMCP)
+	route("DELETE /api/mcp-servers/{id}", s.deleteMCP)
+
+	route("GET /api/skills", s.listSkills)
+	route("POST /api/skills", s.createSkill)
+	route("GET /api/skills/{name}", s.getSkill)
+	route("PUT /api/skills/{name}", s.updateSkill)
+	route("DELETE /api/skills/{name}", s.deleteSkill)
+	route("GET /api/skill-imports", s.listSkillImports)
+	route("POST /api/skill-imports", s.importSkills)
+
+	route("GET /api/usage", s.usage)
+	route("GET /api/activity", s.activity)
+	route("GET /api/settings", s.getSettings)
+	route("PUT /api/settings", s.putSettings)
+
+	// Các cụm agent giao việc cho nhau qua giao thức A2A: thẻ của cụm và JSON-RPC message/send.
+	mux.HandleFunc("GET "+A2APath+"/{id}/.well-known/agent-card.json", s.agentCard)
+	mux.HandleFunc("GET "+A2APath+"/{id}/.well-known/agent.json", s.agentCard)
+	mux.HandleFunc("POST "+A2APath+"/{id}", s.a2aRPC)
+	// Tiến trình của một cụm chạy bằng Claude Code gọi về đây để chạy từng bước.
+	mux.HandleFunc("POST "+CrewClaudePath, s.crewClaude)
+
+	notFound := func(w http.ResponseWriter, _ *http.Request) { writeErr(w, http.StatusNotFound, "không có API này") }
+	mux.HandleFunc("/api/", notFound)
+	mux.HandleFunc("/a2a/", notFound)
+	mux.Handle("/", spa(dist))
+	return guard(mux)
+}
+
+// guard chặn request từ trang web khác: workbench chạy agent có quyền sửa file trên máy,
+// nên chỉ nhận request tới localhost, từ origin localhost, và thay đổi dữ liệu phải gửi JSON
+// (content-type này buộc trình duyệt hỏi CORS trước, mà server không cấp).
+func guard(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			writeErr(w, http.StatusForbidden, "chỉ nhận request tới localhost")
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || !isLoopbackHost(u.Host) {
+				writeErr(w, http.StatusForbidden, "origin không được phép")
+				return
+			}
+		}
+		switch r.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		default:
+			mt, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if mt != "application/json" {
+				writeErr(w, http.StatusUnsupportedMediaType, "content-type phải là application/json")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isLoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// spa phục vụ file tĩnh; đường dẫn không khớp file nào thì trả index.html để React tự định tuyến.
+func spa(dist fs.FS) http.Handler {
+	files := http.FileServerFS(dist)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name != "" && name != "index.html" {
+			if info, err := fs.Stat(dist, name); err == nil && !info.IsDir() {
+				files.ServeHTTP(w, r)
+				return
+			}
+		}
+		index, err := fs.ReadFile(dist, "index.html")
+		if err != nil {
+			http.Error(w, "Giao diện chưa được build. Chạy: pnpm --dir web build, rồi build lại workbench.", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Write(index)
+	})
+}
+
+// created bọc kết quả của một request tạo mới để trả về HTTP 201.
+type created struct{ v any }
+
+// badRequest là lỗi do dữ liệu người dùng gửi lên không hợp lệ.
+type badRequest string
+
+func (e badRequest) Error() string { return string(e) }
+
+func writeError(w http.ResponseWriter, r *http.Request, err error) {
+	var bad badRequest
+	var state engine.Error
+	switch {
+	case errors.As(err, &bad):
+		writeErr(w, http.StatusBadRequest, bad.Error())
+	case errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "không tìm thấy")
+	case errors.Is(err, store.ErrDuplicate):
+		writeErr(w, http.StatusConflict, "Tên này đã được dùng, hãy chọn tên khác.")
+	case errors.Is(err, store.ErrInUse):
+		writeErr(w, http.StatusConflict, "Không xóa được vì đang được task, lịch hoặc cụm agent sử dụng.")
+	case errors.As(err, &state):
+		writeErr(w, http.StatusConflict, state.Error())
+	default:
+		log.Printf("%s %s: %v", r.Method, r.URL.Path, err)
+		writeErr(w, http.StatusInternalServerError, "lỗi máy chủ: "+err.Error())
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func decode(r *http.Request, v any) error {
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(v); err != nil {
+		return badRequest("body không phải JSON hợp lệ")
+	}
+	return nil
+}
+
+func pathID(r *http.Request) (int64, error) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		return 0, badRequest("id không hợp lệ")
+	}
+	return id, nil
+}

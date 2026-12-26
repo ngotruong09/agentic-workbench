@@ -1,0 +1,13 @@
+# Build giao diện và backend vào bin\ rồi chạy workbench.
+# Tham số thêm được chuyển cho workbench.exe, ví dụ: .\run.ps1 -addr 127.0.0.1:7901
+$ErrorActionPreference = 'Stop'
+Set-Location $PSScriptRoot
+
+pnpm --dir web install --frozen-lockfile
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+pnpm --dir web build
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+go build -o bin\workbench.exe .
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+& .\bin\workbench.exe @args

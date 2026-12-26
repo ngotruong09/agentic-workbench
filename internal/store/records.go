@@ -1,0 +1,468 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// ---------- Bình luận ----------
+
+const (
+	AuthorUser  = "user"
+	AuthorAgent = "agent"
+)
+
+type Comment struct {
+	ID        int64     `json:"id"`
+	TaskID    int64     `json:"taskId"`
+	Author    string    `json:"author"`
+	Body      string    `json:"body"`
+	RunID     *int64    `json:"runId"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (s *Store) AddComment(ctx context.Context, taskID int64, author, body string, runID *int64) (Comment, error) {
+	now := nowMs()
+	res, err := s.db.ExecContext(ctx, `INSERT INTO comments (task_id, author, body, run_id, created_at) VALUES (?, ?, ?, ?, ?)`,
+		taskID, author, body, runID, now)
+	if err != nil {
+		return Comment{}, err
+	}
+	id, _ := res.LastInsertId()
+	return Comment{ID: id, TaskID: taskID, Author: author, Body: body, RunID: runID, CreatedAt: fromMs(now)}, nil
+}
+
+// ListComments trả về bình luận của task có id lớn hơn afterID; author rỗng nghĩa là mọi tác giả.
+func (s *Store) ListComments(ctx context.Context, taskID, afterID int64, author string) ([]Comment, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, task_id, author, body, run_id, created_at FROM comments
+		 WHERE task_id = ? AND id > ? AND (? = '' OR author = ?) ORDER BY id`, taskID, afterID, author, author)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Comment{}
+	for rows.Next() {
+		var c Comment
+		var runID sql.NullInt64
+		var created int64
+		if err := rows.Scan(&c.ID, &c.TaskID, &c.Author, &c.Body, &runID, &created); err != nil {
+			return nil, err
+		}
+		c.RunID, c.CreatedAt = optID(runID), fromMs(created)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// LastAgentComment trả về bình luận gần nhất của agent trong task (rỗng nếu chưa có).
+func (s *Store) LastAgentComment(ctx context.Context, taskID int64) (string, error) {
+	var body string
+	err := s.db.QueryRowContext(ctx, `SELECT body FROM comments WHERE task_id = ? AND author = ? ORDER BY id DESC LIMIT 1`, taskID, AuthorAgent).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return body, err
+}
+
+// ---------- Lần chạy ----------
+
+type Run struct {
+	ID            int64      `json:"id"`
+	TaskID        int64      `json:"taskId"`
+	ProviderName  string     `json:"providerName"`
+	Model         string     `json:"model"`
+	Cause         string     `json:"cause"`
+	Status        string     `json:"status"`
+	Error         string     `json:"error"`
+	InputTokens   int64      `json:"inputTokens"`  // token vào không tính phần đọc từ cache
+	CachedTokens  int64      `json:"cachedTokens"` // token vào đọc từ cache
+	OutputTokens  int64      `json:"outputTokens"`
+	Cost          float64    `json:"cost"`
+	Turns         int        `json:"turns"`
+	UptoCommentID int64      `json:"-"`
+	StartedAt     time.Time  `json:"startedAt"`
+	FinishedAt    *time.Time `json:"finishedAt"`
+}
+
+const runSelect = `SELECT id, task_id, provider_name, model, cause, status, error, input_tokens, cached_tokens, output_tokens,
+	cost, turns, upto_comment_id, started_at, finished_at FROM runs`
+
+func scanRun(row scanner) (Run, error) {
+	var r Run
+	var started, finished int64
+	err := row.Scan(&r.ID, &r.TaskID, &r.ProviderName, &r.Model, &r.Cause, &r.Status, &r.Error, &r.InputTokens,
+		&r.CachedTokens, &r.OutputTokens, &r.Cost, &r.Turns, &r.UptoCommentID, &started, &finished)
+	if err != nil {
+		return Run{}, err
+	}
+	r.StartedAt, r.FinishedAt = fromMs(started), optTime(finished)
+	return r, nil
+}
+
+// StartRun tạo một lần chạy và chuyển task sang trạng thái đang chạy trong cùng một transaction.
+func (s *Store) StartRun(ctx context.Context, taskID int64, providerName, model, cause string, uptoCommentID int64) (Run, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, err
+	}
+	defer tx.Rollback()
+	now := nowMs()
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO runs (task_id, provider_name, model, cause, status, upto_comment_id, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		taskID, providerName, model, cause, RunRunning, uptoCommentID, now)
+	if err != nil {
+		return Run{}, err
+	}
+	id, _ := res.LastInsertId()
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = ?, error = '', updated_at = ? WHERE id = ?`, StatusRunning, now, taskID); err != nil {
+		return Run{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Run{}, err
+	}
+	return s.GetRun(ctx, id)
+}
+
+func (s *Store) GetRun(ctx context.Context, id int64) (Run, error) {
+	r, err := scanRun(s.db.QueryRowContext(ctx, runSelect+` WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Run{}, ErrNotFound
+	}
+	return r, err
+}
+
+func (s *Store) ListRuns(ctx context.Context, taskID int64) ([]Run, error) {
+	rows, err := s.db.QueryContext(ctx, runSelect+` WHERE task_id = ? ORDER BY id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Run{}
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// LastRunCommentID trả về id bình luận lớn nhất mà lần chạy gần nhất của task đã đọc (0 nếu chưa chạy lần nào).
+func (s *Store) LastRunCommentID(ctx context.Context, taskID int64) (int64, error) {
+	var id sql.NullInt64
+	err := s.db.QueryRowContext(ctx, `SELECT MAX(upto_comment_id) FROM runs WHERE task_id = ?`, taskID).Scan(&id)
+	return id.Int64, err
+}
+
+func (s *Store) UpdateRunUsage(ctx context.Context, id, input, cached, output int64, cost float64, turns int) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE runs SET input_tokens = ?, cached_tokens = ?, output_tokens = ?, cost = ?, turns = ? WHERE id = ?`,
+		input, cached, output, cost, turns, id)
+	return err
+}
+
+func (s *Store) FinishRun(ctx context.Context, id int64, status, errMsg string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runs SET status = ?, error = ?, finished_at = ? WHERE id = ?`, status, errMsg, nowMs(), id)
+	return err
+}
+
+// FailInterrupted đánh dấu lỗi cho các lần chạy và task còn ở trạng thái đang chạy từ lần mở workbench trước.
+func (s *Store) FailInterrupted(ctx context.Context, msg string) (int64, error) {
+	now := nowMs()
+	if _, err := s.db.ExecContext(ctx, `UPDATE runs SET status = ?, error = ?, finished_at = ? WHERE status = ?`, RunFailed, msg, now, RunRunning); err != nil {
+		return 0, err
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE tasks SET status = ?, error = ?, updated_at = ? WHERE status = ?`, StatusFailed, msg, now, StatusRunning)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+type RunEvent struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	Content   string    `json:"content"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (s *Store) AddRunEvent(ctx context.Context, runID int64, kind, content string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO run_events (run_id, kind, content, created_at) VALUES (?, ?, ?, ?)`, runID, kind, content, nowMs())
+	return err
+}
+
+func (s *Store) ListRunEvents(ctx context.Context, runID, afterID int64, limit int) ([]RunEvent, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT id, kind, content, created_at FROM run_events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?`, runID, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []RunEvent{}
+	for rows.Next() {
+		var e RunEvent
+		var created int64
+		if err := rows.Scan(&e.ID, &e.Kind, &e.Content, &created); err != nil {
+			return nil, err
+		}
+		e.CreatedAt = fromMs(created)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// ---------- Mức sử dụng ----------
+
+// TokensSince trả về tổng token mới (vào + ra) của các lần chạy bắt đầu từ thời điểm since.
+func (s *Store) TokensSince(ctx context.Context, since time.Time) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM runs WHERE started_at >= ?`, since.UnixMilli()).Scan(&n)
+	return n, err
+}
+
+// TaskTokens trả về tổng token mới (vào + ra) của mọi lần chạy thuộc task.
+func (s *Store) TaskTokens(ctx context.Context, taskID int64) (int64, error) {
+	var n int64
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM runs WHERE task_id = ?`, taskID).Scan(&n)
+	return n, err
+}
+
+type UsageRow struct {
+	StartedAt    time.Time
+	TaskID       int64
+	TaskTitle    string
+	ProviderName string
+	Model        string
+	InputTokens  int64
+	CachedTokens int64
+	OutputTokens int64
+	Cost         float64
+}
+
+func (s *Store) UsageRows(ctx context.Context, since time.Time) ([]UsageRow, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT r.started_at, r.task_id, t.title, r.provider_name, r.model, r.input_tokens, r.cached_tokens, r.output_tokens, r.cost
+		 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.started_at >= ? ORDER BY r.started_at`, since.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []UsageRow
+	for rows.Next() {
+		var u UsageRow
+		var started int64
+		if err := rows.Scan(&started, &u.TaskID, &u.TaskTitle, &u.ProviderName, &u.Model, &u.InputTokens, &u.CachedTokens, &u.OutputTokens, &u.Cost); err != nil {
+			return nil, err
+		}
+		u.StartedAt = fromMs(started)
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// ---------- Nhật ký hoạt động ----------
+
+type Activity struct {
+	ID        int64     `json:"id"`
+	Kind      string    `json:"kind"`
+	TaskID    *int64    `json:"taskId"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+func (s *Store) AddActivity(ctx context.Context, kind string, taskID *int64, message string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO activity (kind, task_id, message, created_at) VALUES (?, ?, ?, ?)`, kind, taskID, message, nowMs())
+	return err
+}
+
+func (s *Store) ListActivity(ctx context.Context, limit int) ([]Activity, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, task_id, message, created_at FROM activity ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Activity{}
+	for rows.Next() {
+		var a Activity
+		var taskID sql.NullInt64
+		var created int64
+		if err := rows.Scan(&a.ID, &a.Kind, &taskID, &a.Message, &created); err != nil {
+			return nil, err
+		}
+		a.TaskID, a.CreatedAt = optID(taskID), fromMs(created)
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ---------- Lịch chạy định kỳ ----------
+
+type Schedule struct {
+	ID           int64      `json:"id"`
+	Name         string     `json:"name"`
+	Cron         string     `json:"cron"`
+	ProjectID    int64      `json:"projectId"`
+	ProjectName  string     `json:"projectName"`
+	ProviderID   int64      `json:"providerId"`
+	ProviderName string     `json:"providerName"`
+	Model        string     `json:"model"`
+	Prompt       string     `json:"prompt"`
+	Enabled      bool       `json:"enabled"`
+	NextRunAt    *time.Time `json:"nextRunAt"`
+	LastRunAt    *time.Time `json:"lastRunAt"`
+	CreatedAt    time.Time  `json:"createdAt"`
+}
+
+const scheduleSelect = `SELECT s.id, s.name, s.cron, s.project_id, COALESCE(p.name, ''), s.provider_id, COALESCE(pr.name, ''),
+	s.model, s.prompt, s.enabled, s.next_run_at, s.last_run_at, s.created_at
+	FROM schedules s LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN providers pr ON pr.id = s.provider_id`
+
+func scanSchedule(row scanner) (Schedule, error) {
+	var sc Schedule
+	var next, last, created int64
+	err := row.Scan(&sc.ID, &sc.Name, &sc.Cron, &sc.ProjectID, &sc.ProjectName, &sc.ProviderID, &sc.ProviderName,
+		&sc.Model, &sc.Prompt, &sc.Enabled, &next, &last, &created)
+	if err != nil {
+		return Schedule{}, err
+	}
+	sc.NextRunAt, sc.LastRunAt, sc.CreatedAt = optTime(next), optTime(last), fromMs(created)
+	return sc, nil
+}
+
+func (s *Store) ListSchedules(ctx context.Context) ([]Schedule, error) {
+	rows, err := s.db.QueryContext(ctx, scheduleSelect+` ORDER BY s.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Schedule{}
+	for rows.Next() {
+		sc, err := scanSchedule(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, sc)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetSchedule(ctx context.Context, id int64) (Schedule, error) {
+	sc, err := scanSchedule(s.db.QueryRowContext(ctx, scheduleSelect+` WHERE s.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Schedule{}, ErrNotFound
+	}
+	return sc, err
+}
+
+func msOrZero(t *time.Time) int64 {
+	if t == nil {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+func (s *Store) CreateSchedule(ctx context.Context, sc Schedule) (Schedule, error) {
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO schedules (name, cron, project_id, provider_id, model, prompt, enabled, next_run_at, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sc.Name, sc.Cron, sc.ProjectID, sc.ProviderID, sc.Model, sc.Prompt, sc.Enabled, msOrZero(sc.NextRunAt), nowMs())
+	if err != nil {
+		return Schedule{}, err
+	}
+	id, _ := res.LastInsertId()
+	return s.GetSchedule(ctx, id)
+}
+
+func (s *Store) UpdateSchedule(ctx context.Context, sc Schedule) (Schedule, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE schedules SET name = ?, cron = ?, project_id = ?, provider_id = ?, model = ?, prompt = ?, enabled = ?, next_run_at = ? WHERE id = ?`,
+		sc.Name, sc.Cron, sc.ProjectID, sc.ProviderID, sc.Model, sc.Prompt, sc.Enabled, msOrZero(sc.NextRunAt), sc.ID)
+	if err != nil {
+		return Schedule{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return Schedule{}, ErrNotFound
+	}
+	return s.GetSchedule(ctx, sc.ID)
+}
+
+// MarkScheduleRun ghi thời điểm vừa chạy (zero = giữ nguyên) và thời điểm chạy kế tiếp.
+func (s *Store) MarkScheduleRun(ctx context.Context, id int64, last, next time.Time) error {
+	lastMs := int64(0)
+	if !last.IsZero() {
+		lastMs = last.UnixMilli()
+	}
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE schedules SET last_run_at = CASE WHEN ? = 0 THEN last_run_at ELSE ? END, next_run_at = ? WHERE id = ?`,
+		lastMs, lastMs, next.UnixMilli(), id)
+	return err
+}
+
+// ScheduleBusy cho biết lịch còn task đang chờ hoặc đang chạy từ lần kích hoạt trước hay không.
+func (s *Store) ScheduleBusy(ctx context.Context, id int64) (bool, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM tasks WHERE schedule_id = ? AND status IN (?, ?)`, id, StatusQueued, StatusRunning).Scan(&n)
+	return n > 0, err
+}
+
+func (s *Store) DeleteSchedule(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ---------- Cài đặt ----------
+
+type Settings struct {
+	DailyTokenCap  int64 `json:"dailyTokenCap"`  // trần token mới mỗi ngày, 0 = không giới hạn
+	TaskTokenCap   int64 `json:"taskTokenCap"`   // trần token mới cho một task, 0 = không giới hạn
+	MaxConcurrency int   `json:"maxConcurrency"` // số agent chạy cùng lúc
+	MaxTurns       int   `json:"maxTurns"`       // số lượt tối đa của một lần chạy
+	AllowCommands  bool  `json:"allowCommands"`  // provider chuẩn OpenAI: cho agent chạy lệnh shell tùy ý
+	ClaudeAllTools bool  `json:"claudeAllTools"` // Claude Code: cấp sẵn mọi tool (shell, web, agent con...)
+	ClaudeChrome   bool  `json:"claudeChrome"`   // Claude Code: điều khiển Chrome của người dùng qua extension Claude in Chrome
+	// Claude Code: tool cấp thêm (--allowedTools) và tool cấm (--disallowedTools), cách nhau bằng dấu phẩy,
+	// ví dụ "Bash(git *)" hoặc "WebSearch".
+	ClaudeExtraTools  string `json:"claudeExtraTools"`
+	ClaudeDeniedTools string `json:"claudeDeniedTools"`
+}
+
+func DefaultSettings() Settings {
+	return Settings{DailyTokenCap: 5_000_000, TaskTokenCap: 1_000_000, MaxConcurrency: 2, MaxTurns: 50, ClaudeAllTools: true}
+}
+
+func (s *Store) GetSettings(ctx context.Context) (Settings, error) {
+	set := DefaultSettings()
+	var raw string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM settings WHERE key = 'settings'`).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return set, nil
+	}
+	if err != nil {
+		return set, err
+	}
+	if err := json.Unmarshal([]byte(raw), &set); err != nil {
+		return DefaultSettings(), nil
+	}
+	return set, nil
+}
+
+func (s *Store) SaveSettings(ctx context.Context, set Settings) error {
+	raw, err := json.Marshal(set)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO settings (key, value) VALUES ('settings', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, string(raw))
+	return err
+}

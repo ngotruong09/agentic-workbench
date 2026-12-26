@@ -1,0 +1,165 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"testing/fstest"
+
+	"workbench/internal/engine"
+	"workbench/internal/store"
+)
+
+type crewList struct {
+	Crews   []store.Crew `json:"crews"`
+	Runtime struct {
+		Ready   bool   `json:"ready"`
+		Message string `json:"message"`
+	} `json:"runtime"`
+}
+
+func crewBody(name string, providerID int64) map[string]any {
+	return map[string]any{
+		"name": name, "description": "Code rồi review", "providerId": providerID,
+		"agents": []map[string]any{
+			{"key": "coder", "role": " Lập trình viên ", "goal": "Viết code", "tools": []string{"write", "read", "read"}},
+			{"key": "rev", "role": "Người review", "model": "m2", "tools": []string{"read"}},
+		},
+		"steps": []map[string]any{
+			{"agent": "coder", "description": "Làm {yeu_cau}", "expectedOutput": "Tóm tắt"},
+			{"agent": "rev", "description": "Review"},
+		},
+	}
+}
+
+func TestCrewsOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	projectID, claudeID, repo := e.seed()
+	var hub store.Provider
+	if code := e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1", "m2"}}, &hub); code != http.StatusCreated {
+		t.Fatalf("tạo provider: HTTP %d", code)
+	}
+
+	var list crewList
+	if code := e.call("GET", "/api/crews", nil, &list); code != 200 || list.Crews == nil || len(list.Crews) != 0 || !list.Runtime.Ready {
+		t.Fatalf("danh sách cụm ban đầu: %d %+v", code, list)
+	}
+
+	// Tạo: dữ liệu được chuẩn hóa, model trống lấy model đầu của provider.
+	var dev store.Crew
+	if code := e.call("POST", "/api/crews", crewBody("  Dev-UAT ", hub.ID), &dev); code != http.StatusCreated {
+		t.Fatalf("tạo cụm: HTTP %d", code)
+	}
+	if dev.Name != "Dev-UAT" || dev.Model != "m1" || dev.ProviderName != "hub" || dev.Agents[0].Role != "Lập trình viên" ||
+		strings.Join(dev.Agents[0].Tools, ",") != "read,write" || len(dev.Steps) != 2 {
+		t.Fatalf("cụm vừa tạo: %+v", dev)
+	}
+
+	// Kiểm tra dữ liệu.
+	bad := func(want string, change func(b map[string]any)) {
+		t.Helper()
+		body := crewBody("Cụm khác", hub.ID)
+		change(body)
+		var out struct{ Error string }
+		if code := e.call("POST", "/api/crews", body, &out); code != http.StatusBadRequest || !strings.Contains(out.Error, want) {
+			t.Errorf("muốn 400 chứa %q, nhận %d %q", want, code, out.Error)
+		}
+	}
+	bad("Thiếu tên cụm", func(b map[string]any) { b["name"] = "  " })
+	bad("Mỗi cụm cần một tên riêng", func(b map[string]any) { b["name"] = "dev-uat" })
+	bad("provider có sẵn", func(b map[string]any) { b["providerId"] = 9999 })
+	bad("ít nhất một agent", func(b map[string]any) { b["agents"] = []any{} })
+	bad("ít nhất một bước", func(b map[string]any) { b["steps"] = []any{} })
+	bad("chưa có vai trò", func(b map[string]any) { b["agents"].([]map[string]any)[0]["role"] = "" })
+	bad("bị trùng", func(b map[string]any) { b["agents"].([]map[string]any)[1]["key"] = "coder" })
+	bad("mã không hợp lệ", func(b map[string]any) { b["agents"].([]map[string]any)[0]["key"] = "Có Dấu" })
+	bad("quyền không hợp lệ", func(b map[string]any) { b["agents"].([]map[string]any)[0]["tools"] = []string{"read", "root"} })
+	bad("chưa chọn agent phụ trách", func(b map[string]any) { b["steps"].([]map[string]any)[1]["agent"] = "ai-do" })
+	bad("chưa có mô tả", func(b map[string]any) { b["steps"].([]map[string]any)[0]["description"] = " " })
+	bad("không tồn tại", func(b map[string]any) { b["calls"] = []int64{9999} })
+
+	// Cụm thứ hai được gọi cụm đầu; sửa thì giữ được tên của chính nó và không tự gọi mình.
+	body := crewBody("Kiểm thử", hub.ID)
+	body["calls"] = []int64{dev.ID, dev.ID}
+	var qa store.Crew
+	if code := e.call("POST", "/api/crews", body, &qa); code != http.StatusCreated || len(qa.Calls) != 1 || qa.Calls[0] != dev.ID {
+		t.Fatalf("cụm gọi cụm khác: %d %+v", code, qa)
+	}
+	body["description"], body["calls"] = "mới", []int64{qa.ID}
+	var out struct{ Error string }
+	if code := e.call("PUT", "/api/crews/"+itoa(qa.ID), body, &out); code != http.StatusBadRequest || !strings.Contains(out.Error, "không tự gọi chính nó") {
+		t.Fatalf("tự gọi: %d %q", code, out.Error)
+	}
+	body["calls"] = []int64{}
+	if code := e.call("PUT", "/api/crews/"+itoa(qa.ID), body, &qa); code != 200 || qa.Description != "mới" || len(qa.Calls) != 0 || qa.Name != "Kiểm thử" {
+		t.Fatalf("sửa cụm: %d %+v", code, qa)
+	}
+	if code := e.call("PUT", "/api/crews/9999", body, nil); code != http.StatusNotFound {
+		t.Fatalf("sửa cụm không tồn tại: HTTP %d", code)
+	}
+
+	// Giao task cho cụm: provider và model của task bị bỏ, cụm chạy và trả kết quả về chờ duyệt.
+	var bare struct{ Error string }
+	if code := e.call("POST", "/api/tasks", map[string]any{"title": "x", "assignee": "crew", "projectId": projectID, "crewId": 9999}, &bare); code != http.StatusBadRequest || !strings.Contains(bare.Error, "cụm agent có sẵn") {
+		t.Fatalf("cụm không tồn tại: %d %q", code, bare.Error)
+	}
+	if code := e.call("POST", "/api/tasks", map[string]any{"title": "x", "assignee": "crew", "crewId": dev.ID}, &bare); code != http.StatusBadRequest || !strings.Contains(bare.Error, "cần chọn project") {
+		t.Fatalf("thiếu project: %d %q", code, bare.Error)
+	}
+	var made struct {
+		store.Task
+	}
+	// Không nói người nhận nhưng có cụm: hiểu là giao cho cụm.
+	code := e.call("POST", "/api/tasks", map[string]any{"title": "Phát triển API", "prompt": "viết api chào hỏi", "projectId": projectID, "crewId": dev.ID, "providerId": claudeID, "model": "opus", "run": true}, &made)
+	if code != http.StatusCreated || made.Assignee != store.AssigneeCrew || made.CrewID == nil || *made.CrewID != dev.ID || made.CrewName != "Dev-UAT" || made.ProviderID != nil || made.Model != "" {
+		t.Fatalf("task giao cho cụm: %d %+v", code, made.Task)
+	}
+	d := e.waitStatus(made.ID, store.StatusReview)
+	if len(d.Runs) != 1 || d.Runs[0].ProviderName != "cụm Dev-UAT" || d.Runs[0].Model != "m1" {
+		t.Fatalf("lần chạy của cụm: %+v", d.Runs)
+	}
+
+	// Cụm đang có task thì không xóa được; bỏ task rồi (vẫn tham chiếu) cũng vậy. Cụm không có task thì xóa được.
+	if code := e.call("DELETE", "/api/crews/"+itoa(dev.ID), nil, &out); code != http.StatusConflict || !strings.Contains(out.Error, "đang được task") {
+		t.Fatalf("xóa cụm đang dùng: %d %q", code, out.Error)
+	}
+	if code := e.call("DELETE", "/api/crews/"+itoa(qa.ID), nil, nil); code != 200 {
+		t.Fatalf("xóa cụm không dùng: HTTP %d", code)
+	}
+	e.call("GET", "/api/crews", nil, &list)
+	if len(list.Crews) != 1 || list.Crews[0].ID != dev.ID {
+		t.Fatalf("danh sách sau khi xóa: %+v", list.Crews)
+	}
+	// Provider đang được cụm dùng cũng không xóa được.
+	if code := e.call("DELETE", "/api/providers/"+itoa(hub.ID), nil, nil); code != http.StatusConflict {
+		t.Fatalf("xóa provider đang được cụm dùng: HTTP %d", code)
+	}
+
+	// Đổi task sang tự làm thì cụm bị gỡ khỏi task.
+	var own struct{ store.Task }
+	e.call("POST", "/api/tasks", map[string]any{"title": "của tôi", "assignee": "crew", "projectId": projectID, "crewId": dev.ID}, &own)
+	var changed detail
+	if code := e.call("PATCH", "/api/tasks/"+itoa(own.ID), map[string]any{"assignee": "me"}, &changed); code != 200 || changed.Task.CrewID != nil || changed.Task.Assignee != store.AssigneeMe {
+		t.Fatalf("đổi sang tự làm: %d %+v", code, changed.Task.Task)
+	}
+	_ = repo
+}
+
+func TestCrewRuntimeStatusIsReported(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "w.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	eng, _ := engine.New(st, t.TempDir(), nil)
+	srv := httptest.NewServer(New(st, eng, fstest.MapFS{}, func() error { return errors.New("Chưa cài môi trường chạy cụm agent. Chạy: uv sync") }))
+	defer srv.Close()
+	e := &env{t: t, srv: srv, st: st}
+	var list crewList
+	if code := e.call("GET", "/api/crews", nil, &list); code != 200 || list.Runtime.Ready || !strings.Contains(list.Runtime.Message, "uv sync") {
+		t.Fatalf("trạng thái môi trường: %d %+v", code, list.Runtime)
+	}
+}

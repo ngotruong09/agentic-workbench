@@ -1,0 +1,652 @@
+import { useEffect, useRef, useState } from "react";
+import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, type TaskDetail } from "../api";
+import { TaskDialog } from "../TaskDialog";
+import {
+  ConfirmButton,
+  ErrorText,
+  Icon,
+  PRIORITY_LABELS,
+  StatusPill,
+  assigneeLabel,
+  automated,
+  clock,
+  dueInfo,
+  message,
+  money,
+  num,
+  useAction,
+  usePoll,
+  when,
+} from "../ui";
+
+const RUN_STATUS: Record<Run["status"], string> = {
+  running: "đang chạy",
+  succeeded: "xong",
+  failed: "lỗi",
+  canceled: "bị hủy",
+};
+
+const CAUSE: Record<string, string> = {
+  manual: "bạn bấm chạy",
+  comment: "sau bình luận",
+  schedule: "theo lịch",
+  start: "tới giờ bắt đầu",
+  plan: "sau khi duyệt plan",
+};
+
+const OPEN_STATUSES = ["todo", "doing", "queued", "running", "review", "waiting"];
+
+export default function TaskDetailPage({ id }: { id: number }) {
+  const detail = usePoll(() => api.task(id), 2000, [id]);
+  const projects = usePoll(api.projects, 30000);
+  const providers = usePoll(api.providers, 30000);
+  const crews = usePoll(api.crews, 30000);
+  const tasks = usePoll(api.tasks, 30000);
+  const action = useAction();
+  // Log chỉ mở khi bạn bấm vào một lần chạy; mặc định không lần nào mở.
+  const [openRun, setOpenRun] = useState<number | null>(null);
+  const [editing, setEditing] = useState(false);
+
+  if (detail.error && !detail.data) {
+    return (
+      <>
+        <p>
+          <a className="back" href="#/tasks">
+            <Icon name="back" size={15} />
+            Bảng task
+          </a>
+        </p>
+        <ErrorText>{detail.error}</ErrorText>
+      </>
+    );
+  }
+  if (!detail.data) return <p className="muted">Đang tải…</p>;
+
+  const { task, comments, runs } = detail.data;
+  const latestRun = runs.length > 0 ? runs[runs.length - 1] : null;
+  const shownRun = runs.find((r) => r.id === openRun) ?? null;
+  const act = (fn: () => Promise<TaskDetail>) => action.run(async () => detail.setData(await fn()));
+  const byAgent = automated(task);
+  const busyWithAgent = task.status === "queued" || task.status === "running";
+  const due = dueInfo(task);
+  const extras = [
+    task.planFirst && (task.planApproved ? "plan đã duyệt" : "duyệt plan trước khi làm"),
+    task.autoAccept && "tự nhận kết quả",
+    task.mcpIds.length > 0 && `${task.mcpIds.length} MCP server`,
+    task.skills.length > 0 && `skill ${task.skills.join(", ")}${task.skillsRequired ? " (bắt buộc)" : ""}`,
+  ].filter(Boolean);
+  const remove = () =>
+    action.run(async () => {
+      await api.deleteTask(task.id);
+      window.location.hash = "#/tasks";
+    });
+
+  return (
+    <div className="detail">
+      <p>
+        <a className="back" href="#/tasks">
+          <Icon name="back" size={15} />
+          Bảng task
+        </a>
+      </p>
+      <div className="detail-head">
+        <h1>
+          <span className="muted">#{task.id}</span> {task.title}
+        </h1>
+        <StatusPill status={task.status} waitingFor={task.waitingFor} />
+      </div>
+      <dl className="meta">
+        <div>
+          <dt>Người nhận</dt>
+          <dd>{assigneeLabel(task)}</dd>
+        </div>
+        <div>
+          <dt>Ưu tiên</dt>
+          <dd>{PRIORITY_LABELS[task.priority]}</dd>
+        </div>
+        {task.startAt && (
+          <div>
+            <dt>Giờ bắt đầu</dt>
+            <dd>{when(task.startAt)}</dd>
+          </div>
+        )}
+        {due && (
+          <div>
+            <dt>Hạn chót</dt>
+            <dd className={due.overdue ? "error" : undefined}>{due.overdue ? `${due.text} (quá hạn)` : due.text}</dd>
+          </div>
+        )}
+        {task.projectName && (
+          <div>
+            <dt>Project</dt>
+            <dd>
+              {task.projectName} <OpenFolder taskId={task.id} worktree={false} label="Mở thư mục" />
+            </dd>
+          </div>
+        )}
+        {(byAgent || task.tokens > 0) && (
+          <div>
+            <dt>Token mới</dt>
+            <dd>{num(task.tokens)}</dd>
+          </div>
+        )}
+        {task.cost > 0 && (
+          <div>
+            <dt>Chi phí</dt>
+            <dd>{money(task.cost)}</dd>
+          </div>
+        )}
+        {task.branch && (
+          <div>
+            <dt>Nhánh</dt>
+            <dd>
+              <span className="path">{task.branch}</span>{" "}
+              {task.worktree && <OpenFolder taskId={task.id} worktree label="Mở thư mục làm việc" />}
+            </dd>
+          </div>
+        )}
+        {extras.length > 0 && (
+          <div>
+            <dt>Tùy chọn</dt>
+            <dd>{extras.join(" · ")}</dd>
+          </div>
+        )}
+      </dl>
+      {task.dependsOn.length > 0 && (
+        <p className="muted small">
+          Chạy sau:{" "}
+          {task.dependsOn.map((dep, i) => (
+            <span key={dep}>
+              {i > 0 && ", "}
+              <a href={`#/tasks/${dep}`}>#{dep}</a>
+            </span>
+          ))}
+          {task.blockedBy.length > 0 && ` — còn chờ ${task.blockedBy.map((d) => `#${d}`).join(", ")} xong`}
+        </p>
+      )}
+      {task.error && <p className="banner banner-error">{task.error}</p>}
+      {task.status === "waiting" && task.waitingFor === "plan" && (
+        <p className="banner banner-info">
+          Agent đã lập plan và đang chờ bạn, chưa sửa gì. Plan nằm ở tin nhắn cuối của phần Trao đổi. Bấm “Duyệt plan” để agent bắt đầu làm,
+          hoặc viết bình luận rồi “Gửi và chạy tiếp” để agent sửa plan.
+        </p>
+      )}
+      {task.status === "waiting" && task.waitingFor === "question" && (
+        <p className="banner banner-info">
+          Agent dừng lại vì cần bạn trả lời (xem tin nhắn cuối của phần Trao đổi). Viết câu trả lời ở ô bình luận rồi bấm “Gửi và chạy tiếp”.
+        </p>
+      )}
+
+      <div className="actions">
+        {byAgent ? <AgentActions task={task} busy={action.busy} act={act} /> : <OwnActions task={task} busy={action.busy} act={act} />}
+        <button type="button" className="ghost" disabled={action.busy || busyWithAgent} onClick={() => setEditing(true)}>
+          Sửa
+        </button>
+        {runs.length === 0 && !busyWithAgent && (
+          <ConfirmButton className="ghost" label="Xóa" confirmLabel="Xóa hẳn task này" disabled={action.busy} onConfirm={() => void remove()} />
+        )}
+      </div>
+      {task.status === "review" && (
+        <p className="muted small">Muốn agent sửa thêm thì viết bình luận rồi bấm “Gửi và chạy tiếp”.</p>
+      )}
+      <ErrorText>{action.error}</ErrorText>
+      {editing && (
+        <TaskDialog
+          task={task}
+          projects={projects.data ?? []}
+          providers={providers.data ?? []}
+          crews={crews.data?.crews ?? []}
+          openTasks={(tasks.data ?? []).filter((t) => OPEN_STATUSES.includes(t.status))}
+          onClose={() => setEditing(false)}
+          onSaved={() => void detail.reload()}
+        />
+      )}
+
+      <section aria-labelledby="thread-heading">
+        <h3 id="thread-heading">{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
+        <ol className="thread">
+          <li className="msg msg-user">
+            <span className="msg-meta">
+              {byAgent ? "Bạn giao việc" : "Nội dung"} · {when(task.createdAt)}
+            </span>
+            <div className="msg-body">{task.prompt || task.title}</div>
+          </li>
+          {comments.map((c) => (
+            <li key={c.id} className={`msg msg-${c.author}`}>
+              <span className="msg-meta">
+                {c.author === "agent" ? "Agent" : "Bạn"} · {when(c.createdAt)}
+                {c.runId != null && runs.some((r) => r.id === c.runId) && (
+                  <>
+                    {" · "}
+                    <button type="button" className="textlink" onClick={() => setOpenRun(c.runId ?? null)}>
+                      log lần chạy #{c.runId}
+                    </button>
+                  </>
+                )}
+              </span>
+              <div className="msg-body">{c.body}</div>
+            </li>
+          ))}
+        </ol>
+        <CommentBox task={task} onDone={(d) => detail.setData(d)} />
+      </section>
+
+      {task.worktree && <DiffSection taskId={task.id} version={`${runs.length}:${latestRun?.status}`} />}
+
+      {(byAgent || runs.length > 0) && (
+        <section aria-labelledby="runs-heading">
+          <h3 id="runs-heading">Lần chạy ({runs.length})</h3>
+          {runs.length === 0 && <p className="muted">Agent chưa chạy task này lần nào.</p>}
+          {runs.length > 0 && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Lần</th>
+                    <th>Bắt đầu</th>
+                    <th>Kết quả</th>
+                    <th>Model</th>
+                    <th className="n">Lượt</th>
+                    <th className="n">Token vào</th>
+                    <th className="n">Từ cache</th>
+                    <th className="n">Token ra</th>
+                    <th className="n">Chi phí</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs.map((r) => (
+                    <tr key={r.id} className={shownRun?.id === r.id ? "selected" : undefined}>
+                      <td>#{r.id}</td>
+                      <td>
+                        {when(r.startedAt)} <span className="muted small">({CAUSE[r.cause] ?? r.cause})</span>
+                      </td>
+                      <td>{RUN_STATUS[r.status] ?? r.status}</td>
+                      <td>{r.model}</td>
+                      <td className="n">{r.turns}</td>
+                      <td className="n">{num(r.inputTokens)}</td>
+                      <td className="n">{num(r.cachedTokens)}</td>
+                      <td className="n">{num(r.outputTokens)}</td>
+                      <td className="n">{money(r.cost)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="ghost"
+                          aria-expanded={shownRun?.id === r.id}
+                          aria-controls="run-log"
+                          onClick={() => setOpenRun(shownRun?.id === r.id ? null : r.id)}
+                        >
+                          {shownRun?.id === r.id ? "Ẩn log" : "Xem log"}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {shownRun && <RunLog key={shownRun.id} run={shownRun} onClose={() => setOpenRun(null)} />}
+        </section>
+      )}
+    </div>
+  );
+}
+
+/** Nút chuyển trạng thái cho task bạn tự làm hoặc chưa gán. */
+function OwnActions(props: { task: Task; busy: boolean; act: (fn: () => Promise<TaskDetail>) => void }) {
+  const { task, busy, act } = props;
+  const move = (status: ManualStatus, label: string, ghost = false) => (
+    <button type="button" className={ghost ? "ghost" : undefined} disabled={busy} onClick={() => act(() => api.updateTask(task.id, { status }))}>
+      {label}
+    </button>
+  );
+  switch (task.status) {
+    case "todo":
+      return (
+        <>
+          {move("doing", "Bắt đầu làm")}
+          {move("done", "Đánh dấu xong", true)}
+        </>
+      );
+    case "doing":
+      return (
+        <>
+          {move("done", "Đánh dấu xong")}
+          {move("review", "Chuyển sang chờ duyệt", true)}
+          {move("todo", "Về cần làm", true)}
+        </>
+      );
+    case "review":
+      return (
+        <>
+          {move("done", "Duyệt xong")}
+          {move("doing", "Về đang làm", true)}
+        </>
+      );
+    case "done":
+      return move("todo", "Mở lại", true);
+    default:
+      return null;
+  }
+}
+
+function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promise<TaskDetail>) => void }) {
+  const { task, busy, act } = props;
+  const id = task.id;
+  const run = (label: string) => (
+    <button type="button" disabled={busy} onClick={() => act(() => api.runTask(id))}>
+      {label}
+    </button>
+  );
+  const discard = (label: string) => (
+    <ConfirmButton
+      className="ghost"
+      label={label}
+      confirmLabel="Xóa worktree và nhánh của task"
+      disabled={busy}
+      onConfirm={() => act(() => api.discardTask(id))}
+    />
+  );
+  switch (task.status) {
+    case "todo":
+      return (
+        <>
+          {run("Chạy")}
+          {discard("Bỏ task")}
+        </>
+      );
+    case "queued":
+      return (
+        <button type="button" className="ghost" disabled={busy} onClick={() => act(() => api.cancelTask(id))}>
+          Rút khỏi hàng chờ
+        </button>
+      );
+    case "running":
+      return (
+        <button type="button" className="danger" disabled={busy} onClick={() => act(() => api.cancelTask(id))}>
+          Dừng agent
+        </button>
+      );
+    case "review":
+      return (
+        <>
+          <ConfirmButton
+            label="Nhận kết quả"
+            confirmLabel="Merge vào repo gốc"
+            disabled={busy}
+            onConfirm={() => act(() => api.acceptTask(id))}
+          />
+          {discard("Bỏ kết quả")}
+        </>
+      );
+    case "waiting":
+      return (
+        <>
+          {task.waitingFor === "plan" && (
+            <button type="button" disabled={busy} onClick={() => act(() => api.approvePlan(id))}>
+              Duyệt plan
+            </button>
+          )}
+          {discard("Bỏ task")}
+        </>
+      );
+    case "failed":
+    case "canceled":
+      return (
+        <>
+          {run("Chạy tiếp")}
+          {discard("Bỏ task")}
+        </>
+      );
+    default:
+      return null;
+  }
+}
+
+/** Nút mở thư mục của task bằng trình quản lý file của máy: repo của project hoặc worktree nơi agent ghi file. */
+function OpenFolder({ taskId, worktree, label }: { taskId: number; worktree: boolean; label: string }) {
+  const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => {
+    if (!note) return;
+    const timer = window.setTimeout(() => setNote(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [note]);
+  const open = () =>
+    api.openTaskFolder(taskId, worktree).then(
+      (r) => setNote({ ok: true, text: `Đã mở ${r.path}` }),
+      (err) => setNote({ ok: false, text: message(err) }),
+    );
+  return (
+    <>
+      <button type="button" className="textlink" onClick={() => void open()}>
+        <Icon name="folder" size={13} />
+        {label}
+      </button>
+      {note && (
+        <span className={note.ok ? "muted small" : "error small"} role="status">
+          {" "}
+          {note.text}
+        </span>
+      )}
+    </>
+  );
+}
+
+function CommentBox({ task, onDone }: { task: Task; onDone: (d: TaskDetail) => void }) {
+  const [body, setBody] = useState("");
+  const action = useAction();
+  const byAgent = automated(task);
+  const canRun = byAgent && ["todo", "review", "waiting", "failed", "canceled"].includes(task.status);
+  const closed = task.status === "done" || task.status === "discarded";
+  if (closed) return null;
+
+  const send = (run: boolean) =>
+    action.run(async () => {
+      onDone(await api.comment(task.id, body, run));
+      setBody("");
+    });
+
+  return (
+    <div className="comment-box">
+      <label>
+        {byAgent ? "Bình luận cho agent" : "Ghi chú"}
+        <textarea
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+          rows={3}
+          placeholder={byAgent ? "Yêu cầu sửa thêm, bổ sung thông tin…" : "Ghi lại tiến độ, thông tin cần nhớ…"}
+        />
+      </label>
+      <ErrorText>{action.error}</ErrorText>
+      <div className="actions">
+        {byAgent && (
+          <button type="button" disabled={!body.trim() || action.busy || !canRun} onClick={() => void send(true)}>
+            Gửi và chạy tiếp
+          </button>
+        )}
+        <button type="button" className={byAgent ? "ghost" : undefined} disabled={!body.trim() || action.busy} onClick={() => void send(false)}>
+          {byAgent ? "Chỉ gửi" : "Lưu ghi chú"}
+        </button>
+        {byAgent && !canRun && <span className="muted small">Agent sẽ đọc bình luận ở lần chạy sau.</span>}
+        {!byAgent && <span className="muted small">Nếu sau này giao task cho agent, agent sẽ đọc cả các ghi chú này.</span>}
+      </div>
+    </div>
+  );
+}
+
+function DiffSection({ taskId, version }: { taskId: number; version: string }) {
+  const [diff, setDiff] = useState<Diff | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let stale = false;
+    api
+      .diff(taskId)
+      .then((d) => !stale && (setDiff(d), setError(null)))
+      .catch((err) => !stale && setError(message(err)));
+    return () => {
+      stale = true;
+    };
+  }, [taskId, version]);
+
+  return (
+    <section aria-labelledby="diff-heading">
+      <h3 id="diff-heading">Thay đổi</h3>
+      <ErrorText>{error}</ErrorText>
+      {diff?.hasWorktree && (
+        <>
+          <p className="muted small">
+            Nhánh {diff.branch}; khi nhận kết quả sẽ merge vào nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong> của repo gốc.
+          </p>
+          {diff.patch === "" ? (
+            <p className="muted">Chưa có thay đổi nào được commit.</p>
+          ) : (
+            <>
+              <pre className="stat">{diff.stat}</pre>
+              <pre className="diff" tabIndex={0} aria-label="Nội dung diff">
+                {diff.patch.split("\n").map((line, i) => (
+                  <span key={i} className={diffClass(line)}>
+                    {line + "\n"}
+                  </span>
+                ))}
+              </pre>
+              {diff.truncated && <p className="muted small">Diff quá dài nên chỉ hiện phần đầu. Xem đầy đủ bằng git trong worktree.</p>}
+            </>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
+function diffClass(line: string) {
+  if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff ") || line.startsWith("index ")) return "d-file";
+  if (line.startsWith("@@")) return "d-hunk";
+  if (line.startsWith("+")) return "d-add";
+  if (line.startsWith("-")) return "d-del";
+  return undefined;
+}
+
+const EVENT_LABEL: Record<RunEvent["kind"], string> = {
+  text: "agent",
+  tool: "gọi tool",
+  tool_result: "kết quả",
+  system: "hệ thống",
+  step: "bước",
+  error: "lỗi",
+};
+
+/** Số dòng và số ký tự tối đa được hiện thẳng; dài hơn thì gập lại, bấm mới mở. */
+const FOLD: Partial<Record<RunEvent["kind"], [number, number]>> = {
+  tool: [6, 600],
+  tool_result: [2, 200],
+};
+
+function EventBody({ ev }: { ev: RunEvent }) {
+  const text = ev.content.trimEnd();
+  const limit = FOLD[ev.kind];
+  const lines = text.split("\n");
+  if (!limit || (lines.length <= limit[0] && text.length <= limit[1])) return <div className="ev-body">{text}</div>;
+  const first = lines.find((l) => l.trim() !== "") ?? "";
+  return (
+    <details className="ev-fold">
+      <summary>
+        <span className="ev-count">{lines.length > 1 ? `${num(lines.length)} dòng` : `${num(text.length)} ký tự`}</span>
+        {first.trim().slice(0, 160)}
+      </summary>
+      <div className="ev-body">{text}</div>
+    </details>
+  );
+}
+
+/** Dòng mở đầu một bước của cụm agent: dòng đầu là "Bước i/n · vai trò", phần còn lại là việc của bước đó. */
+function StepHead({ ev }: { ev: RunEvent }) {
+  const [head, ...rest] = ev.content.split("\n");
+  const desc = rest.join("\n").trim();
+  return (
+    <div className="ev-step">
+      <span className="ev-time">{clock(ev.createdAt)}</span>
+      <div>
+        <strong>{head}</strong>
+        {desc && (
+          <details className="ev-fold">
+            <summary>Việc của bước này</summary>
+            <div className="ev-body">{desc}</div>
+          </details>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Log của một lần chạy, nhận trực tiếp qua SSE cho tới khi lần chạy kết thúc. */
+function RunLog({ run, onClose }: { run: Run; onClose: () => void }) {
+  const [events, setEvents] = useState<RunEvent[]>([]);
+  const [live, setLive] = useState(true);
+  const panel = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  useEffect(() => {
+    const source = new EventSource(`/api/runs/${run.id}/stream`);
+    source.onmessage = (e) => {
+      const ev = JSON.parse(e.data) as RunEvent;
+      // Khi kết nối lại, server gửi tiếp từ id cuối; vẫn lọc trùng cho chắc.
+      setEvents((prev) => (prev.length > 0 && prev[prev.length - 1].id >= ev.id ? prev : [...prev, ev]));
+    };
+    source.addEventListener("done", () => {
+      setLive(false);
+      source.close();
+    });
+    return () => source.close();
+  }, [run.id]);
+
+  // Vừa mở thì cuộn tới log; cuộn lại lần nữa sau khi log cũ đã tải xong và khung đã cao lên.
+  useEffect(() => {
+    const show = () => panel.current?.scrollIntoView({ block: "nearest" });
+    show();
+    const timer = window.setTimeout(show, 500);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [events]);
+
+  return (
+    <div className="log-panel" id="run-log" ref={panel}>
+      <div className="log-head">
+        <strong>Log lần chạy #{run.id}</strong>
+        <span className={live ? "log-state log-live" : "log-state"}>{live ? "đang nhận trực tiếp" : "đã kết thúc"}</span>
+        <span className="muted small">{num(events.length)} mục</span>
+        <button type="button" className="ghost" onClick={onClose}>
+          Ẩn log
+        </button>
+      </div>
+      <div
+        className="log"
+        ref={box}
+        tabIndex={0}
+        role="log"
+        aria-label={`Log lần chạy ${run.id}`}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {events.length === 0 && <p className="muted">{live ? "Đang chờ agent…" : "Lần chạy không có log."}</p>}
+        {events.map((ev) =>
+          ev.kind === "step" ? (
+            <StepHead key={ev.id} ev={ev} />
+          ) : (
+            <div key={ev.id} className={`ev ev-${ev.kind}`}>
+              <span className="ev-time">{clock(ev.createdAt)}</span>
+              <span className="ev-kind">{EVENT_LABEL[ev.kind] ?? ev.kind}</span>
+              <EventBody ev={ev} />
+            </div>
+          ),
+        )}
+      </div>
+    </div>
+  );
+}
