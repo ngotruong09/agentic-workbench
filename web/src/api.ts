@@ -49,6 +49,16 @@ export interface Task {
   updatedAt: string;
 }
 
+/** Một trang của danh sách task đã lọc và sắp xếp. */
+export interface TaskPage {
+  tasks: Task[];
+  /** Tổng số task khớp bộ lọc, ở mọi trang. */
+  total: number;
+  page: number;
+  pageSize: number;
+  pages: number;
+}
+
 /** Các trường bạn nhập cho một task. projectId, providerId và crewId bằng 0 nghĩa là không có. */
 export interface TaskInput {
   title: string;
@@ -248,10 +258,16 @@ export interface Schedule {
   cron: string;
   projectId: number;
   projectName: string;
+  /** 0 khi lịch giao cho một cụm agent. */
   providerId: number;
   providerName: string;
+  /** Khác 0: task của lịch giao cho cụm agent này. */
+  crewId: number;
+  crewName: string;
   model: string;
   prompt: string;
+  skills: string[];
+  skillsRequired: boolean;
   enabled: boolean;
   nextRunAt: string | null;
   lastRunAt: string | null;
@@ -261,9 +277,14 @@ export interface ScheduleInput {
   name: string;
   cron: string;
   projectId: number;
+  /** Giao cho agent đơn: provider và model. Bị bỏ qua khi có crewId. */
   providerId: number;
   model: string;
+  /** Khác 0: giao cho cụm agent này. */
+  crewId: number;
   prompt: string;
+  skills: string[];
+  skillsRequired: boolean;
   enabled: boolean;
 }
 
@@ -363,6 +384,10 @@ export const api = {
   status: () => get<Status>("/api/status"),
 
   tasks: () => get<{ tasks: Task[] }>("/api/tasks").then((d) => d.tasks),
+  /** Một trang task theo bộ lọc; query là query string gồm bộ lọc, sort, dir, page, pageSize. */
+  searchTasks: (query: string) => get<TaskPage>(`/api/tasks/search?${query}`),
+  /** Địa chỉ tải file Excel gồm mọi task khớp bộ lọc. */
+  exportTasksUrl: (query: string) => `/api/tasks/export?${query}`,
   task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
   /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
   createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus }) => request<Task>("POST", "/api/tasks", input),

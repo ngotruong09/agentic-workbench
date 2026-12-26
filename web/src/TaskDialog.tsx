@@ -12,7 +12,7 @@ import {
   type Task,
   type TaskInput,
 } from "./api";
-import { ErrorText, PRIORITY_LABELS, localStamp, useAction } from "./ui";
+import { ErrorText, PRIORITY_LABELS, localStamp, toggle, useAction } from "./ui";
 
 const PHASES: { value: ManualStatus; label: string }[] = [
   { value: "todo", label: "Cần làm" },
@@ -20,11 +20,6 @@ const PHASES: { value: ManualStatus; label: string }[] = [
   { value: "review", label: "Chờ duyệt" },
   { value: "done", label: "Xong" },
 ];
-
-/** Bật hoặc tắt một phần tử trong danh sách. */
-function toggle<T>(list: T[], item: T, on: boolean) {
-  return on ? [...list.filter((x) => x !== item), item] : list.filter((x) => x !== item);
-}
 
 /** Hộp thoại tạo task mới (task = null) hoặc sửa một task có sẵn. */
 export function TaskDialog(props: {

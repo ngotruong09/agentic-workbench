@@ -412,3 +412,74 @@ func TestSettingsAndSchedules(t *testing.T) {
 		t.Fatalf("xóa lần hai: muốn ErrNotFound, nhận %v", err)
 	}
 }
+
+// Database của bản trước khi lịch giao được cho cụm (migration 1 đến 4): lịch cũ còn nguyên, id của lịch đã xóa không bị
+// cấp lại, và lịch mới giao được cho cụm kèm skill.
+func TestScheduleUpgradeAndCrewSchedules(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		migrations[0], migrations[1], migrations[2], migrations[3],
+		`INSERT INTO projects (name, repo_path, created_at) VALUES ('demo', 'C:\repo', 1)`,
+		`INSERT INTO schedules (name, cron, project_id, provider_id, model, prompt, enabled, next_run_at, last_run_at, created_at)
+			VALUES ('sáng', '0 8 * * *', 1, 1, 'haiku', 'tổng hợp', 1, 5000, 4000, 1), ('đã xóa', '@daily', 1, 1, '', 'p', 0, 0, 0, 1)`,
+		`DELETE FROM schedules WHERE id = 2`,
+		`PRAGMA user_version = 4`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open database cũ: %v", err)
+	}
+	defer st.Close()
+	old, err := st.GetSchedule(ctx, 1)
+	if err != nil {
+		t.Fatalf("lịch cũ: %v", err)
+	}
+	if old.Name != "sáng" || old.ProviderID != 1 || old.ProviderName != "Claude Code (CLI)" || old.CrewID != 0 || old.Model != "haiku" ||
+		old.Prompt != "tổng hợp" || !old.Enabled || old.Skills == nil || len(old.Skills) != 0 || old.SkillsMust ||
+		old.NextRunAt == nil || old.NextRunAt.UnixMilli() != 5000 || old.LastRunAt == nil || old.LastRunAt.UnixMilli() != 4000 {
+		t.Fatalf("lịch cũ sau nâng cấp sai: %+v", old)
+	}
+
+	hub, err := st.CreateProvider(ctx, Provider{Name: "hub", Kind: KindOpenAI, BaseURL: "https://x/v1", Models: []string{"m1", "m2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	crew, err := st.SaveCrew(ctx, sampleCrew(hub.ID, "Dev-UAT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc, err := st.CreateSchedule(ctx, Schedule{Name: "cụm", Cron: "@daily", ProjectID: 1, CrewID: crew.ID, Prompt: "p", Skills: []string{"viet-api", "bao-cao"}, SkillsMust: true, Enabled: true})
+	if err != nil {
+		t.Fatalf("lịch giao cho cụm: %v", err)
+	}
+	if sc.ID != 3 {
+		t.Fatalf("id của lịch đã xóa không được cấp lại: lịch mới có id %d, muốn 3", sc.ID)
+	}
+	if sc.CrewID != crew.ID || sc.CrewName != "Dev-UAT" || sc.ProviderID != 0 || sc.ProviderName != "" ||
+		len(sc.Skills) != 2 || sc.Skills[0] != "bao-cao" || sc.Skills[1] != "viet-api" || !sc.SkillsMust {
+		t.Fatalf("lịch giao cho cụm: %+v", sc)
+	}
+	if err := st.DeleteCrew(ctx, crew.ID); !errors.Is(err, ErrInUse) {
+		t.Fatalf("xóa cụm đang được lịch dùng: muốn ErrInUse, nhận %v", err)
+	}
+
+	// Chuyển lịch sang agent đơn: cụm không còn bị giữ, skill bỏ hết.
+	sc.CrewID, sc.ProviderID, sc.Model, sc.Skills, sc.SkillsMust = 0, 1, "sonnet", nil, false
+	if sc, err = st.UpdateSchedule(ctx, sc); err != nil || sc.CrewID != 0 || sc.CrewName != "" || sc.ProviderID != 1 || sc.Model != "sonnet" || len(sc.Skills) != 0 || sc.SkillsMust {
+		t.Fatalf("chuyển lịch sang agent: %v %+v", err, sc)
+	}
+	if err := st.DeleteCrew(ctx, crew.ID); err != nil {
+		t.Fatalf("xóa cụm không còn lịch nào dùng: %v", err)
+	}
+}

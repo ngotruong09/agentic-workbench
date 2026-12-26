@@ -252,6 +252,30 @@ var migrations = []string{
 		vars       TEXT    NOT NULL DEFAULT '{}',
 		created_at INTEGER NOT NULL
 	)`,
+	// Lịch giao được cho cụm agent và mang theo skill. Lịch giao cho cụm không có provider nên provider_id phải bỏ NOT NULL,
+	// tức là dựng lại bảng. Bộ đếm id được giữ nguyên để id của lịch đã xóa không bị cấp lại: task cũ còn ghi schedule_id.
+	`CREATE TABLE schedules_new (
+		id              INTEGER PRIMARY KEY AUTOINCREMENT,
+		name            TEXT    NOT NULL,
+		cron            TEXT    NOT NULL,
+		project_id      INTEGER NOT NULL REFERENCES projects(id),
+		provider_id     INTEGER REFERENCES providers(id),
+		crew_id         INTEGER REFERENCES crews(id),
+		model           TEXT    NOT NULL DEFAULT '',
+		prompt          TEXT    NOT NULL DEFAULT '',
+		skills          TEXT    NOT NULL DEFAULT '',
+		skills_required INTEGER NOT NULL DEFAULT 0,
+		enabled         INTEGER NOT NULL DEFAULT 1,
+		next_run_at     INTEGER NOT NULL DEFAULT 0,
+		last_run_at     INTEGER NOT NULL DEFAULT 0,
+		created_at      INTEGER NOT NULL
+	);
+	INSERT INTO schedules_new (id, name, cron, project_id, provider_id, model, prompt, enabled, next_run_at, last_run_at, created_at)
+		SELECT id, name, cron, project_id, provider_id, model, prompt, enabled, next_run_at, last_run_at, created_at FROM schedules;
+	DELETE FROM sqlite_sequence WHERE name = 'schedules_new';
+	INSERT INTO sqlite_sequence (name, seq) SELECT 'schedules_new', seq FROM sqlite_sequence WHERE name = 'schedules';
+	DROP TABLE schedules;
+	ALTER TABLE schedules_new RENAME TO schedules`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

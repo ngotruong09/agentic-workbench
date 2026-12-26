@@ -6,27 +6,150 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 
 ## Mục lục
 
+**Bắt đầu**
+
+- [Cài đặt](#cài-đặt)
 - [Tính năng](#tính-năng)
-- [Cài và chạy](#cài-và-chạy)
 - [Bắt đầu dùng](#bắt-đầu-dùng)
+
+**Dùng hằng ngày**
+
 - [Bảng task](#bảng-task)
 - [Agent làm việc ở đâu](#agent-làm-việc-ở-đâu)
 - [Phiên làm việc và lịch sử](#phiên-làm-việc-và-lịch-sử)
 - [Điều khiển việc chạy](#điều-khiển-việc-chạy)
 - [Kiểm soát token](#kiểm-soát-token)
+
+**Mở rộng**
+
 - [Provider và quyền của agent](#provider-và-quyền-của-agent)
 - [Skill và MCP server](#skill-và-mcp-server)
 - [Cụm agent](#cụm-agent)
 - [Telegram](#telegram)
+
+**Tham khảo**
+
 - [Bảo mật](#bảo-mật)
 - [Phát triển](#phát-triển)
 - [API](#api)
+
+## Cài đặt
+
+Hướng dẫn cho một máy Windows mới: Windows 10 trở lên, bản 64-bit, có internet. Làm lần lượt ba bước.
+
+### Bước 1: Cài các thành phần
+
+| Thành phần | Workbench dùng để làm gì | Có cần không |
+|---|---|---|
+| **Git** | Đọc thay đổi của agent trong thư mục dự án | Bắt buộc |
+| **Claude Code** | Chạy agent bằng lệnh `claude` | Cần nếu giao việc cho Claude Code |
+| **uv** | Tải Python và CrewAI cho cụm agent | Cần nếu dùng trang Cụm agent |
+
+Không cần tự cài Python; uv tự tải bản phù hợp.
+
+Mở PowerShell rồi chạy từng dòng:
+
+```powershell
+winget install --id Git.Git -e
+winget install --id Anthropic.ClaudeCode -e
+winget install --id astral-sh.uv -e
+```
+
+Đóng PowerShell và mở một cửa sổ mới, để máy nhận các lệnh vừa cài. Kiểm tra:
+
+```powershell
+git --version
+claude --version
+uv --version
+```
+
+Cả ba lệnh in ra số phiên bản là được. Sau đó đăng nhập Claude Code một lần: gõ `claude`, làm theo hướng dẫn mở ra trên trình duyệt, xong thì thoát. Claude Code cần gói Claude trả phí hoặc tài khoản Console; gói miễn phí không dùng được.
+
+Máy không có `winget` thì cài theo cách khác:
+
+| Thành phần | Cách cài không dùng winget |
+|---|---|
+| Git | Tải bộ cài tại [git-scm.com/download/win](https://git-scm.com/download/win) |
+| Claude Code | `irm https://claude.ai/install.ps1 \| iex` ([hướng dẫn](https://code.claude.com/docs/en/setup)) |
+| uv | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` ([hướng dẫn](https://docs.astral.sh/uv/getting-started/installation/)) |
+
+### Bước 2: Lấy workbench về máy
+
+Chọn một trong hai cách.
+
+**Cách A: đã có file `workbench.exe`** (chép từ một máy đã build). Tạo một thư mục riêng, ví dụ `D:\workbench`, rồi chép file vào đó. Không cần cài gì thêm.
+
+**Cách B: build từ mã nguồn.** Cần thêm Go, Node.js và pnpm:
+
+```powershell
+winget install --id GoLang.Go -e
+winget install --id OpenJS.NodeJS.LTS -e
+```
+
+Mở một cửa sổ PowerShell mới rồi chạy:
+
+```powershell
+npm install -g pnpm@9
+git clone https://github.com/ngotruong09/agentic-workbench.git workbench
+cd workbench
+.\run.ps1
+```
+
+`run.ps1` build giao diện, build `bin\workbench.exe` rồi chạy luôn. Mỗi lần đổi code thì chạy lại lệnh này. File `bin\workbench.exe` tạo ra ở đây chính là file để chép sang máy khác theo cách A.
+
+### Bước 3: Chạy và thiết lập lần đầu
+
+1. Mở PowerShell tại thư mục chứa workbench rồi chạy `.\workbench.exe` (cách A) hoặc `.\run.ps1` (cách B). Giữ cửa sổ này mở; bấm `Ctrl+C` để tắt workbench.
+2. Mở `http://127.0.0.1:7900` trên trình duyệt.
+3. Nếu dùng cụm agent: vào trang **Cụm agent**, bấm **Cài môi trường** và chờ lệnh cài xong. Lần đầu tải khoảng 600 MB nên mất vài phút. Việc này chỉ làm một lần trên mỗi máy.
+4. Làm tiếp theo mục [Bắt đầu dùng](#bắt-đầu-dùng).
+
+Workbench tạo hai thư mục ngay tại nơi bạn đứng khi chạy lệnh: `data` (task, project, cấu hình) và `crew` (môi trường của cụm agent). Vì vậy hãy luôn chạy từ cùng một thư mục; chạy từ chỗ khác thì workbench mở ra trống.
+
+### Chuyển dữ liệu từ máy cũ
+
+Task, project, cụm agent và cấu hình đều nằm trong thư mục `data`, không nằm trong file exe. Muốn mang theo thì chép cả thư mục `data` sang, đặt cạnh `workbench.exe`.
+
+- Đường dẫn project trong đó là của máy cũ. Nếu máy mới để repo ở chỗ khác thì thêm lại project trong **Cài đặt**.
+- `data\workbench.db` chứa token bot Telegram và API key của provider, không mã hóa. Đừng gửi file này qua kênh không an toàn.
+- Không chạy cùng một bot Telegram trên hai máy cùng lúc: Telegram chỉ giao tin của một bot cho một nơi nhận.
+
+### Cập nhật bản mới
+
+Tắt workbench, chép đè file `workbench.exe` mới (cách A) hoặc `git pull` rồi chạy lại `.\run.ps1` (cách B). Thư mục `data` được giữ nguyên.
+
+Nếu trang Cụm agent báo môi trường cần cập nhật thì bấm **Cài môi trường** lần nữa. Điều này xảy ra khi bản mới dùng thư viện Python khác bản cũ.
+
+### Lỗi thường gặp
+
+| Hiện tượng | Cách xử lý |
+|---|---|
+| Gõ `git`, `claude` hoặc `uv` thì báo không tìm thấy lệnh | Đóng PowerShell rồi mở cửa sổ mới. Vẫn lỗi thì cài lại thành phần đó |
+| PowerShell báo “running scripts is disabled” khi chạy `.\run.ps1` hoặc `pnpm` | Chạy một lần: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, rồi thử lại |
+| Windows chặn `workbench.exe` với thông báo SmartScreen | File không có chữ ký số. Bấm **More info** rồi **Run anyway** |
+| Báo cổng 7900 đang được dùng | Workbench đang chạy ở cửa sổ khác, hoặc đổi cổng: `.\workbench.exe -addr 127.0.0.1:7901` |
+| Trang Cụm agent báo máy chưa có `uv` | Cài uv theo bước 1; nút **Cài môi trường** tự bật lên |
+| Cài môi trường báo lỗi | Đọc phần kết quả hiện ngay dưới nút, thường là lỗi mạng; bấm **Cài lại** |
+| Mở workbench thấy trống, mất task cũ | Bạn đang chạy từ thư mục khác. Chạy lại từ thư mục có sẵn `data` |
+
+### Tham số dòng lệnh
+
+Thêm sau `.\workbench.exe` hoặc `.\run.ps1`, hoặc đặt bằng biến môi trường.
+
+| Tham số | Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|---|
+| `-addr` | `WORKBENCH_ADDR` | `127.0.0.1:7900` | Địa chỉ nghe |
+| `-db` | `WORKBENCH_DB` | `data\workbench.db` | File SQLite. Thư viện skill nằm cạnh file này, trong `skills\` |
+| `-claude` | `WORKBENCH_CLAUDE` | `claude` | Lệnh chạy Claude Code |
+| `-crew` | `WORKBENCH_CREW` | `crew` | Thư mục chứa mã Python và `.venv` của cụm agent |
+| `-uv` | `WORKBENCH_UV` | `uv` | Lệnh chạy uv, dùng khi bấm **Cài môi trường** |
 
 ## Tính năng
 
 | Trang | Việc làm được |
 |---|---|
 | **Task** | Bảng bốn cột (Cần làm, Đang làm, Chờ duyệt, Xong); tạo task, giao cho bạn, cho agent hoặc cho cụm agent; xem log, thay đổi và trả lời của agent; bình luận để agent làm tiếp |
+| **Danh sách** | Mọi task dạng lưới có phân trang: lọc, sắp xếp theo cột, xuất báo cáo Excel |
 | **Gantt** | Các task theo thời gian: kế hoạch, lần agent chạy thực tế, mũi tên phụ thuộc |
 | **Cụm agent** | Dựng nhóm agent làm việc nối tiếp (CrewAI); các cụm giao việc cho nhau qua A2A |
 | **Skill** | Thư viện skill của workbench: tạo, sửa, xóa, nhập từ `~/.claude/skills` |
@@ -34,51 +157,6 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 | **Mức dùng** | Token theo ngày, theo model, theo task |
 | **Nhật ký** | 300 sự kiện gần nhất |
 | **Cài đặt** | Project, provider, MCP server, trần token, quyền của agent, bot Telegram |
-
-## Cài và chạy
-
-Cần có trên máy: `git`, Go, Node.js với `pnpm`. Muốn dùng provider Claude Code thì cần lệnh `claude` đã đăng nhập.
-
-```powershell
-.\run.ps1
-```
-
-Lệnh này build giao diện, build `bin\workbench.exe` rồi chạy. Mở `http://127.0.0.1:7900`. Mỗi lần đổi code thì chạy lại lệnh này để có bản mới. Tham số thêm sau `.\run.ps1` được chuyển cho `workbench.exe`.
-
-| Tham số | Biến môi trường | Mặc định | Ý nghĩa |
-|---|---|---|---|
-| `-addr` | `WORKBENCH_ADDR` | `127.0.0.1:7900` | Địa chỉ nghe |
-| `-db` | `WORKBENCH_DB` | `data\workbench.db` | File SQLite. Thư viện skill nằm cạnh file này, trong `skills\` |
-| `-claude` | `WORKBENCH_CLAUDE` | `claude` | Lệnh chạy Claude Code |
-| `-crew` | `WORKBENCH_CREW` | `crew` | Thư mục chứa `run_crew.py` và `.venv` của môi trường chạy cụm agent. Chưa có thì workbench tự bung mã nguồn ra đó |
-| `-uv` | `WORKBENCH_UV` | `uv` | Lệnh chạy uv, dùng khi bấm **Cài môi trường** ở trang Cụm agent |
-
-**Môi trường cho cụm agent.** Chỉ cần khi dùng trang Cụm agent, kể cả cụm chạy bằng Claude Code. Cài một lần trên mỗi máy, cần [uv](https://docs.astral.sh/uv/); uv tự lấy Python 3.12 và tải CrewAI từ PyPI (khoảng 600 MB). Có hai cách:
-
-- Mở trang **Cụm agent** rồi bấm **Cài môi trường**. workbench chạy `uv sync --frozen` trong thư mục `crew` và hiện kết quả của lệnh ngay trên trang.
-- Hoặc tự chạy trong terminal:
-
-```powershell
-cd crew
-uv sync
-```
-
-`run.ps1` chỉ khởi động tiến trình Go. Python chỉ chạy khi một cụm được chạy, mỗi lần một tiến trình riêng. Chưa cài môi trường này thì các phần khác vẫn chạy bình thường; trang Cụm agent hiện nhắc cài.
-
-### Mang sang máy khác
-
-`bin\workbench.exe` chạy một mình được: giao diện, SQLite và mã Python của cụm agent đều nằm trong file. Máy kia cần Windows 10 trở lên, bản 64-bit, và không cần Go, Node.js hay `pnpm`.
-
-1. Cài trên máy kia: `git`, lệnh `claude` đã đăng nhập (nếu dùng Claude Code), và `uv` (nếu dùng cụm agent).
-2. Chép `workbench.exe` vào một thư mục riêng, mở terminal tại đó rồi chạy `.\workbench.exe`. Thư mục `data` và `crew` được tạo ngay cạnh, theo thư mục đang đứng khi chạy.
-3. Nếu dùng cụm agent: mở trang **Cụm agent**, bấm **Cài môi trường** và chờ lệnh cài xong.
-
-Vài điều cần biết:
-
-- **Dữ liệu không nằm trong exe.** Task, project, cụm agent và cấu hình ở trong `data`. Muốn mang theo thì chép cả thư mục này; đường dẫn project trong đó là của máy cũ nên phải sửa lại nếu khác. File `data\workbench.db` chứa token bot Telegram và API key của provider, đừng gửi qua kênh không an toàn.
-- **Không chạy cùng một bot Telegram trên hai máy cùng lúc.** Telegram chỉ giao tin của một bot cho một nơi nhận.
-- **Thư mục `crew` do exe bung ra bị ghi đè mỗi lần khởi động** để khớp với bản exe đang chạy; `.venv` thì được giữ. Thư mục này có file `.workbench-embedded` để workbench nhận ra. Thư mục `crew` của mã nguồn (không có file đó) thì workbench không đụng vào.
-- **Đổi sang bản exe mới có thư viện Python khác** thì trang Cụm agent báo môi trường cần cập nhật; bấm **Cài môi trường** lần nữa.
 
 ## Bắt đầu dùng
 
@@ -98,7 +176,7 @@ Workbench không commit. Khi thấy ổn, bạn tự commit trong thư mục d�
 
 ## Bảng task
 
-Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và số token đã dùng. Lọc được theo project, người nhận, độ ưu tiên, và tìm theo tiêu đề, nội dung hoặc `#số`.
+Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và số token đã dùng. Lọc được theo project, người nhận, độ ưu tiên, và tìm theo tiêu đề, nội dung hoặc `#số`. Bảng vừa khít chiều cao màn hình: cột nào nhiều thẻ thì cột đó tự cuộn.
 
 | Cột | Task bạn tự làm | Task giao cho agent hoặc cụm |
 |---|---|---|
@@ -114,6 +192,13 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 - Task bạn tự làm: thả vào cột nào thì nhận trạng thái của cột đó. Thả một task chưa gán vào “Đang làm” thì workbench hỏi ai làm.
 - Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ.
 - Dừng agent đang chạy, nhận kết quả, bỏ task, duyệt plan và trả lời câu hỏi của agent thì làm trong trang của task.
+
+**Trang Danh sách.** Cùng các task đó ở dạng lưới, hợp cho việc tra cứu và làm báo cáo.
+
+- Lọc theo từ khóa (tiêu đề, nội dung, `#số`), trạng thái (chọn nhiều), project, người nhận (kể cả từng provider, từng cụm), độ ưu tiên, khoảng ngày tạo và khoảng hạn chót. Lọc theo hạn chót thì task không có hạn bị loại.
+- Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều. Mỗi trang 20, 50, 100 hoặc 200 task.
+- **Xuất Excel** tải về file `.xlsx` gồm mọi task khớp bộ lọc (không chỉ trang đang xem), theo thứ tự đang sắp xếp. File có thêm các cột giờ bắt đầu, lúc agent chạy, chi phí, skill, lỗi và nội dung giao việc; ngày giờ là ô ngày thật của Excel nên lọc và sắp xếp tiếp được.
+- Bộ lọc được giữ khi bạn mở một task rồi quay lại, cho tới khi đóng tab.
 
 **Sửa và xóa.**
 
@@ -172,7 +257,7 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Tự nhận kết quả.** Tùy chọn cho task của agent hoặc cụm: chạy xong thì task chuyển luôn sang `Xong`, không chờ bạn duyệt. Hợp với chuỗi task phụ thuộc nhau. Task đang chờ duyệt plan hoặc chờ trả lời thì chưa được nhận.
 
-**Lịch định kỳ.** Mỗi lịch có một biểu thức cron (5 trường, hoặc `@every 2h`, `@daily`), tính theo giờ của máy. Tới giờ, lịch tạo một task mới và đưa vào hàng chờ. Lịch không chạy bù các lần bị lỡ khi workbench tắt, và bỏ lượt nếu task của lần trước chưa chạy xong.
+**Lịch định kỳ.** Mỗi lịch có một biểu thức cron (5 trường, hoặc `@every 2h`, `@daily`), tính theo giờ của máy. Tới giờ, lịch tạo một task mới giao cho **người nhận** của lịch, là một agent (provider và model) hoặc một cụm agent, rồi đưa vào hàng chờ. Lịch cũng chọn được skill cho task của nó, giống hộp thoại task; skill bị xóa khỏi thư viện sau đó thì được bỏ qua. Lịch không chạy bù các lần bị lỡ khi workbench tắt, và bỏ lượt nếu task của lần trước chưa chạy xong.
 
 **Biểu đồ Gantt.** Vẽ kế hoạch (giờ bắt đầu tới hạn chót), lần agent chạy thực tế và mũi tên phụ thuộc. Xem theo giờ, ngày hoặc tuần, lọc theo project. Task chưa có mốc thời gian nào được liệt kê riêng bên dưới.
 
@@ -217,7 +302,7 @@ Hai ô tool viết theo cú pháp quyền của Claude Code, cách nhau bằng d
 
 ## Skill và MCP server
 
-Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
+Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Skill còn chọn được cho từng lịch ở trang **Lịch**; task tạo bằng `/new` trên Telegram thì không kèm skill hay MCP server nào. Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
 
 **Skill** là bản hướng dẫn cách làm một loại việc: một thư mục có file `SKILL.md`, đúng dạng skill của Claude Code. Trang **Skill** quản lý thư viện: tạo mới, sửa, xóa, hoặc nhập từ `~/.claude/skills` (bản nhập là bản sao, thay bản trùng tên trong thư viện). Mặc định agent tự chọn skill phù hợp trong các skill của task; tích “Bắt buộc dùng skill đã chọn” thì đề bài yêu cầu agent phải dùng.
 
@@ -231,6 +316,8 @@ Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy
 - Biến môi trường và header lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện.
 
 ## Cụm agent
+
+Trước khi dùng, cài môi trường cho cụm một lần: xem bước 3 của [Cài đặt](#cài-đặt).
 
 Một **cụm** là một nhóm agent có tên riêng, cùng làm một task theo các bước nối tiếp, ví dụ lập trình viên → người review → người bàn giao. [CrewAI](https://docs.crewai.com) điều phối thứ tự các bước và chuyển kết quả bước trước cho bước sau.
 
@@ -268,6 +355,11 @@ Một **cụm** là một nhóm agent có tên riêng, cùng làm một task the
 - Mỗi bước là một phiên mới phải nạp lại ngữ cảnh, nên cụm tốn token hơn một agent đơn làm cùng việc.
 
 **Cách chạy.** Mỗi lần chạy cụm là một tiến trình Python riêng (`crew/run_crew.py`), khởi động mất khoảng 10 giây. Với provider chuẩn OpenAI, API key được truyền cho tiến trình qua stdin, không ghi ra file. Telemetry và trace của CrewAI bị tắt.
+
+**Môi trường Python của cụm.** Cần cho mọi cụm, kể cả cụm chạy bằng Claude Code; chưa cài thì các phần khác của workbench vẫn chạy bình thường. Nút **Cài môi trường** chạy `uv sync --frozen` trong thư mục `crew`, tức là cài đúng các phiên bản ghi trong `crew/uv.lock`; tự chạy `uv sync` trong thư mục đó cũng được.
+
+- Mã Python của cụm nằm sẵn trong `workbench.exe`. Khi thư mục `crew` chưa có, workbench bung mã ra đó và đặt file `.workbench-embedded` để đánh dấu. Thư mục có dấu này được ghi đè mỗi lần khởi động cho khớp với bản exe; `.venv` thì được giữ.
+- Thư mục `crew` của mã nguồn không có dấu đó nên workbench không đụng vào: sửa file Python ở đây có hiệu lực ngay.
 
 ## Telegram
 
@@ -349,6 +441,7 @@ Test không gọi model thật:
 | `main.go` | Đọc cấu hình, khởi động engine và server |
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
+| `internal/xlsx` | Ghi file Excel một sheet bằng thư viện chuẩn, dùng cho báo cáo task |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm |
@@ -381,6 +474,8 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | Method | Path | Ghi chú |
 |---|---|---|
 | GET, POST | `/tasks` | POST: xem các trường bên dưới |
+| GET | `/tasks/search` | Một trang task đã lọc: `{"tasks", "total", "page", "pageSize", "pages"}`. Tham số: `q`, `status` (nhiều giá trị cách nhau bằng dấu phẩy), `project`, `who` (`none`, `me`, `agent`, `crew`, `agent:<id provider>`, `crew:<id cụm>`), `priority`, `createdFrom`, `createdTo`, `dueFrom`, `dueTo` (`YYYY-MM-DD`, giờ của máy), `sort` (`id`, `title`, `status`, `assignee`, `project`, `priority`, `due`, `created`, `updated`, `tokens`), `dir` (`asc`, `desc`), `page`, `pageSize` (tối đa 200) |
+| GET | `/tasks/export` | File `.xlsx` gồm mọi task khớp bộ lọc; nhận các tham số lọc và sắp xếp của `/tasks/search`, bỏ qua `page` và `pageSize` |
 | GET | `/tasks/{id}` | Task, bình luận và các lần chạy |
 | PATCH | `/tasks/{id}` | Sửa các trường như POST; trường không gửi thì giữ nguyên. `"status"` chỉ cho task không giao cho agent; `"run": true` để giao luôn cho agent |
 | DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |
@@ -413,10 +508,10 @@ Các trường của `POST /tasks`:
 | Method | Path | Ghi chú |
 |---|---|---|
 | GET, POST | `/crews` | GET trả `{"crews", "runtime"}`, với `runtime` như ở `/crews/runtime`. POST `{"name", "description", "providerId", "model", "agents": [{"key", "role", "goal", "backstory", "model", "tools"}], "steps": [{"agent", "description", "expectedOutput"}], "calls"}`. `tools`: `read`, `write`, `commands`; `calls`: id các cụm được giao việc sang |
-| PUT, DELETE | `/crews/{id}` | 409 nếu còn task dùng cụm |
+| PUT, DELETE | `/crews/{id}` | 409 nếu còn task hoặc lịch dùng cụm |
 | GET | `/crews/runtime` | Tình trạng môi trường chạy cụm: `{"ready", "message", "installing", "canInstall", "uvMissing", "failed", "log"}`. `log` là phần cuối những gì uv in ra ở lần cài gần nhất |
 | POST | `/crews/runtime/install` | Bắt đầu cài môi trường ở nền (`uv sync --frozen`) rồi trả tình trạng. 400 nếu đang cài dở, máy chưa có uv, hoặc thư mục crew không có mã nguồn |
-| GET, POST | `/schedules` | POST `{"name", "cron", "prompt", "projectId", "providerId", "model", "enabled"}` |
+| GET, POST | `/schedules` | POST `{"name", "cron", "prompt", "projectId", "providerId", "model", "crewId", "skills", "skillsRequired", "enabled"}`. Có `crewId` thì lịch giao cho cụm đó, bỏ qua `providerId` và `model`. `skills`: tên các skill trong thư viện |
 | PUT, DELETE | `/schedules/{id}` | |
 | POST | `/schedules/{id}/run` | Chạy ngay một lần |
 | GET, POST | `/skills` | POST `{"name", "description", "body"}` |

@@ -302,6 +302,8 @@ func (s *Store) ListActivity(ctx context.Context, limit int) ([]Activity, error)
 
 // ---------- Lịch chạy định kỳ ----------
 
+// Schedule là một lịch định kỳ. Task do lịch tạo giao cho một cụm agent (CrewID khác 0, khi đó ProviderID và Model để
+// trống vì cụm có provider riêng), hoặc cho một agent đơn chạy bằng ProviderID và Model.
 type Schedule struct {
 	ID           int64      `json:"id"`
 	Name         string     `json:"name"`
@@ -310,26 +312,35 @@ type Schedule struct {
 	ProjectName  string     `json:"projectName"`
 	ProviderID   int64      `json:"providerId"`
 	ProviderName string     `json:"providerName"`
+	CrewID       int64      `json:"crewId"`
+	CrewName     string     `json:"crewName"`
 	Model        string     `json:"model"`
 	Prompt       string     `json:"prompt"`
+	Skills       []string   `json:"skills"`         // tên các skill mà task của lịch được dùng
+	SkillsMust   bool       `json:"skillsRequired"` // bắt buộc dùng các skill đã chọn
 	Enabled      bool       `json:"enabled"`
 	NextRunAt    *time.Time `json:"nextRunAt"`
 	LastRunAt    *time.Time `json:"lastRunAt"`
 	CreatedAt    time.Time  `json:"createdAt"`
 }
 
-const scheduleSelect = `SELECT s.id, s.name, s.cron, s.project_id, COALESCE(p.name, ''), s.provider_id, COALESCE(pr.name, ''),
-	s.model, s.prompt, s.enabled, s.next_run_at, s.last_run_at, s.created_at
-	FROM schedules s LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN providers pr ON pr.id = s.provider_id`
+const scheduleSelect = `SELECT s.id, s.name, s.cron, s.project_id, COALESCE(p.name, ''), COALESCE(s.provider_id, 0), COALESCE(pr.name, ''),
+	COALESCE(s.crew_id, 0), COALESCE(c.name, ''), s.model, s.prompt, s.skills, s.skills_required,
+	s.enabled, s.next_run_at, s.last_run_at, s.created_at
+	FROM schedules s LEFT JOIN projects p ON p.id = s.project_id LEFT JOIN providers pr ON pr.id = s.provider_id
+	LEFT JOIN crews c ON c.id = s.crew_id`
 
 func scanSchedule(row scanner) (Schedule, error) {
 	var sc Schedule
+	var skills string
 	var next, last, created int64
 	err := row.Scan(&sc.ID, &sc.Name, &sc.Cron, &sc.ProjectID, &sc.ProjectName, &sc.ProviderID, &sc.ProviderName,
-		&sc.Model, &sc.Prompt, &sc.Enabled, &next, &last, &created)
+		&sc.CrewID, &sc.CrewName, &sc.Model, &sc.Prompt, &skills, &sc.SkillsMust,
+		&sc.Enabled, &next, &last, &created)
 	if err != nil {
 		return Schedule{}, err
 	}
+	sc.Skills = ParseNames(skills)
 	sc.NextRunAt, sc.LastRunAt, sc.CreatedAt = optTime(next), optTime(last), fromMs(created)
 	return sc, nil
 }
@@ -368,9 +379,10 @@ func msOrZero(t *time.Time) int64 {
 
 func (s *Store) CreateSchedule(ctx context.Context, sc Schedule) (Schedule, error) {
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO schedules (name, cron, project_id, provider_id, model, prompt, enabled, next_run_at, created_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		sc.Name, sc.Cron, sc.ProjectID, sc.ProviderID, sc.Model, sc.Prompt, sc.Enabled, msOrZero(sc.NextRunAt), nowMs())
+		`INSERT INTO schedules (name, cron, project_id, provider_id, crew_id, model, prompt, skills, skills_required, enabled, next_run_at, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sc.Name, sc.Cron, sc.ProjectID, nullID(sc.ProviderID), nullID(sc.CrewID), sc.Model, sc.Prompt, NameList(sc.Skills), sc.SkillsMust,
+		sc.Enabled, msOrZero(sc.NextRunAt), nowMs())
 	if err != nil {
 		return Schedule{}, err
 	}
@@ -380,8 +392,10 @@ func (s *Store) CreateSchedule(ctx context.Context, sc Schedule) (Schedule, erro
 
 func (s *Store) UpdateSchedule(ctx context.Context, sc Schedule) (Schedule, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE schedules SET name = ?, cron = ?, project_id = ?, provider_id = ?, model = ?, prompt = ?, enabled = ?, next_run_at = ? WHERE id = ?`,
-		sc.Name, sc.Cron, sc.ProjectID, sc.ProviderID, sc.Model, sc.Prompt, sc.Enabled, msOrZero(sc.NextRunAt), sc.ID)
+		`UPDATE schedules SET name = ?, cron = ?, project_id = ?, provider_id = ?, crew_id = ?, model = ?, prompt = ?,
+		 skills = ?, skills_required = ?, enabled = ?, next_run_at = ? WHERE id = ?`,
+		sc.Name, sc.Cron, sc.ProjectID, nullID(sc.ProviderID), nullID(sc.CrewID), sc.Model, sc.Prompt,
+		NameList(sc.Skills), sc.SkillsMust, sc.Enabled, msOrZero(sc.NextRunAt), sc.ID)
 	if err != nil {
 		return Schedule{}, err
 	}

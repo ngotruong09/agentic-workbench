@@ -21,6 +21,8 @@ const ICONS = {
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   plug: "M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5",
   link: "M9 12h6M10 8H8a4 4 0 0 0 0 8h2M14 8h2a4 4 0 0 1 0 8h-2",
+  table: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
+  download: "M12 4v11M7 11l5 5 5-5M5 20h14",
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -103,6 +105,11 @@ export function assigneeLabel(task: Pick<Task, "assignee" | "providerName" | "mo
   if (task.assignee === "agent") return `${task.providerName || "Agent"}${task.model ? ` · ${task.model}` : ""}`;
   if (task.assignee === "crew") return `Cụm ${task.crewName || "agent"}`;
   return "Chưa gán";
+}
+
+/** Bật hoặc tắt một phần tử trong danh sách. */
+export function toggle<T>(list: T[], item: T, on: boolean) {
+  return on ? [...list.filter((x) => x !== item), item] : list.filter((x) => x !== item);
 }
 
 /** Task do workbench chạy (giao cho agent hoặc cụm agent), không phải bạn tự làm. */

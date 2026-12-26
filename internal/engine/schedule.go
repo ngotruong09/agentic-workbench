@@ -88,14 +88,23 @@ func (e *Engine) FireSchedule(ctx context.Context, id int64) (store.Task, error)
 }
 
 func (e *Engine) fire(ctx context.Context, sc store.Schedule) (store.Task, error) {
-	task, err := e.st.CreateTask(ctx, store.NewTask{
-		TaskFields: store.TaskFields{
-			Title:    sc.Name + " · " + e.now().Format("02/01 15:04"),
-			Prompt:   sc.Prompt,
-			Assignee: store.AssigneeAgent, ProjectID: sc.ProjectID, ProviderID: sc.ProviderID, Model: sc.Model,
-		},
-		ScheduleID: &sc.ID,
-	})
+	fields := store.TaskFields{
+		Title:    sc.Name + " · " + e.now().Format("02/01 15:04"),
+		Prompt:   sc.Prompt,
+		Assignee: store.AssigneeAgent, ProjectID: sc.ProjectID, ProviderID: sc.ProviderID, Model: sc.Model,
+	}
+	if sc.CrewID != 0 {
+		fields.Assignee, fields.CrewID, fields.ProviderID, fields.Model = store.AssigneeCrew, sc.CrewID, 0, ""
+	}
+	// Skill bị xóa khỏi thư viện sau khi đặt lịch thì bỏ qua, lịch vẫn chạy với các skill còn lại.
+	var skills []string
+	for _, name := range sc.Skills {
+		if _, err := e.skills.Get(name); err == nil {
+			skills = append(skills, name)
+		}
+	}
+	fields.Skills, fields.SkillsMust = store.NameList(skills), sc.SkillsMust && len(skills) > 0
+	task, err := e.st.CreateTask(ctx, store.NewTask{TaskFields: fields, ScheduleID: &sc.ID})
 	if err != nil {
 		return store.Task{}, err
 	}

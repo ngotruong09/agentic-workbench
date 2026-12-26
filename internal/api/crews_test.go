@@ -194,3 +194,63 @@ func TestCrewRuntimeStatusIsReported(t *testing.T) {
 		t.Fatalf("cài hai lần: %d %v", code, bad)
 	}
 }
+
+// Lịch chọn được cụm agent và skill: provider và model gửi kèm bị bỏ qua, skill không có trong thư viện bị loại.
+func TestScheduleForCrewAndSkillsOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	projectID, claudeID, _ := e.seed()
+	var hub store.Provider
+	if code := e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1", "m2"}}, &hub); code != http.StatusCreated {
+		t.Fatalf("tạo provider: HTTP %d", code)
+	}
+	var crew store.Crew
+	if code := e.call("POST", "/api/crews", crewBody("Dev-UAT", hub.ID), &crew); code != http.StatusCreated {
+		t.Fatalf("tạo cụm: HTTP %d", code)
+	}
+	if code := e.call("POST", "/api/skills", map[string]any{"name": "viet-api", "description": "Cách viết API", "body": "Bước 1.\n"}, nil); code != http.StatusCreated {
+		t.Fatalf("tạo skill: HTTP %d", code)
+	}
+
+	body := map[string]any{
+		"name": "rà soát", "cron": "@weekly", "prompt": "rà soát code", "projectId": projectID, "enabled": true,
+		"crewId": crew.ID, "providerId": claudeID, "model": "opus", "skills": []string{"viet-api", "khong-co"}, "skillsRequired": true,
+	}
+	var sc store.Schedule
+	if code := e.call("POST", "/api/schedules", body, &sc); code != http.StatusCreated {
+		t.Fatalf("tạo lịch cho cụm: HTTP %d", code)
+	}
+	if sc.CrewID != crew.ID || sc.CrewName != "Dev-UAT" || sc.ProviderID != 0 || sc.Model != "" || len(sc.Skills) != 1 || sc.Skills[0] != "viet-api" || !sc.SkillsMust {
+		t.Fatalf("lịch cho cụm: %+v", sc)
+	}
+
+	var out struct{ Error string }
+	body["crewId"] = 9999
+	if code := e.call("POST", "/api/schedules", body, &out); code != http.StatusBadRequest || !strings.Contains(out.Error, "cụm agent có sẵn") {
+		t.Fatalf("cụm không tồn tại: %d %q", code, out.Error)
+	}
+	body["crewId"], body["providerId"] = 0, 0
+	if code := e.call("POST", "/api/schedules", body, &out); code != http.StatusBadRequest || !strings.Contains(out.Error, "provider hoặc một cụm agent") {
+		t.Fatalf("không chọn ai: %d %q", code, out.Error)
+	}
+
+	var fired store.Task
+	if code := e.call("POST", "/api/schedules/"+itoa(sc.ID)+"/run", nil, &fired); code != http.StatusOK {
+		t.Fatalf("chạy lịch ngay: HTTP %d", code)
+	}
+	if fired.Assignee != store.AssigneeCrew || fired.CrewID == nil || *fired.CrewID != crew.ID || len(fired.Skills) != 1 || fired.Skills[0] != "viet-api" || !fired.SkillsMust {
+		t.Fatalf("task do lịch tạo: %+v", fired)
+	}
+	e.waitStatus(fired.ID, store.StatusReview)
+	if code := e.call("DELETE", "/api/crews/"+itoa(crew.ID), nil, nil); code != http.StatusConflict {
+		t.Fatalf("xóa cụm đang được lịch và task dùng: HTTP %d", code)
+	}
+
+	// Chuyển lịch về agent đơn, bỏ skill: model trống lấy model đầu của provider, "bắt buộc" tự tắt.
+	body["providerId"], body["model"], body["skills"] = claudeID, "", []string{}
+	if code := e.call("PUT", "/api/schedules/"+itoa(sc.ID), body, &sc); code != http.StatusOK {
+		t.Fatalf("sửa lịch: HTTP %d", code)
+	}
+	if sc.CrewID != 0 || sc.CrewName != "" || sc.ProviderID != claudeID || sc.Model != "sonnet" || sc.Skills == nil || len(sc.Skills) != 0 || sc.SkillsMust {
+		t.Fatalf("lịch sau khi chuyển về agent: %+v", sc)
+	}
+}

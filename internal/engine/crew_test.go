@@ -164,3 +164,49 @@ func TestCrewTaskFailsClearlyWithoutRunnerOrOpenAIProvider(t *testing.T) {
 		t.Fatalf("lỗi: %q (runner được gọi %d lần)", failed.Error, f.fake.count())
 	}
 }
+
+// Lịch giao cho cụm: tới giờ thì tạo task của cụm, mang theo skill của lịch; skill đã bị xóa khỏi thư viện thì bỏ qua.
+func TestScheduleForCrewCarriesSkills(t *testing.T) {
+	f, crewRunner, crew := crewFixture(t)
+	if _, err := f.e.Skills().Save("viet-api", "Cách viết API ở đây", "Bước 1: đọc code.", true); err != nil {
+		t.Fatal(err)
+	}
+	sc, err := f.st.CreateSchedule(f.ctx, store.Schedule{
+		Name: "rà soát tuần", Cron: "@weekly", ProjectID: f.project.ID, CrewID: crew.ID,
+		Prompt: "rà soát", Skills: []string{"viet-api", "da-xoa"}, SkillsMust: true, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := f.e.FireSchedule(f.ctx, sc.ID)
+	if err != nil {
+		t.Fatalf("chạy lịch của cụm: %v", err)
+	}
+	if task.Assignee != store.AssigneeCrew || task.CrewID == nil || *task.CrewID != crew.ID || task.ProviderID != nil || task.Model != "" ||
+		task.ScheduleID == nil || len(task.Skills) != 1 || task.Skills[0] != "viet-api" || !task.SkillsMust {
+		t.Fatalf("task do lịch của cụm tạo: %+v", task)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(task.ID, store.StatusReview)
+	if f.fake.count() != 0 || crewRunner.count() != 1 {
+		t.Fatalf("task của lịch phải chạy bằng runner của cụm: claude %d lần, cụm %d lần", f.fake.count(), crewRunner.count())
+	}
+
+	// Lịch của agent đơn mà mọi skill đã bị xóa: task không còn skill nào, nên cũng không còn "bắt buộc".
+	solo, err := f.st.CreateSchedule(f.ctx, store.Schedule{
+		Name: "một mình", Cron: "@daily", ProjectID: f.project.ID, ProviderID: f.provider.ID, Model: "haiku",
+		Prompt: "p", Skills: []string{"da-xoa"}, SkillsMust: true, Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.e.FireSchedule(f.ctx, solo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plain.Assignee != store.AssigneeAgent || plain.CrewID != nil || plain.ProviderID == nil || plain.Model != "haiku" || len(plain.Skills) != 0 || plain.SkillsMust {
+		t.Fatalf("task do lịch của agent tạo: %+v", plain)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(plain.ID, store.StatusReview)
+}

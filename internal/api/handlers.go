@@ -683,13 +683,16 @@ func (s *server) streamRun(w http.ResponseWriter, r *http.Request) {
 // ---------- Lịch định kỳ ----------
 
 type scheduleReq struct {
-	Name       string `json:"name"`
-	Cron       string `json:"cron"`
-	ProjectID  int64  `json:"projectId"`
-	ProviderID int64  `json:"providerId"`
-	Model      string `json:"model"`
-	Prompt     string `json:"prompt"`
-	Enabled    bool   `json:"enabled"`
+	Name       string   `json:"name"`
+	Cron       string   `json:"cron"`
+	ProjectID  int64    `json:"projectId"`
+	ProviderID int64    `json:"providerId"`
+	CrewID     int64    `json:"crewId"` // khác 0: giao cho cụm agent này, bỏ qua providerId và model
+	Model      string   `json:"model"`
+	Prompt     string   `json:"prompt"`
+	Skills     []string `json:"skills"`
+	SkillsMust bool     `json:"skillsRequired"`
+	Enabled    bool     `json:"enabled"`
 }
 
 func (s *server) scheduleFrom(r *http.Request) (store.Schedule, error) {
@@ -700,7 +703,7 @@ func (s *server) scheduleFrom(r *http.Request) (store.Schedule, error) {
 	}
 	sc := store.Schedule{
 		Name: strings.TrimSpace(req.Name), Cron: strings.TrimSpace(req.Cron),
-		ProjectID: req.ProjectID, ProviderID: req.ProviderID,
+		ProjectID: req.ProjectID, ProviderID: req.ProviderID, CrewID: req.CrewID,
 		Model: strings.TrimSpace(req.Model), Prompt: strings.TrimSpace(req.Prompt), Enabled: req.Enabled,
 	}
 	switch {
@@ -718,12 +721,28 @@ func (s *server) scheduleFrom(r *http.Request) (store.Schedule, error) {
 	if _, err := s.store.GetProject(ctx, sc.ProjectID); err != nil {
 		return sc, badRequest("Hãy chọn một project có sẵn.")
 	}
-	provider, err := s.store.GetProvider(ctx, sc.ProviderID)
-	if err != nil {
-		return sc, badRequest("Hãy chọn một provider có sẵn.")
+	// Skill đã bị xóa khỏi thư viện thì bỏ khỏi lịch, để việc bật tắt một lịch cũ không bị chặn.
+	sc.Skills = []string{}
+	for _, name := range store.ParseNames(store.NameList(req.Skills)) {
+		if _, err := s.engine.Skills().Get(name); err == nil {
+			sc.Skills = append(sc.Skills, name)
+		}
 	}
-	if sc.Model == "" && len(provider.Models) > 0 {
-		sc.Model = provider.Models[0]
+	sc.SkillsMust = req.SkillsMust && len(sc.Skills) > 0
+	if sc.CrewID != 0 {
+		// Provider và model của task giao cho cụm nằm trong định nghĩa cụm.
+		sc.ProviderID, sc.Model = 0, ""
+		if _, err := s.store.GetCrew(ctx, sc.CrewID); err != nil {
+			return sc, badRequest("Hãy chọn một cụm agent có sẵn.")
+		}
+	} else {
+		provider, err := s.store.GetProvider(ctx, sc.ProviderID)
+		if err != nil {
+			return sc, badRequest("Hãy chọn một provider hoặc một cụm agent có sẵn.")
+		}
+		if sc.Model == "" && len(provider.Models) > 0 {
+			sc.Model = provider.Models[0]
+		}
 	}
 	if sc.Enabled {
 		sc.NextRunAt = &next

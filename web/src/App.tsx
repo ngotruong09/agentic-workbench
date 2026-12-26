@@ -8,6 +8,7 @@ import SchedulesPage from "./pages/Schedules";
 import SettingsPage from "./pages/Settings";
 import SkillsPage from "./pages/Skills";
 import TaskDetailPage from "./pages/TaskDetail";
+import TaskListPage from "./pages/TaskList";
 import TasksPage from "./pages/Tasks";
 import UsagePage from "./pages/Usage";
 
@@ -18,6 +19,13 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     icon: "board",
     title: "Bảng task",
     desc: "Danh mục việc cần làm. Task giao cho agent hoặc một cụm agent chạy khi bạn chuyển nó sang Đang làm hoặc khi tới giờ bắt đầu; bạn duyệt kết quả trước khi đưa vào repo.",
+  },
+  {
+    path: "/list",
+    label: "Danh sách",
+    icon: "table",
+    title: "Danh sách task",
+    desc: "Mọi task dạng lưới: lọc theo nhiều tiêu chí, sắp xếp theo cột, lật trang và xuất báo cáo Excel.",
   },
   {
     path: "/gantt",
@@ -45,7 +53,7 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     label: "Lịch",
     icon: "calendar",
     title: "Lịch định kỳ",
-    desc: "Việc lặp lại theo giờ: tới giờ, lịch tạo một task mới và giao cho agent.",
+    desc: "Việc lặp lại theo giờ: tới giờ, lịch tạo một task mới và giao cho agent hoặc cụm agent.",
   },
   {
     path: "/usage",
@@ -88,6 +96,9 @@ export default function App() {
   const taskId = route.match(/^\/tasks\/(\d+)$/)?.[1];
   const current = NAV.find((item) => item.path === section) ?? NAV[0];
   const s = status.data;
+  // Bảng task vừa khít chiều cao màn hình (từng cột tự cuộn); bảng, Gantt và danh sách task dùng hết chiều ngang.
+  const board = !taskId && current.path === "/tasks";
+  const wide = !taskId && ["/tasks", "/gantt", "/list"].includes(current.path);
 
   return (
     <div className="shell">
@@ -133,7 +144,7 @@ export default function App() {
           </div>
         )}
       </aside>
-      <main className={!taskId && (current.path === "/tasks" || current.path === "/gantt") ? "main main-wide" : "main"}>
+      <main className={`main${wide ? " main-wide" : ""}${board ? " main-fit" : ""}`}>
         <div className="main-inner">
           {status.error && <p className="banner banner-error">{status.error}</p>}
           {s?.paused && <p className="banner banner-warn">{s.paused}</p>}
@@ -145,6 +156,8 @@ export default function App() {
           )}
           {taskId ? (
             <TaskDetailPage key={taskId} id={Number(taskId)} />
+          ) : current.path === "/list" ? (
+            <TaskListPage />
           ) : current.path === "/gantt" ? (
             <GanttPage />
           ) : current.path === "/crews" ? (
