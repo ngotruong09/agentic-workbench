@@ -162,6 +162,11 @@ func TestChatSessionFilesAndTasks(t *testing.T) {
 	if req.Workdir != project.RepoPath || !req.ReadOnly || req.SessionID != "" || req.Model != "sonnet" || !slices.Equal(req.AddDirs, []string{chatDir}) {
 		t.Errorf("yêu cầu gửi agent: workdir %q readOnly %v session %q model %q addDirs %v", req.Workdir, req.ReadOnly, req.SessionID, req.Model, req.AddDirs)
 	}
+	// Phiên được nạp sẵn MCP server của workbench, tự khai là phiên chat nào để nhật ký ghi đúng.
+	if len(req.MCPServers) != 1 || req.MCPServers[0].Name != "workbench" || req.MCPServers[0].Config["type"] != "http" ||
+		req.MCPServers[0].Config["url"] != e.srv.URL+MCPPath+"?from=chat-"+itoa(chat.ID) || req.Extra != nil || !strings.Contains(req.System, "tool của Workbench") {
+		t.Errorf("MCP server của phiên: %+v", req.MCPServers)
+	}
 	for _, tool := range []string{"Edit", "Write", "Bash", "PowerShell"} {
 		if slices.Contains(req.Tools, tool) {
 			t.Errorf("phiên chat không được có tool %s: %v", tool, req.Tools)
@@ -474,5 +479,114 @@ func TestChatWithOpenAIProviderInlinesTextFiles(t *testing.T) {
 	}
 	if v.Chat.Title != "đọc giúp" || v.Messages[len(v.Messages)-1].Content != "Đã đọc." {
 		t.Errorf("phiên = %+v", v.Chat)
+	}
+
+	// Provider chuẩn OpenAI không tự nối MCP: phiên nhận thẳng các tool của workbench và workbench chạy chúng.
+	if len(req.Extra) != len(mcpTools) || req.MCPServers != nil || !strings.Contains(req.System, "tool của Workbench") {
+		t.Fatalf("tool workbench của phiên: %d tool, MCP %v", len(req.Extra), req.MCPServers)
+	}
+	tool := func(name, args string) string {
+		for _, x := range req.Extra {
+			if x.Name == name {
+				return x.Call(context.Background(), args)
+			}
+		}
+		t.Fatalf("phiên không có tool %s", name)
+		return ""
+	}
+	if out := tool("overview", ""); !strings.Contains(out, `"assignees":["Tôi",`) || !strings.Contains(out, `"hub · m1"`) {
+		t.Errorf("overview: %s", out)
+	}
+	if out := tool("create_task", `{"title": "Việc từ chat", "assignee": "không ai cả"}`); !strings.HasPrefix(out, "error: ") {
+		t.Errorf("tạo task sai người nhận phải báo lỗi: %s", out)
+	}
+	if out := tool("create_task", `{"title": "Việc từ chat"}`); !strings.Contains(out, `"title":"Việc từ chat"`) || !strings.Contains(out, `"status":"todo"`) {
+		t.Errorf("create_task: %s", out)
+	}
+	activity, _ := e.st.ListActivity(context.Background(), 5)
+	if len(activity) == 0 || !strings.HasPrefix(activity[0].Message, "Agent của phiên chat #"+itoa(chat.ID)+" tạo task #") {
+		t.Errorf("nhật ký: %+v", activity)
+	}
+}
+
+// Tóm gọn ngữ cảnh: phiên hiện mức đầy ngữ cảnh do runner báo, nút Tóm gọn chạy một lượt riêng không kèm tin nhắn mới,
+// và lời báo tóm gọn nằm trong phiên dưới dạng một tin nhắn loại compact.
+func TestChatCompactAndContextMeter(t *testing.T) {
+	agent := &chatRunner{}
+	agent.reply = func(_ int, _ context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		if req.Compact {
+			sink.Event(runner.EventCompact, "Đã tóm gọn phần cũ của phiên (khoảng 9.000 → 1.200 token).\n\nBẢN TÓM TẮT")
+			u := runner.Usage{Input: 500, Output: 80, Context: 1200, ContextLimit: 16000}
+			sink.Usage(u)
+			return runner.Result{SessionData: `{"messages":[{"role":"system","content":"s"},{"role":"user","content":"tóm tắt"}]}`, Usage: u}, nil
+		}
+		sink.Event(runner.EventText, "Chào bạn.")
+		u := runner.Usage{Input: 100, Output: 20, Turns: 1, Context: 9000, ContextLimit: 16000}
+		sink.Usage(u)
+		return runner.Result{Text: "Chào bạn.", SessionData: `{"messages":[{"role":"system","content":"s"},{"role":"user","content":"chào"}]}`, Usage: u}, nil
+	}
+	e := newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: fakeRunner{}, store.KindOpenAI: agent, store.KindCrew: fakeRunner{}})
+
+	var bad struct{ Error string }
+	body := map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}, "contextLimit": 500}
+	if code := e.call("POST", "/api/providers", body, &bad); code != http.StatusBadRequest || !strings.Contains(bad.Error, "8.000") {
+		t.Fatalf("giới hạn ngữ cảnh quá nhỏ: HTTP %d %q", code, bad.Error)
+	}
+	var hub store.Provider
+	body["contextLimit"] = 16000
+	if code := e.call("POST", "/api/providers", body, &hub); code != http.StatusCreated || hub.ContextLimit != 16000 {
+		t.Fatalf("tạo provider: HTTP %d %+v", code, hub)
+	}
+	var chat store.Chat
+	e.call("POST", "/api/chats", map[string]any{"providerId": hub.ID, "model": "m1"}, &chat)
+	base := "/api/chats/" + itoa(chat.ID)
+
+	// Phiên chưa có gì thì không có gì để tóm gọn.
+	if code := e.call("POST", base+"/compact", nil, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "chưa có gì để tóm gọn") {
+		t.Fatalf("tóm gọn phiên trống: HTTP %d %q", code, bad.Error)
+	}
+	if chat.HasSession || chat.ContextTokens != 0 {
+		t.Fatalf("phiên mới: %+v", chat)
+	}
+
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "chào"}, nil); code != http.StatusCreated {
+		t.Fatalf("gửi tin: HTTP %d", code)
+	}
+	v := e.waitChat(chat.ID)
+	if req := agent.last(); req.Compact || req.ContextLimit != 16000 || req.Prompt != "chào" {
+		t.Fatalf("lượt trả lời: %+v", req)
+	}
+	if !v.Chat.HasSession || v.Chat.ContextTokens != 9000 || v.Chat.ContextLimit != 16000 || v.Chat.Tokens != 120 {
+		t.Fatalf("mức đầy ngữ cảnh sau lượt trả lời: %+v", v.Chat)
+	}
+	count := len(v.Messages)
+
+	var running store.Chat
+	if code := e.call("POST", base+"/compact", nil, &running); code != http.StatusOK || running.Status != store.ChatRunning {
+		t.Fatalf("bấm tóm gọn: HTTP %d %+v", code, running)
+	}
+	v = e.waitChat(chat.ID)
+	req := agent.last()
+	if !req.Compact || req.Prompt != "" || !strings.Contains(req.SessionData, `"content":"chào"`) || req.ContextLimit != 16000 {
+		t.Fatalf("lượt tóm gọn phải mang phiên đang có và không kèm tin nhắn mới: %+v", req)
+	}
+	// Chỉ thêm đúng một tin nhắn: lời báo tóm gọn. Tin nhắn cũ còn nguyên trên trang.
+	if len(v.Messages) != count+1 {
+		t.Fatalf("muốn %d tin nhắn, có %d", count+1, len(v.Messages))
+	}
+	last := v.Messages[len(v.Messages)-1]
+	if last.Kind != store.ChatCompact || !strings.HasPrefix(last.Content, "Đã tóm gọn phần cũ của phiên") || !strings.HasSuffix(last.Content, "\n\nBẢN TÓM TẮT") {
+		t.Fatalf("tin báo tóm gọn: %+v", last.ChatMessage)
+	}
+	if v.Messages[0].Kind != store.ChatUser || v.Messages[0].Content != "chào" {
+		t.Fatalf("tin nhắn cũ phải còn: %+v", v.Messages[0].ChatMessage)
+	}
+	// Lần gọi model để tóm tắt cũng tính token của phiên.
+	if v.Chat.ContextTokens != 1200 || v.Chat.Tokens != 700 || v.Chat.Error != "" {
+		t.Fatalf("phiên sau khi tóm gọn: %+v", v.Chat)
+	}
+	_, data, _ := e.st.ChatSession(context.Background(), chat.ID)
+	if !strings.Contains(data, "tóm tắt") {
+		t.Fatalf("phiên của agent phải là bản đã gọn: %s", data)
 	}
 }

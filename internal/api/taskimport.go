@@ -246,6 +246,10 @@ func (im *importer) when(v xlsx.Value) (at time.Time, clock, ok bool) {
 		return at, ok && (at.Hour() != 0 || at.Minute() != 0 || at.Second() != 0), ok
 	}
 	text := strings.Join(strings.Fields(v.Text), " ")
+	// Agent hay viết ngày giờ kèm múi giờ (RFC 3339); đổi về giờ của máy.
+	if at, err := time.Parse(time.RFC3339, text); err == nil {
+		return at.Local(), true, true
+	}
 	for _, l := range importTimeLayouts {
 		if at, err := time.ParseInLocation(l.layout, text, time.Local); err == nil {
 			return at, l.clock, true

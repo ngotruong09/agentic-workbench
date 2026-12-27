@@ -20,6 +20,7 @@ const (
 	EventToolResult = "tool_result" // kết quả tool
 	EventSystem     = "system"      // thông tin từ workbench hoặc runner
 	EventStep       = "step"        // cụm agent: bắt đầu một bước, dòng đầu là "Bước i/n · vai trò"
+	EventCompact    = "compact"     // ngữ cảnh của phiên vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt (nếu có)
 	EventError      = "error"
 )
 
@@ -33,6 +34,10 @@ type Usage struct {
 	Output int64
 	Cost   float64
 	Turns  int
+
+	// Hai số dưới không cộng dồn: chúng tả ngữ cảnh của phiên ở lần gọi model gần nhất. 0 = chưa biết.
+	Context      int64 // số token đang nằm trong ngữ cảnh
+	ContextLimit int64 // sức chứa ngữ cảnh của model (Claude Code) hoặc giới hạn đặt cho provider (chuẩn OpenAI)
 }
 
 type Request struct {
@@ -45,6 +50,9 @@ type Request struct {
 	Chrome        bool // Claude Code: bật Claude in Chrome và cấp sẵn các tool trình duyệt
 
 	ReadOnly bool // provider chuẩn OpenAI: chỉ có tool đọc và tìm kiếm (bước lập plan, phiên chat)
+
+	// Extra là các tool workbench cấp thêm cho phiên chạy trên provider chuẩn OpenAI, ngoài bộ tool đọc và sửa file.
+	Extra []ExtraTool
 
 	// System là lời dặn riêng cho phiên, dùng cho phiên chat thay cho vai "agent làm việc một mình". Provider chuẩn
 	// OpenAI: thay lời dặn hệ thống mặc định. Claude Code: đặt trước tin nhắn đầu của phiên mới. Phiên nối lại thì đã có.
@@ -67,11 +75,27 @@ type Request struct {
 	SessionID   string // Claude Code: id phiên để nối lại
 	SessionData string // OpenAI: lịch sử tin nhắn (JSON) của các lần chạy trước
 
+	// Compact: lượt này chỉ tóm gọn ngữ cảnh của phiên đang có (SessionID hoặc SessionData), không gửi Prompt. Dùng cho
+	// nút "Tóm gọn" của phiên chat.
+	Compact bool
+	// ContextLimit là giới hạn ngữ cảnh (token) của provider chuẩn OpenAI; 0 = DefaultContextLimit. Lịch sử gửi đi vượt
+	// khoảng 70% con số này thì runner tự tóm gọn phần cũ. Claude Code tự lo việc đó nên không dùng trường này.
+	ContextLimit int64
+
 	// Dùng cho endpoint chuẩn OpenAI và cụm agent.
 	BaseURL  string
 	APIKey   string
 	PriceIn  float64 // giá mỗi 1 triệu token vào
 	PriceOut float64 // giá mỗi 1 triệu token ra
+}
+
+// ExtraTool là một tool do workbench tự chạy cho agent trên provider chuẩn OpenAI (ví dụ các tool xem và quản lý task
+// của phiên chat). Call nhận tham số dạng JSON và trả về chữ để đưa lại cho model, kể cả khi lỗi.
+type ExtraTool struct {
+	Name        string
+	Description string
+	Parameters  map[string]any // JSON Schema của tham số
+	Call        func(ctx context.Context, args string) string
 }
 
 // MCPServer là một MCP server nạp vào phiên Claude Code. Config đúng dạng một mục trong "mcpServers" của file

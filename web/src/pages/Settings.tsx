@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
+import { api, type McpInfo, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
 import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll } from "../ui";
 
 export default function SettingsPage() {
@@ -8,6 +8,7 @@ export default function SettingsPage() {
       <ProjectsSection />
       <ProvidersSection />
       <McpSection />
+      <ConnectSection />
       <TelegramSection />
       <LimitsSection />
     </div>
@@ -80,7 +81,7 @@ function ProjectsSection() {
   );
 }
 
-const EMPTY = { name: "", baseUrl: "", apiKey: "", models: "", priceIn: "0", priceOut: "0" };
+const EMPTY = { name: "", baseUrl: "", apiKey: "", models: "", priceIn: "0", priceOut: "0", contextLimit: "" };
 
 function ProvidersSection() {
   const providers = usePoll(api.providers, 15000);
@@ -102,6 +103,7 @@ function ProvidersSection() {
             models: target.models.join(", "),
             priceIn: String(target.priceIn),
             priceOut: String(target.priceOut),
+            contextLimit: target.contextLimit > 0 ? String(target.contextLimit) : "",
           },
     );
   }
@@ -116,6 +118,7 @@ function ProvidersSection() {
       models: form.models.split(","),
       priceIn: Number(form.priceIn) || 0,
       priceOut: Number(form.priceOut) || 0,
+      contextLimit: Math.round(Number(form.contextLimit)) || 0,
     };
     const ok = await action.run(() => (editing === "new" ? api.createProvider(input) : api.updateProvider(editing.id, input)));
     if (ok) {
@@ -159,7 +162,7 @@ function ProvidersSection() {
                 {p.kind === "openai" && (
                   <>
                     <span className="path">{p.baseUrl}</span> · {p.hasKey ? "đã lưu API key" : "không có API key"} · giá vào {p.priceIn} / ra{" "}
-                    {p.priceOut} mỗi 1 triệu token ·{" "}
+                    {p.priceOut} mỗi 1 triệu token · ngữ cảnh {(p.contextLimit || 100000).toLocaleString("vi-VN")} token ·{" "}
                   </>
                 )}
                 model: {p.models.join(", ")}
@@ -227,6 +230,16 @@ function ProvidersSection() {
                 <input type="number" min="0" step="any" value={form.priceOut} onChange={set("priceOut")} />
               </label>
             </div>
+          )}
+          {isOpenAI && (
+            <label>
+              Giới hạn ngữ cảnh (token)
+              <input type="number" min="8000" step="1000" value={form.contextLimit} onChange={set("contextLimit")} placeholder="100000" />
+              <span className="small">
+                Số token model nhận được trong một lần gọi. Khi cuộc trò chuyện hoặc task dài quá khoảng 70% con số này, workbench tự tóm gọn phần cũ để
+                không bị endpoint từ chối. Để trống thì dùng 100.000; model có ngữ cảnh nhỏ hơn thì nhập đúng con số của nó.
+              </span>
+            </label>
           )}
           <ErrorText>{action.error}</ErrorText>
           <div className="actions">
@@ -399,6 +412,72 @@ function McpSection() {
         </form>
       )}
       {editing === null && <ErrorText>{action.error}</ErrorText>}
+    </section>
+  );
+}
+
+/** Một đoạn lệnh hoặc cấu hình để chép sang nơi khác. */
+function Snippet({ label, text }: { label: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <div className="snippet">
+      <div className="snippet-head">
+        <span>{label}</span>
+        <button
+          type="button"
+          className="ghost"
+          onClick={() => {
+            void navigator.clipboard.writeText(text).then(() => setCopied(true));
+          }}
+        >
+          {copied ? "Đã chép" : "Chép"}
+        </button>
+      </div>
+      <pre>
+        <code>{text}</code>
+      </pre>
+    </div>
+  );
+}
+
+function connectSnippets(info: McpInfo) {
+  const args = JSON.stringify(info.args).replace(/","/g, '", "');
+  return {
+    claude: `claude mcp add --transport http ${info.name} ${info.url}`,
+    // Chuỗi nháy đơn của TOML giữ nguyên dấu \ trong đường dẫn Windows.
+    codex: `[mcp_servers.${info.name}]\ncommand = '${info.command}'\nargs = ${args}`,
+    json: JSON.stringify({ mcpServers: { [info.name]: { command: info.command, args: info.args } } }, null, 2),
+  };
+}
+
+/** Workbench tự là một MCP server: mục này chỉ cách nối agent ngoài vào để xem và quản lý task. */
+function ConnectSection() {
+  const info = usePoll(api.mcpInfo, 60000);
+  const snippets = info.data && connectSnippets(info.data);
+  return (
+    <section className="card" aria-labelledby="connect-heading">
+      <h3 id="connect-heading">Nối agent khác vào workbench</h3>
+      <p className="muted small">
+        Workbench có sẵn một MCP server để agent khác (Codex, Claude Code ở terminal, …) hỏi thẳng workbench: xem project, task, người nhận việc,
+        skill, lịch, mức dùng, nhật ký, và tạo, sửa, cho chạy, dừng task. Agent trong trang Chat đã được nối sẵn. Agent nối vào làm được những
+        việc trên mà không hỏi lại bạn, và việc nó làm được ghi ở Nhật ký. Workbench phải đang chạy thì agent mới nối được.
+      </p>
+      <ErrorText>{info.error}</ErrorText>
+      {info.data && snippets && (
+        <>
+          <p>
+            Địa chỉ: <code>{info.data.url}</code>
+          </p>
+          <Snippet label="Claude Code: chạy lệnh này một lần ở terminal" text={snippets.claude} />
+          <Snippet label="Codex: thêm vào file config.toml trong thư mục .codex của bạn" text={snippets.codex} />
+          <Snippet label="Agent khác nối MCP bằng cách chạy một lệnh: thêm vào file cấu hình MCP của agent đó" text={snippets.json} />
+        </>
+      )}
     </section>
   );
 }

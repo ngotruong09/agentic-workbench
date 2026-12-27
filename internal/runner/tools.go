@@ -28,6 +28,7 @@ type toolbox struct {
 	root          string
 	allowCommands bool
 	readOnly      bool // bước lập plan: không có tool ghi, sửa file hay chạy lệnh
+	extra         []ExtraTool
 }
 
 func newToolbox(root string, allowCommands bool) (toolbox, error) {
@@ -102,11 +103,19 @@ func (t toolbox) defs() []toolDef {
 			fmt.Sprintf("Run a shell command (%s) in the workspace root and return its combined output and exit code. Times out after %d seconds.", shell, int(commandTimeout.Seconds())),
 			schema([]string{"command"}, map[string]any{"command": str("The command line to run.")})))
 	}
+	for _, x := range t.extra {
+		defs = append(defs, fn(x.Name, x.Description, x.Parameters))
+	}
 	return defs
 }
 
 // call chạy một tool. Lỗi được trả về dạng văn bản để model tự sửa cách gọi.
 func (t toolbox) call(ctx context.Context, name, rawArgs string) string {
+	for _, x := range t.extra {
+		if x.Name == name {
+			return truncate(x.Call(ctx, rawArgs), maxToolOutput)
+		}
+	}
 	var a struct {
 		Path    string `json:"path"`
 		Content string `json:"content"`

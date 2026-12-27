@@ -14,7 +14,7 @@ const (
 	ChatRunning = "running" // agent đang trả lời
 )
 
-// Loại tin nhắn trong phiên chat. Bốn loại sau cùng trùng với loại sự kiện của runner.
+// Loại tin nhắn trong phiên chat. Các loại từ text tới compact trùng với loại sự kiện của runner.
 const (
 	ChatUser         = "user"          // bạn nhắn
 	ChatText         = "text"          // lời của agent
@@ -22,6 +22,7 @@ const (
 	ChatToolResult   = "tool_result"   // kết quả tool
 	ChatSystem       = "system"        // thông tin từ workbench hoặc runner
 	ChatError        = "error"         // lượt trả lời bị lỗi hoặc bị dừng
+	ChatCompact      = "compact"       // ngữ cảnh của agent vừa được tóm gọn tại đây: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt
 	ChatTasksCreated = "tasks_created" // workbench đã tạo task từ một danh sách đề xuất; content là JSON, xem api
 )
 
@@ -38,10 +39,15 @@ type Chat struct {
 	Status       string `json:"status"`
 	Error        string `json:"error"`
 	// Mức dùng cộng dồn của mọi lượt trả lời trong phiên.
-	Tokens    int64     `json:"tokens"`
-	Cost      float64   `json:"cost"`
-	CreatedAt time.Time `json:"createdAt"`
-	UpdatedAt time.Time `json:"updatedAt"`
+	Tokens int64   `json:"tokens"`
+	Cost   float64 `json:"cost"`
+	// Mức đầy ngữ cảnh của agent ở lần gọi model gần nhất: số token đang nằm trong ngữ cảnh và sức chứa. 0 = chưa biết.
+	ContextTokens int64 `json:"contextTokens"`
+	ContextLimit  int64 `json:"contextLimit"`
+	// HasSession: agent đang giữ một phiên làm việc để nối tiếp, tức là có thứ để tóm gọn.
+	HasSession bool      `json:"hasSession"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 type ChatMessage struct {
@@ -57,6 +63,7 @@ const chatSelect = `SELECT c.id, c.title, c.provider_id, COALESCE(p.name, c.prov
 	c.project_id, COALESCE(j.name, c.project_name), c.status, c.error,
 	(SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE chat_id = c.id),
 	(SELECT COALESCE(SUM(cost), 0) FROM chat_turns WHERE chat_id = c.id),
+	c.context_tokens, c.context_limit, c.session_id <> '' OR c.session_data <> '',
 	c.created_at, c.updated_at
 	FROM chats c LEFT JOIN providers p ON p.id = c.provider_id LEFT JOIN projects j ON j.id = c.project_id`
 
@@ -65,7 +72,7 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 	var providerID, projectID sql.NullInt64
 	var created, updated int64
 	err := row.Scan(&c.ID, &c.Title, &providerID, &c.ProviderName, &c.ProviderKind, &c.Model, &projectID, &c.ProjectName,
-		&c.Status, &c.Error, &c.Tokens, &c.Cost, &created, &updated)
+		&c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Chat{}, ErrNotFound
 	}
@@ -168,8 +175,20 @@ func (s *Store) ChatSession(ctx context.Context, id int64) (sessionID, sessionDa
 	return sessionID, sessionData, err
 }
 
+// SetChatSession lưu phiên làm việc của agent. Bỏ phiên (cả hai rỗng) thì mức đầy ngữ cảnh cũng về 0.
 func (s *Store) SetChatSession(ctx context.Context, id int64, sessionID, sessionData string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE chats SET session_id = ?, session_data = ? WHERE id = ?`, sessionID, sessionData, id)
+	query := `UPDATE chats SET session_id = ?, session_data = ? WHERE id = ?`
+	if sessionID == "" && sessionData == "" {
+		query = `UPDATE chats SET session_id = ?, session_data = ?, context_tokens = 0, context_limit = 0 WHERE id = ?`
+	}
+	_, err := s.db.ExecContext(ctx, query, sessionID, sessionData, id)
+	return err
+}
+
+// SetChatContext ghi mức đầy ngữ cảnh của phiên. limit bằng 0 nghĩa là chưa biết sức chứa: giữ con số đang có.
+func (s *Store) SetChatContext(ctx context.Context, id, tokens, limit int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE chats SET context_tokens = ?, context_limit = CASE WHEN ? > 0 THEN ? ELSE context_limit END WHERE id = ?`, tokens, limit, limit, id)
 	return err
 }
 

@@ -33,11 +33,15 @@ type CrewEnv interface {
 	Install() error
 }
 
+// DefaultAddr là địa chỉ workbench nghe khi không được chỉ định địa chỉ khác.
+const DefaultAddr = "127.0.0.1:7900"
+
 type server struct {
-	store   *store.Store
-	engine  *engine.Engine
-	crewEnv CrewEnv       // nil = coi như môi trường chạy cụm agent đã sẵn sàng
-	tg      *telegram.Bot // bot Telegram; nil = bản này không có Telegram
+	store      *store.Store
+	engine     *engine.Engine
+	crewEnv    CrewEnv       // nil = coi như môi trường chạy cụm agent đã sẵn sàng
+	tg         *telegram.Bot // bot Telegram; nil = bản này không có Telegram
+	mcpClients mcpSessions   // tên các agent ngoài đang nối vào MCP server, để ghi nhật ký
 }
 
 // New trả về handler gồm API dưới /api/ và giao diện (dist) cho mọi đường dẫn còn lại.
@@ -45,6 +49,8 @@ type server struct {
 // tg là bot Telegram để cấu hình qua API; nil thì không có các đường dẫn /api/telegram.
 func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *telegram.Bot) http.Handler {
 	s := &server{store: st, engine: eng, crewEnv: crewEnv, tg: tg}
+	// Phiên chat chạy trên provider chuẩn OpenAI nhận các tool của cổng MCP ngay trong tiến trình.
+	eng.SetChatTools(s.chatTools)
 	mux := http.NewServeMux()
 	route := func(pattern string, fn func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -107,6 +113,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("DELETE /api/chats/{id}", s.deleteChat)
 	route("POST /api/chats/{id}/messages", s.sendChatMessage)
 	route("POST /api/chats/{id}/stop", s.stopChat)
+	route("POST /api/chats/{id}/compact", s.compactChat)
 	route("POST /api/chats/{id}/tasks", s.createChatTasks)
 	mux.HandleFunc("GET /api/chats/{id}/files/{name}", s.chatFile)
 
@@ -145,6 +152,10 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("GET /api/activity", s.activity)
 	route("GET /api/settings", s.getSettings)
 	route("PUT /api/settings", s.putSettings)
+
+	// MCP server của workbench, cho agent ngoài và agent trong phiên chat.
+	mux.HandleFunc(MCPPath, s.mcp)
+	route("GET /api/mcp-info", s.mcpInfo)
 
 	// Các cụm agent giao việc cho nhau qua giao thức A2A: thẻ của cụm và JSON-RPC message/send.
 	mux.HandleFunc("GET "+A2APath+"/{id}/.well-known/agent-card.json", s.agentCard)

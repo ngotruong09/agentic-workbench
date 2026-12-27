@@ -542,12 +542,14 @@ const EVENT_LABEL: Record<RunEvent["kind"], string> = {
   system: "hệ thống",
   step: "bước",
   error: "lỗi",
+  compact: "tóm gọn",
 };
 
 /** Số dòng và số ký tự tối đa được hiện thẳng; dài hơn thì gập lại, bấm mới mở. */
 const FOLD: Partial<Record<RunEvent["kind"], [number, number]>> = {
   tool: [6, 600],
   tool_result: [2, 200],
+  compact: [1, 300],
 };
 
 function EventBody({ ev }: { ev: RunEvent }) {

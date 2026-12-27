@@ -156,6 +156,37 @@ func TestOpenAIUsesSessionSystemPrompt(t *testing.T) {
 	}
 }
 
+// Tool workbench cấp thêm (Extra) được chào cho model và do workbench chạy, kể cả ở phiên chỉ đọc.
+func TestOpenAIRunsExtraTools(t *testing.T) {
+	llm := &fakeLLM{t: t, responses: []string{toolCallResp("list_projects", `{"q":"demo"}`), textResp("Có project demo.")}}
+	srv := httptest.NewServer(http.HandlerFunc(llm.handler))
+	defer srv.Close()
+	var got string
+	extra := []ExtraTool{{
+		Name: "list_projects", Description: "Các project của workbench.", Parameters: schema(nil, map[string]any{"q": str("Từ khóa.")}),
+		Call: func(_ context.Context, args string) string {
+			got = args
+			return `{"projects":["demo"]}`
+		},
+	}}
+	req := Request{Workdir: t.TempDir(), Prompt: "có project demo không", Model: "m1", BaseURL: srv.URL + "/v1", ReadOnly: true, Extra: extra}
+	res, err := OpenAI{}.Run(context.Background(), req, &recSink{})
+	if err != nil || res.Text != "Có project demo." || got != `{"q":"demo"}` {
+		t.Fatalf("Run: %q, %v, tham số tool %q", res.Text, err, got)
+	}
+	offered := false
+	for _, d := range llm.requests[0].Tools {
+		offered = offered || d.Function.Name == "list_projects"
+		if d.Function.Name == "write_file" {
+			t.Error("phiên chỉ đọc không được có write_file")
+		}
+	}
+	second := llm.requests[1].Messages
+	if !offered || second[len(second)-1].Role != "tool" || second[len(second)-1].Content != `{"projects":["demo"]}` {
+		t.Fatalf("tool workbench: offered=%v, tin cuối %+v", offered, second[len(second)-1])
+	}
+}
+
 func TestOpenAIStopsAtMaxTurnsAndKeepsSession(t *testing.T) {
 	llm := &fakeLLM{t: t, responses: []string{
 		toolCallResp("list_files", `{}`), toolCallResp("list_files", `{}`), toolCallResp("list_files", `{}`),
@@ -170,8 +201,8 @@ func TestOpenAIStopsAtMaxTurnsAndKeepsSession(t *testing.T) {
 	if res.Usage.Turns != 2 || len(llm.requests) != 2 {
 		t.Fatalf("phải dừng sau 2 lượt: turns=%d requests=%d", res.Usage.Turns, len(llm.requests))
 	}
-	var saved []chatMessage
-	if json.Unmarshal([]byte(res.SessionData), &saved) != nil || saved[len(saved)-1].Role != "tool" {
+	saved := loadSession(res.SessionData).Messages
+	if len(saved) == 0 || saved[len(saved)-1].Role != "tool" {
 		t.Fatalf("phiên phải được giữ và kết thúc bằng kết quả tool: %s", res.SessionData)
 	}
 }

@@ -483,3 +483,31 @@ func TestScheduleUpgradeAndCrewSchedules(t *testing.T) {
 		t.Fatalf("xóa cụm không còn lịch nào dùng: %v", err)
 	}
 }
+
+// Mức đầy ngữ cảnh của phiên chat: ghi được, giữ sức chứa cũ khi lượt sau chưa biết sức chứa, và về 0 khi bỏ phiên.
+func TestChatContextAndProviderLimit(t *testing.T) {
+	st := open(t)
+	ctx := context.Background()
+	p, err := st.CreateProvider(ctx, Provider{Name: "hub", Kind: KindOpenAI, BaseURL: "https://hub/v1", Models: []string{"m"}, ContextLimit: 32000})
+	if err != nil || p.ContextLimit != 32000 {
+		t.Fatalf("CreateProvider: %+v %v", p, err)
+	}
+	p.ContextLimit = 0
+	if p, err = st.UpdateProvider(ctx, p); err != nil || p.ContextLimit != 0 {
+		t.Fatalf("UpdateProvider: %+v %v", p, err)
+	}
+	chat, err := st.CreateChat(ctx, "", p, "m", nil)
+	if err != nil || chat.HasSession || chat.ContextTokens != 0 {
+		t.Fatalf("CreateChat: %+v %v", chat, err)
+	}
+	st.SetChatSession(ctx, chat.ID, "", `{"messages":[]}`)
+	st.SetChatContext(ctx, chat.ID, 9000, 32000)
+	st.SetChatContext(ctx, chat.ID, 9500, 0)
+	if chat, _ = st.GetChat(ctx, chat.ID); !chat.HasSession || chat.ContextTokens != 9500 || chat.ContextLimit != 32000 {
+		t.Fatalf("sau khi ghi mức đầy: %+v", chat)
+	}
+	st.SetChatSession(ctx, chat.ID, "", "")
+	if chat, _ = st.GetChat(ctx, chat.ID); chat.HasSession || chat.ContextTokens != 0 || chat.ContextLimit != 0 {
+		t.Fatalf("bỏ phiên thì mức đầy phải về 0: %+v", chat)
+	}
+}

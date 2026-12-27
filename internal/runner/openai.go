@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // OpenAI chạy task bằng vòng lặp agent của workbench trên một endpoint Chat Completions chuẩn OpenAI.
@@ -62,48 +64,85 @@ func (o OpenAI) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
-	tools.readOnly = req.ReadOnly
-	var messages []chatMessage
-	if req.SessionData != "" {
-		if err := json.Unmarshal([]byte(req.SessionData), &messages); err != nil {
-			messages = nil // phiên cũ hỏng thì bắt đầu lại
-		}
+	tools.readOnly, tools.extra = req.ReadOnly, req.Extra
+	defs := tools.defs()
+	toolBytes := 0
+	if raw, err := json.Marshal(defs); err == nil {
+		toolBytes = len(raw)
 	}
-	if len(messages) == 0 {
+	ses := loadSession(req.SessionData)
+
+	res := Result{}
+	finish := func(err error) (Result, error) {
+		res.SessionData = ses.dump()
+		return res, err
+	}
+	// measure ghi mức đầy ngữ cảnh hiện tại vào mức dùng của lần chạy.
+	measure := func() {
+		res.Usage.Context, res.Usage.ContextLimit = ses.size(toolBytes), newBudget(req, &ses, toolBytes).limit
+		sink.Usage(res.Usage)
+	}
+
+	if req.Compact {
+		// Lượt tóm gọn bấm tay: không có tin nhắn mới, chỉ thu nhỏ lịch sử đang có.
+		if len(ses.Messages) < 2 {
+			return finish(errors.New("Phiên chưa có gì để tóm gọn."))
+		}
+		changed, err := o.compact(ctx, req, &ses, toolBytes, compactManual, &res.Usage, sink)
+		if err == nil && !changed {
+			sink.Event(EventSystem, fmt.Sprintf("Phiên còn ngắn (khoảng %s token), chưa có phần cũ nào để tóm gọn.", dots(ses.size(toolBytes))))
+		}
+		measure()
+		return finish(err)
+	}
+
+	if len(ses.Messages) == 0 {
 		system := systemPrompt
 		if req.System != "" {
 			system = req.System
 		}
-		messages = []chatMessage{{Role: "system", Content: system}}
+		ses.Messages = []chatMessage{{Role: "system", Content: system}}
 	}
-	messages = append(messages, chatMessage{Role: "user", Content: req.Prompt})
-
-	res := Result{}
-	finish := func(err error) (Result, error) {
-		if raw, merr := json.Marshal(messages); merr == nil {
-			res.SessionData = string(raw)
-		}
-		return res, err
-	}
+	ses.Messages = append(ses.Messages, chatMessage{Role: "user", Content: req.Prompt})
 	sink.Event(EventSystem, "Bắt đầu · model "+req.Model)
 
+	compactedAt := -compactMinNew // số tin nhắn của lịch sử ngay sau lần tự tóm gọn gần nhất
+	overflowed := false           // đã thử tóm gọn sau khi endpoint báo ngữ cảnh quá dài
 	for {
 		if req.MaxTurns > 0 && res.Usage.Turns >= req.MaxTurns {
 			return finish(ErrMaxTurns)
 		}
-		resp, err := o.complete(ctx, req, chatRequest{Model: req.Model, Messages: messages, Tools: tools.defs()})
+		if ses.size(toolBytes) > newBudget(req, &ses, toolBytes).level(compactTrigger) && len(ses.Messages)-compactedAt >= compactMinNew {
+			changed, err := o.compact(ctx, req, &ses, toolBytes, compactAuto, &res.Usage, sink)
+			if ctx.Err() != nil {
+				return finish(context.Cause(ctx))
+			}
+			if err != nil {
+				// Không tóm được thì vẫn gửi thử: giới hạn đặt cho provider có thể thấp hơn sức chứa thật của model.
+				sink.Event(EventSystem, capitalize(err.Error())+".")
+			}
+			compactedAt = len(ses.Messages)
+			if changed {
+				measure()
+			}
+		}
+		resp, err := o.complete(ctx, req, chatRequest{Model: req.Model, Messages: ses.Messages, Tools: defs})
 		if err != nil {
+			if !overflowed && ctx.Err() == nil && isContextOverflow(err) {
+				overflowed = true
+				if changed, cerr := o.compact(ctx, req, &ses, toolBytes, compactOverflow, &res.Usage, sink); cerr == nil && changed {
+					compactedAt = len(ses.Messages)
+					measure()
+					continue
+				}
+			}
 			return finish(err)
 		}
-		cached := min(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.PromptTokens)
-		res.Usage.Input += resp.Usage.PromptTokens - cached
-		res.Usage.Cached += cached
-		res.Usage.Output += resp.Usage.CompletionTokens
-		res.Usage.Cost += float64(resp.Usage.PromptTokens)*req.PriceIn/1e6 + float64(resp.Usage.CompletionTokens)*req.PriceOut/1e6
+		account(&res.Usage, resp, req)
 		res.Usage.Turns++
-		sink.Usage(res.Usage)
 
 		if len(resp.Choices) == 0 {
+			sink.Usage(res.Usage)
 			return finish(errors.New("endpoint trả về phản hồi không có lựa chọn nào (choices rỗng)"))
 		}
 		msg := resp.Choices[0].Message
@@ -116,7 +155,11 @@ func (o OpenAI) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 				msg.ToolCalls[i].Type = "function"
 			}
 		}
-		messages = append(messages, msg)
+		ses.Messages = append(ses.Messages, msg)
+		if total := resp.Usage.PromptTokens + resp.Usage.CompletionTokens; total > 0 {
+			ses.Tokens, ses.Counted = total, len(ses.Messages)
+		}
+		measure()
 		if strings.TrimSpace(msg.Content) != "" {
 			sink.Event(EventText, msg.Content)
 		}
@@ -132,12 +175,30 @@ func (o OpenAI) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 				out = tools.call(ctx, call.Function.Name, call.Function.Arguments)
 				sink.Event(EventToolResult, truncate(out, 2000))
 			}
-			messages = append(messages, chatMessage{Role: "tool", ToolCallID: call.ID, Content: out})
+			ses.Messages = append(ses.Messages, chatMessage{Role: "tool", ToolCallID: call.ID, Content: out})
 		}
 		if ctx.Err() != nil {
 			return finish(context.Cause(ctx))
 		}
 	}
+}
+
+// account cộng mức dùng của một lần gọi model vào mức dùng của lần chạy.
+func account(u *Usage, resp chatResponse, req Request) {
+	cached := min(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.PromptTokens)
+	u.Input += resp.Usage.PromptTokens - cached
+	u.Cached += cached
+	u.Output += resp.Usage.CompletionTokens
+	u.Cost += float64(resp.Usage.PromptTokens)*req.PriceIn/1e6 + float64(resp.Usage.CompletionTokens)*req.PriceOut/1e6
+}
+
+// capitalize viết hoa chữ cái đầu của một câu báo lỗi để hiện thành một dòng trong log.
+func capitalize(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if size == 0 {
+		return s
+	}
+	return string(unicode.ToUpper(r)) + s[size:]
 }
 
 // complete gọi endpoint một lần, thử lại khi bị giới hạn tốc độ hoặc lỗi phía máy chủ.

@@ -91,8 +91,8 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; onCreated:
       >
         <h2>Phiên chat mới</h2>
         <p className="muted">
-          Trò chuyện với agent để làm rõ công việc, đính kèm file và ảnh làm ngữ cảnh, rồi nhờ agent chốt danh sách task. Agent trong phiên chat chỉ
-          đọc, không sửa file hay chạy lệnh.
+          Trò chuyện với agent để làm rõ công việc, đính kèm file và ảnh làm ngữ cảnh, rồi nhờ agent chốt danh sách task. Agent trong phiên chat không
+          sửa file hay chạy lệnh; nó xem được project, task và các dữ liệu khác của workbench, và tạo, sửa, cho chạy, dừng task khi bạn yêu cầu.
         </p>
         <label>
           Agent
@@ -211,6 +211,8 @@ function Conversation(props: { id: number; providers: Provider[]; onChanged: () 
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const [renaming, setRenaming] = useState<string | null>(null);
+  /** Lượt đang chạy là lượt tóm gọn bạn vừa bấm, không phải một câu trả lời. */
+  const [compacting, setCompacting] = useState(false);
 
   // Giữ khung chat ở cuối khi có tin mới, trừ khi bạn đã cuộn lên đọc phần trước.
   useEffect(() => {
@@ -224,6 +226,7 @@ function Conversation(props: { id: number; providers: Provider[]; onChanged: () 
   changed.current = onChanged;
   useEffect(() => {
     if (status) changed.current();
+    if (status === "idle") setCompacting(false);
   }, [status]);
 
   const items = useMemo(() => group(messages), [messages]);
@@ -268,6 +271,15 @@ function Conversation(props: { id: number; providers: Provider[]; onChanged: () 
       onChanged();
       window.location.hash = "#/chat";
     });
+  const compact = async () => {
+    setCompacting(true);
+    const ok = await action.run(async () => {
+      feed.setChat(await api.compactChat(id));
+      pinned.current = true;
+    });
+    if (!ok) setCompacting(false);
+  };
+  const full = chat.contextLimit > 0 ? Math.min(100, Math.max(1, Math.round((chat.contextTokens / chat.contextLimit) * 100))) : 0;
   const send = (input: { text: string; files: ChatFile[]; finalize?: boolean }) =>
     action.run(async () => {
       await api.sendChat(id, input);
@@ -322,6 +334,27 @@ function Conversation(props: { id: number; providers: Provider[]; onChanged: () 
           <span title="Token mới (vào + ra) của cả phiên, tính vào trần ngày">
             {num(chat.tokens)} token{chat.cost > 0 && ` · ${money(chat.cost)} USD`}
           </span>
+          {chat.contextTokens > 0 && (
+            <span
+              className={full >= 70 ? "chat-context chat-context-high" : "chat-context"}
+              title={
+                `Agent đang mang theo khoảng ${num(chat.contextTokens)}` +
+                (chat.contextLimit > 0 ? ` / ${num(chat.contextLimit)} token` : " token") +
+                " của cuộc trò chuyện. Gần đầy thì phần cũ được tự tóm gọn."
+              }
+            >
+              Ngữ cảnh {full > 0 ? `${full}%` : `${num(chat.contextTokens)} token`}
+            </span>
+          )}
+          <button
+            type="button"
+            className="ghost"
+            onClick={() => void compact()}
+            disabled={running || action.busy || gone || !chat.hasSession}
+            title="Nhờ agent tóm tắt phần trò chuyện cũ để phiên còn chỗ đi tiếp. Tin nhắn trên trang vẫn giữ nguyên. Tốn một lần gọi model."
+          >
+            Tóm gọn
+          </button>
           <ConfirmButton className="ghost" label="Xóa phiên" confirmLabel="Xóa hẳn phiên này" onConfirm={() => void remove()} disabled={running} />
         </div>
       </header>
@@ -347,7 +380,7 @@ function Conversation(props: { id: number; providers: Provider[]; onChanged: () 
         {running && (
           <p className="chat-typing" role="status">
             <span className="dot dot-live" aria-hidden="true" />
-            Agent đang trả lời…
+            {compacting ? "Agent đang tóm gọn phần trò chuyện cũ…" : "Agent đang trả lời…"}
           </p>
         )}
       </div>
@@ -398,6 +431,24 @@ function Bubble(props: { chat: Chat; m: ChatMessage; created?: Map<number, numbe
       <p className="chat-error" role="alert">
         {m.content}
       </p>
+    );
+  }
+  if (m.kind === "compact") {
+    const cut = m.content.indexOf("\n\n");
+    const notice = cut < 0 ? m.content : m.content.slice(0, cut);
+    const summary = cut < 0 ? "" : m.content.slice(cut + 2).trim();
+    return (
+      <div className="chat-compact">
+        <p>
+          <strong>{notice}</strong> Tin nhắn phía trên vẫn còn để bạn đọc lại; từ đây agent chỉ mang theo bản tóm tắt của phần đó.
+        </p>
+        {summary && (
+          <details>
+            <summary>Xem bản tóm tắt agent đang giữ</summary>
+            <pre>{summary}</pre>
+          </details>
+        )}
+      </div>
     );
   }
   if (m.kind === "tasks_created") {
@@ -734,8 +785,21 @@ function inline(text: string): ReactNode[] {
   });
 }
 
+/** Các ô của một dòng bảng Markdown ("| a | b |"); null nếu dòng không phải dòng bảng. */
+function tableCells(line: string): string[] | null {
+  const t = line.trim();
+  if (!t.startsWith("|") || t.length < 2) return null;
+  return t
+    .slice(1, t.endsWith("|") ? -1 : undefined)
+    .split("|")
+    .map((c) => c.trim());
+}
+
+/** Dòng ngăn giữa tên cột và dữ liệu của bảng: "|---|:--:|". */
+const isTableRule = (cells: string[] | null) => !!cells && cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
+
 /**
- * Hiện lời của agent với phần Markdown hay gặp: khối mã, tiêu đề, danh sách, chữ đậm, mã trong dòng.
+ * Hiện lời của agent với phần Markdown hay gặp: khối mã, tiêu đề, danh sách, bảng, chữ đậm, mã trong dòng.
  * Mọi thứ đều thành phần tử React, không chèn HTML thô, nên nội dung agent viết không chạy được như mã của trang.
  */
 function Markdown({ text }: { text: string }) {
@@ -764,6 +828,40 @@ function Markdown({ text }: { text: string }) {
         <pre key={out.length}>
           <code>{code.join("\n")}</code>
         </pre>,
+      );
+      continue;
+    }
+    const head = tableCells(line);
+    if (head && isTableRule(tableCells(lines[i + 1] ?? ""))) {
+      flush();
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length; i++) {
+        const cells = tableCells(lines[i]);
+        if (!cells) break;
+        rows.push(cells);
+      }
+      i--; // dòng vừa dừng lại chưa thuộc bảng: để vòng lặp xử lý tiếp
+      out.push(
+        <div key={out.length} className="chat-md-table">
+          <table>
+            <thead>
+              <tr>
+                {head.map((c, n) => (
+                  <th key={n}>{inline(c)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((cells, r) => (
+                <tr key={r}>
+                  {head.map((_, n) => (
+                    <td key={n}>{inline(cells[n] ?? "")}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
       );
       continue;
     }

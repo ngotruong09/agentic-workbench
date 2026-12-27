@@ -105,7 +105,8 @@ export interface Run {
 
 export interface RunEvent {
   id: number;
-  kind: "text" | "tool" | "tool_result" | "system" | "step" | "error";
+  /** compact: ngữ cảnh của agent vừa được tóm gọn; dòng đầu là lời báo, sau một dòng trống là bản tóm tắt. */
+  kind: "text" | "tool" | "tool_result" | "system" | "step" | "error" | "compact";
   content: string;
   createdAt: string;
 }
@@ -143,6 +144,8 @@ export interface Provider {
   models: string[];
   priceIn: number;
   priceOut: number;
+  /** Giới hạn ngữ cảnh (token) của provider chuẩn OpenAI; 0 = mặc định 100.000. */
+  contextLimit: number;
 }
 
 export interface ProviderInput {
@@ -152,6 +155,7 @@ export interface ProviderInput {
   models: string[];
   priceIn: number;
   priceOut: number;
+  contextLimit: number;
 }
 
 /** Nhóm quyền của một agent trong cụm: đọc file, sửa file, chạy lệnh shell. */
@@ -213,6 +217,16 @@ export interface CrewList {
 }
 
 export type McpKind = "stdio" | "http" | "sse";
+
+/** Cách nối một agent ngoài vào MCP server của chính workbench. */
+export interface McpInfo {
+  name: string;
+  url: string;
+  /** Lệnh và tham số chạy cầu nối stdio, cho agent chỉ nối MCP bằng cách chạy một lệnh. */
+  command: string;
+  args: string[];
+  tools: string[];
+}
 
 export interface McpServer {
   id: number;
@@ -410,6 +424,11 @@ export interface Chat {
   error: string;
   tokens: number;
   cost: number;
+  /** Mức đầy ngữ cảnh của agent ở lần gọi model gần nhất: số token đang mang theo và sức chứa. 0 = chưa biết. */
+  contextTokens: number;
+  contextLimit: number;
+  /** Agent đang giữ một phiên làm việc để nối tiếp, tức là có thứ để tóm gọn. */
+  hasSession: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -433,7 +452,7 @@ export interface ChatCreated {
 export interface ChatMessage {
   id: number;
   chatId: number;
-  kind: "user" | "text" | "tool" | "tool_result" | "system" | "error" | "tasks_created";
+  kind: "user" | "text" | "tool" | "tool_result" | "system" | "error" | "tasks_created" | "compact";
   content: string;
   /** Tên các file đính kèm (tin nhắn của bạn). */
   files: string[];
@@ -491,6 +510,8 @@ export const api = {
   sendChat: (id: number, input: { text: string; files: ChatFile[]; finalize?: boolean }) =>
     request<ChatMessage>("POST", `/api/chats/${id}/messages`, input),
   stopChat: (id: number) => request<{ stopped: boolean }>("POST", `/api/chats/${id}/stop`),
+  /** Nhờ agent tóm gọn ngữ cảnh của phiên; chạy ở nền như một lượt trả lời. */
+  compactChat: (id: number) => request<Chat>("POST", `/api/chats/${id}/compact`),
   /** Tạo các task được chọn (theo số thứ tự) từ danh sách đề xuất ở một tin nhắn. */
   createChatTasks: (id: number, messageId: number, lines: number[]) => request<ChatMessage>("POST", `/api/chats/${id}/tasks`, { messageId, lines }),
   chatFileUrl: (id: number, name: string) => `/api/chats/${id}/files/${encodeURIComponent(name)}`,
@@ -517,6 +538,7 @@ export const api = {
   deleteProject: (id: number) => request<unknown>("DELETE", `/api/projects/${id}`),
   openProjectFolder: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open`),
 
+  mcpInfo: () => get<McpInfo>("/api/mcp-info"),
   mcpServers: () => get<{ servers: McpServer[] }>("/api/mcp-servers").then((d) => d.servers),
   createMcp: (input: McpInput) => request<McpServer>("POST", "/api/mcp-servers", input),
   updateMcp: (id: number, input: McpInput) => request<McpServer>("PUT", `/api/mcp-servers/${id}`, input),

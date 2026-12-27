@@ -81,7 +81,13 @@ type providerReq struct {
 	Models   []string `json:"models"`
 	PriceIn  float64  `json:"priceIn"`
 	PriceOut float64  `json:"priceOut"`
+	// Giới hạn ngữ cảnh (token) của provider chuẩn OpenAI; 0 = dùng mặc định.
+	ContextLimit int64 `json:"contextLimit"`
 }
+
+// minContextLimit là giới hạn ngữ cảnh nhỏ nhất được đặt cho một provider: thấp hơn thì phần mô tả tool và lời dặn đã
+// chiếm gần hết, không còn chỗ cho cuộc trò chuyện.
+const minContextLimit = 8000
 
 func (q *providerReq) clean(kind string) error {
 	q.Name = strings.TrimSpace(q.Name)
@@ -101,6 +107,8 @@ func (q *providerReq) clean(kind string) error {
 		return badRequest("Cần ít nhất một tên model.")
 	case q.PriceIn < 0 || q.PriceOut < 0:
 		return badRequest("Giá không được âm.")
+	case kind == store.KindOpenAI && q.ContextLimit != 0 && q.ContextLimit < minContextLimit:
+		return badRequest("Giới hạn ngữ cảnh phải từ 8.000 token trở lên. Để trống thì dùng mặc định 100.000.")
 	}
 	if kind == store.KindOpenAI {
 		u, err := url.Parse(q.BaseURL)
@@ -108,7 +116,7 @@ func (q *providerReq) clean(kind string) error {
 			return badRequest("Base URL phải có dạng http(s)://máy-chủ/v1.")
 		}
 	} else {
-		q.BaseURL, q.APIKey, q.PriceIn, q.PriceOut = "", "", 0, 0
+		q.BaseURL, q.APIKey, q.PriceIn, q.PriceOut, q.ContextLimit = "", "", 0, 0, 0
 	}
 	return nil
 }
@@ -128,7 +136,7 @@ func (s *server) createProvider(r *http.Request) (any, error) {
 	}
 	p, err := s.store.CreateProvider(r.Context(), store.Provider{
 		Name: req.Name, Kind: store.KindOpenAI, BaseURL: req.BaseURL, APIKey: req.APIKey,
-		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut,
+		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut, ContextLimit: req.ContextLimit,
 	})
 	if err != nil {
 		return nil, err
@@ -155,7 +163,7 @@ func (s *server) updateProvider(r *http.Request) (any, error) {
 	}
 	return s.store.UpdateProvider(r.Context(), store.Provider{
 		ID: id, Name: req.Name, BaseURL: req.BaseURL, APIKey: req.APIKey,
-		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut,
+		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut, ContextLimit: req.ContextLimit,
 	})
 }
 

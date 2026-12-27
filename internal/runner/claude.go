@@ -125,13 +125,38 @@ type claudeEvent struct {
 		Content json.RawMessage `json:"content"`
 		Usage   claudeUsage     `json:"usage"`
 	} `json:"message"`
+	// Khác rỗng: sự kiện thuộc về một agent con (tool Task), ngữ cảnh của nó không phải ngữ cảnh của phiên.
+	ParentToolUseID string `json:"parent_tool_use_id"`
+	// Trường của sự kiện system/compact_boundary: Claude Code vừa tóm gọn ngữ cảnh của phiên.
+	CompactMetadata *struct {
+		Trigger    string `json:"trigger"` // "auto" hoặc "manual"
+		PreTokens  int64  `json:"pre_tokens"`
+		PostTokens int64  `json:"post_tokens"`
+	} `json:"compact_metadata"`
 	// Trường của sự kiện "result".
 	IsError      bool        `json:"is_error"`
 	Result       string      `json:"result"`
 	NumTurns     int         `json:"num_turns"`
 	TotalCostUSD float64     `json:"total_cost_usd"`
 	Usage        claudeUsage `json:"usage"`
+	// Mức dùng theo từng model, kèm sức chứa ngữ cảnh của model. Với phiên nối lại (--resume), modelUsage và
+	// total_cost_usd là số cộng dồn của cả phiên từ trước tới giờ; phần của riêng lần gọi này nằm ở
+	// model_usage_since_last_result (đo trên Claude Code 2.1.333).
+	ModelUsage      map[string]claudeModelUsage `json:"modelUsage"`
+	ModelUsageSince map[string]claudeModelUsage `json:"model_usage_since_last_result"`
 }
+
+type claudeModelUsage struct {
+	InputTokens              int64   `json:"inputTokens"`
+	OutputTokens             int64   `json:"outputTokens"`
+	CacheReadInputTokens     int64   `json:"cacheReadInputTokens"`
+	CacheCreationInputTokens int64   `json:"cacheCreationInputTokens"`
+	CostUSD                  float64 `json:"costUSD"`
+	ContextWindow            int64   `json:"contextWindow"`
+}
+
+// compactFocus đi kèm lệnh /compact khi người dùng bấm Tóm gọn: dặn Claude Code giữ lại những thứ phiên chat cần nhất.
+const compactFocus = "Giữ nguyên các yêu cầu và quyết định đã chốt, danh sách task đang bàn (đủ từng trường của từng task), tên file và đường dẫn."
 
 type claudeBlock struct {
 	Type    string          `json:"type"`
@@ -203,7 +228,13 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		args = append(args, "--add-dir", dir)
 	}
 	prompt := req.Prompt
-	if req.System != "" && req.SessionID == "" {
+	if req.Compact {
+		// Lượt tóm gọn bấm tay: lệnh /compact của Claude Code chạy được ở chế độ headless trên phiên nối lại.
+		if req.SessionID == "" {
+			return Result{}, errors.New("Phiên chưa có gì để tóm gọn.")
+		}
+		prompt = "/compact " + compactFocus
+	} else if req.System != "" && req.SessionID == "" {
 		// Lời dặn đi cùng tin nhắn đầu qua stdin thay vì qua tham số dòng lệnh: chữ nhiều dòng, có dấu nháy không an toàn
 		// khi `claude` trên Windows là một file .cmd.
 		prompt = req.System + "\n\n---\n\n" + prompt
@@ -236,6 +267,22 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	// đã sinh ra, khoảng 4 byte mỗi token, để trần token không bị tính thiếu.
 	written := map[string]int{}
 	var final *claudeEvent
+	// Ngữ cảnh của phiên = mọi token vào của lần gọi model gần nhất cộng phần model vừa viết ra.
+	var contextTokens int64
+	model, started, compacted := "", false, false
+	// Lời báo tóm gọn chờ bản tóm tắt: Claude Code phát bản tóm tắt thành một sự kiện user ngay sau compact_boundary.
+	pendingCompact := ""
+	flushCompact := func(summary string) {
+		if pendingCompact == "" {
+			return
+		}
+		content := pendingCompact
+		if summary = strings.TrimSpace(summary); summary != "" {
+			content += "\n\n" + truncate(summary, 20000)
+		}
+		pendingCompact = ""
+		sink.Event(EventCompact, content)
+	}
 	progress := func() Usage {
 		var u Usage
 		for id, m := range perMessage {
@@ -244,6 +291,7 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 			u.Output += max(m.OutputTokens, int64(written[id]/4))
 		}
 		u.Turns = len(perMessage)
+		u.Context = contextTokens
 		return u
 	}
 
@@ -255,11 +303,29 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 			if json.Unmarshal(line, &ev) == nil {
 				switch ev.Type {
 				case "system":
-					if ev.Subtype == "init" {
-						res.SessionID = ev.SessionID
-						sink.Event(EventSystem, "Claude Code bắt đầu · model "+ev.Model)
+					switch ev.Subtype {
+					case "init":
+						// Sau mỗi lần tóm gọn Claude Code phát lại sự kiện init; chỉ báo bắt đầu một lần.
+						res.SessionID, model = ev.SessionID, ev.Model
+						if !started && !req.Compact {
+							sink.Event(EventSystem, "Claude Code bắt đầu · model "+ev.Model)
+						}
+						started = true
+					case "compact_boundary":
+						flushCompact("")
+						compacted = true
+						notice := "Ngữ cảnh gần đầy nên Claude Code đã tự tóm gọn phần cũ của phiên"
+						if req.Compact || (ev.CompactMetadata != nil && ev.CompactMetadata.Trigger == "manual") {
+							notice = "Đã tóm gọn phần cũ của phiên"
+						}
+						if m := ev.CompactMetadata; m != nil && m.PreTokens > 0 {
+							notice += fmt.Sprintf(" (khoảng %s → %s token)", dots(m.PreTokens), dots(m.PostTokens))
+							contextTokens = m.PostTokens
+						}
+						pendingCompact = notice + "."
 					}
 				case "assistant":
+					flushCompact("")
 					if ev.Message == nil {
 						break
 					}
@@ -275,6 +341,9 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 						}
 					}
 					perMessage[ev.Message.ID] = ev.Message.Usage
+					if u := ev.Message.Usage; ev.ParentToolUseID == "" {
+						contextTokens = u.InputTokens + u.CacheCreationInputTokens + u.CacheReadInputTokens + u.OutputTokens
+					}
 					res.Usage = progress()
 					sink.Usage(res.Usage)
 					if req.MaxTurns > 0 && res.Usage.Turns > req.MaxTurns {
@@ -284,12 +353,21 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 					if ev.Message == nil {
 						break
 					}
+					if pendingCompact != "" {
+						// Bản tóm tắt là một tin nhắn chữ trần; dòng <local-command-stdout> là lời báo của lệnh /compact.
+						var text string
+						if json.Unmarshal(ev.Message.Content, &text) == nil && !strings.HasPrefix(strings.TrimSpace(text), "<local-command") {
+							flushCompact(text)
+							break
+						}
+					}
 					for _, b := range parseBlocks(ev.Message.Content) {
 						if b.Type == "tool_result" {
 							sink.Event(EventToolResult, truncate(blockText(b.Content), 2000))
 						}
 					}
 				case "result":
+					flushCompact("")
 					e := ev
 					final = &e
 				}
@@ -303,15 +381,45 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		}
 	}
 	waitErr := cmd.Wait()
+	flushCompact("")
 
 	if final != nil {
 		// Số liệu ở sự kiện result là số chính thức của cả lần gọi.
 		res.Usage = Usage{
-			Input:  final.Usage.InputTokens + final.Usage.CacheCreationInputTokens,
-			Cached: final.Usage.CacheReadInputTokens,
-			Output: final.Usage.OutputTokens,
-			Cost:   final.TotalCostUSD,
-			Turns:  max(final.NumTurns, len(perMessage)),
+			Input:   final.Usage.InputTokens + final.Usage.CacheCreationInputTokens,
+			Cached:  final.Usage.CacheReadInputTokens,
+			Output:  final.Usage.OutputTokens,
+			Cost:    final.TotalCostUSD,
+			Turns:   max(final.NumTurns, len(perMessage)),
+			Context: contextTokens,
+		}
+		// Phần của riêng lần gọi này; bản CLI không có trường đó thì đành lấy modelUsage.
+		own := final.ModelUsageSince
+		if len(own) == 0 {
+			own = final.ModelUsage
+		}
+		if len(final.ModelUsageSince) > 0 {
+			// total_cost_usd của phiên nối lại gồm cả các lượt trước, đã được tính ở những lần chạy đó.
+			res.Usage.Cost = 0
+			for _, m := range own {
+				res.Usage.Cost += m.CostUSD
+			}
+		}
+		if final.Usage == (claudeUsage{}) {
+			// Lượt chỉ tóm gọn (lệnh /compact) báo usage toàn số 0 dù có gọi model.
+			for _, m := range own {
+				res.Usage.Input += m.InputTokens + m.CacheCreationInputTokens
+				res.Usage.Cached += m.CacheReadInputTokens
+				res.Usage.Output += m.OutputTokens
+			}
+		}
+		// Sức chứa ngữ cảnh: của model chính của phiên; không rõ model nào thì lấy số lớn nhất.
+		if m, ok := final.ModelUsage[model]; ok && m.ContextWindow > 0 {
+			res.Usage.ContextLimit = m.ContextWindow
+		} else {
+			for _, m := range final.ModelUsage {
+				res.Usage.ContextLimit = max(res.Usage.ContextLimit, m.ContextWindow)
+			}
 		}
 		sink.Usage(res.Usage)
 		res.Text = final.Result
@@ -337,6 +445,13 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		}
 		res.Text = ""
 		return res, fmt.Errorf("claude báo lỗi: %s", truncate(msg, 2000))
+	}
+	if req.Compact && !compacted {
+		msg := strings.TrimSpace(final.Result)
+		if msg == "" {
+			msg = "phiên có thể còn quá ngắn"
+		}
+		return res, fmt.Errorf("Claude Code không tóm gọn phiên này: %s", truncate(msg, 500))
 	}
 	return res, nil
 }

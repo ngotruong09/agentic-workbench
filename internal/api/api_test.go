@@ -74,6 +74,7 @@ func newEnvRunners(t *testing.T, runners map[string]runner.Runner) *env {
 	srv := httptest.NewServer(New(st, eng, dist, nil, bot))
 	eng.SetA2AURL(srv.URL + A2APath)
 	eng.SetCrewClaudeURL(srv.URL + CrewClaudePath)
+	eng.SetMCPURL(srv.URL + MCPPath)
 	t.Cleanup(func() {
 		srv.Close()
 		cancel()

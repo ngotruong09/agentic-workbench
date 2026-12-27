@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -50,8 +51,26 @@ func fakeClaude(mode string) {
 		assistant("m1", `{"type":"tool_use","name":"Write","input":{"file_path":"a.txt"}}`, usage(10, 1000, 5000, 3))
 		fmt.Println(`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"đã ghi a.txt"}]}]}}`)
 		assistant("m2", `{"type":"text","text":"Xong."}`, usage(5, 0, 6000, 2))
-		fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.0123,"session_id":"phien-moi","result":"args=[%s] prompt=[%s]","usage":%s}`+"\n",
+		fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.0123,"session_id":"phien-moi","result":"args=[%s] prompt=[%s]","usage":%s,"modelUsage":{"claude-haiku-5-5":{"contextWindow":200000},"model-phu":{"contextWindow":900000}}}`+"\n",
 			args, strings.ReplaceAll(strings.TrimSpace(string(prompt)), "\n", `\n`), usage(15, 1000, 11000, 240))
+	case "compact":
+		// Đúng thứ tự sự kiện Claude Code 2.1.333 phát ra khi nhận lệnh /compact trên một phiên nối lại.
+		fmt.Println(`{"type":"system","subtype":"status","status":"compacting"}`)
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"phien-moi","model":"claude-haiku-5-5"}`)
+		fmt.Println(`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual","pre_tokens":7146,"post_tokens":1082}}`)
+		fmt.Println(`{"type":"user","isSynthetic":true,"parent_tool_use_id":null,"message":{"role":"user","content":"Summary:\n1. Người dùng chốt 3 task."}}`)
+		fmt.Println(`{"type":"user","parent_tool_use_id":null,"message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"}}`)
+		fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":0,"total_cost_usd":0.002,"session_id":"phien-moi","result":"","usage":%s,"modelUsage":{"claude-haiku-5-5":{"inputTokens":2000,"outputTokens":1135,"cacheReadInputTokens":8809,"cacheCreationInputTokens":5474,"costUSD":0.002,"contextWindow":200000}},"model_usage_since_last_result":{"claude-haiku-5-5":{"inputTokens":1998,"outputTokens":1131,"cacheReadInputTokens":7139,"cacheCreationInputTokens":4,"costUSD":0.0008,"contextWindow":200000}}}`+"\n", usage(0, 0, 0, 0))
+		os.WriteFile("fake-claude-input.txt", []byte(args+"\n"+string(prompt)), 0o644)
+	case "autocompact":
+		assistant("m1", `{"type":"text","text":"Đang làm."}`, usage(10, 1000, 150000, 3))
+		fmt.Println(`{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":151013,"post_tokens":9000}}`)
+		fmt.Println(`{"type":"user","isSynthetic":true,"message":{"role":"user","content":"Summary: việc đang làm dở."}}`)
+		fmt.Println(`{"type":"assistant","parent_tool_use_id":"toolu_con","message":{"id":"con","content":[{"type":"text","text":"agent con"}],"usage":` + usage(1, 0, 500, 1) + `}}`)
+		assistant("m2", `{"type":"text","text":"Xong."}`, usage(5, 0, 12000, 20))
+		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.05,"session_id":"phien-moi","result":"Xong.","usage":` + usage(16, 1000, 162500, 60) + `,"modelUsage":{"claude-haiku-5-5":{"contextWindow":200000}}}`)
+	case "nocompact":
+		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"num_turns":0,"session_id":"phien-moi","result":"Not enough messages to compact.","usage":` + usage(0, 0, 0, 0) + `}`)
 	case "error":
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"hết hạn mức","session_id":"phien-moi","usage":` + usage(1, 0, 0, 0) + `}`)
 	case "silent":
@@ -83,7 +102,8 @@ func TestClaudeParsesStreamAndBuildsCommandLine(t *testing.T) {
 		t.Fatalf("Run: %v", err)
 	}
 	// Số liệu chính thức lấy từ sự kiện result: vào = 15 + 1000 (tạo cache), cache đọc 11000, ra 240.
-	want := Usage{Input: 1015, Cached: 11000, Output: 240, Cost: 0.0123, Turns: 2}
+	// Ngữ cảnh = token vào và ra của lần gọi model cuối (5 + 6000 + 2); sức chứa lấy theo model chính của phiên.
+	want := Usage{Input: 1015, Cached: 11000, Output: 240, Cost: 0.0123, Turns: 2, Context: 6007, ContextLimit: 200000}
 	if res.Usage != want || sink.usage != want || res.SessionID != "phien-moi" {
 		t.Fatalf("kết quả: %+v (sink %+v)", res, sink.usage)
 	}
@@ -100,6 +120,58 @@ func TestClaudeParsesStreamAndBuildsCommandLine(t *testing.T) {
 		if !strings.Contains(got, line) {
 			t.Errorf("log thiếu %q:\n%s", line, got)
 		}
+	}
+}
+
+// Nút Tóm gọn: gửi lệnh /compact vào phiên đang có, báo bằng một sự kiện compact kèm bản tóm tắt, và tính token của
+// lần gọi model từ modelUsage vì usage của lượt này toàn số 0.
+func TestClaudeManualCompact(t *testing.T) {
+	dir := t.TempDir()
+	sink := &recSink{}
+	req := Request{Workdir: dir, Model: "haiku", SessionID: "phien-cu", Compact: true, System: "lời dặn của phiên"}
+	res, err := fake(t, "compact").Run(context.Background(), req, sink)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	// Phiên nối lại: total_cost_usd (0.002) và modelUsage là số cộng dồn của cả phiên; lượt này chỉ tính phần của riêng
+	// nó ở model_usage_since_last_result.
+	want := Usage{Input: 2002, Cached: 7139, Output: 1131, Cost: 0.0008, Context: 1082, ContextLimit: 200000}
+	if res.Usage != want || sink.usage != want || res.SessionID != "phien-moi" {
+		t.Fatalf("kết quả: %+v (sink %+v)", res, sink.usage)
+	}
+	if len(sink.events) != 1 || sink.events[0] != "compact: Đã tóm gọn phần cũ của phiên (khoảng 7.146 → 1.082 token).\n\nSummary:\n1. Người dùng chốt 3 task." {
+		t.Fatalf("sự kiện: %q", sink.events)
+	}
+	input, _ := os.ReadFile(filepath.Join(dir, "fake-claude-input.txt"))
+	if !strings.Contains(string(input), "--resume phien-cu") || !strings.HasSuffix(string(input), "\n/compact "+compactFocus) {
+		t.Fatalf("lượt tóm gọn phải gửi đúng lệnh /compact vào phiên cũ, không kèm lời dặn: %s", input)
+	}
+
+	req.SessionID = ""
+	if _, err := fake(t, "compact").Run(context.Background(), req, &recSink{}); err == nil {
+		t.Fatal("phiên chưa có gì thì phải báo lỗi")
+	}
+	req.SessionID = "phien-cu"
+	if _, err := fake(t, "nocompact").Run(context.Background(), req, &recSink{}); err == nil || !strings.Contains(err.Error(), "Not enough messages") {
+		t.Fatalf("Claude Code không tóm gọn thì phải báo lỗi: %v", err)
+	}
+}
+
+// Claude Code tự tóm gọn giữa lượt: workbench báo lại và mức đầy ngữ cảnh lấy theo lần gọi model sau đó của agent
+// chính, không lấy theo agent con.
+func TestClaudeReportsAutoCompaction(t *testing.T) {
+	sink := &recSink{}
+	res, err := fake(t, "autocompact").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "làm tiếp"}, sink)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Usage.Context != 12025 || res.Usage.ContextLimit != 200000 {
+		t.Fatalf("usage = %+v", res.Usage)
+	}
+	got := strings.Join(sink.events, "\n")
+	want := "text: Đang làm.\ncompact: Ngữ cảnh gần đầy nên Claude Code đã tự tóm gọn phần cũ của phiên (khoảng 151.013 → 9.000 token).\n\nSummary: việc đang làm dở.\ntext: agent con\ntext: Xong."
+	if !strings.HasSuffix(got, want) || strings.Count(got, "Claude Code bắt đầu") != 1 {
+		t.Fatalf("log:\n%s", got)
 	}
 }
 

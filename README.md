@@ -26,6 +26,7 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 - [Provider và quyền của agent](#provider-và-quyền-của-agent)
 - [Skill và MCP server](#skill-và-mcp-server)
 - [Cụm agent](#cụm-agent)
+- [Nối agent khác vào workbench (MCP)](#nối-agent-khác-vào-workbench-mcp)
 - [Telegram](#telegram)
 
 **Tham khảo**
@@ -225,7 +226,13 @@ Trang **Chat** dùng để trao đổi với agent trước khi giao việc: là
 
 **Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
 
-**Agent trong phiên chat chỉ đọc.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
+**Agent trong phiên chat không sửa file.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
+
+**Agent biết workbench đang có gì.** Phiên chat được nối sẵn vào [cổng MCP của workbench](#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”.
+
+- Agent làm các việc đó ngay, không hỏi lại. Mỗi lần nó tạo, sửa, chạy hoặc dừng task đều được ghi ở **Nhật ký**, kèm số của phiên chat.
+- Cho task chạy nghĩa là một agent khác sẽ sửa file thật trong project của task.
+- Phiên chat mở từ bản workbench cũ cũng có các tool này từ tin nhắn kế tiếp.
 
 **Đính kèm.** Bấm **Đính kèm**, kéo thả file vào ô nhập, hoặc dán ảnh. Mỗi tin nhắn tối đa 10 file, mỗi file tối đa 10 MB.
 
@@ -242,6 +249,8 @@ Trang **Chat** dùng để trao đổi với agent trước khi giao việc: là
 4. Task vào cột **Cần làm** và chưa chạy; khung chat ghi lại số của từng task kèm đường dẫn. Task giao cho agent hoặc cụm agent có giờ bắt đầu thì tới giờ tự chạy.
 
 Mỗi task trong một bảng chỉ tạo được một lần. Một bảng tối đa 100 task. File đính kèm trong phiên chat không tự đi theo task: điều gì task cần biết thì phải nằm trong nội dung giao việc.
+
+**Phiên dài.** Cạnh tên model có dòng **Ngữ cảnh N%**: agent đang mang theo bao nhiêu phần sức chứa của nó; rê chuột để xem số token. Gần đầy thì phần trò chuyện cũ được tự tóm gọn, và khung chat hiện một dòng báo tại đúng chỗ đó. Bạn cũng bấm **Tóm gọn** được bất cứ lúc nào, ví dụ trước khi chuyển sang chủ đề khác. Tin nhắn trên trang vẫn còn đủ để đọc lại; chỉ thứ agent mang theo là gọn đi. Chi tiết ở mục [Khi phiên quá dài](#khi-phiên-quá-dài-tóm-gọn-ngữ-cảnh).
 
 **Token.** Chat chạy ngay, không xếp vào hàng chờ của task. Token của chat tính vào trần token mỗi ngày và hiện ở **Mức dùng**; chạm trần thì lượt trả lời đang chạy bị dừng và không gửi thêm được cho tới ngày hôm sau hoặc tới khi nâng trần.
 
@@ -277,9 +286,31 @@ Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lầ
 - Muốn task b biết việc task a đã làm: bình luận tiếp vào task a, hoặc ghi rõ trong đề bài của task b.
 - Nối tiếp một phiên của workbench từ terminal: chạy `claude --resume <id phiên>` trong thư mục dự án. Giao diện chưa hiện id phiên; id là tên file `.jsonl` trong thư mục nói trên. Chưa kiểm chứng việc các phiên này có hiện trong danh sách lịch sử của plugin VS Code hay không.
 
-**Task của provider chuẩn OpenAI.** Workbench tự lưu cuộc trò chuyện của task trong file database và gửi lại ở lần chạy sau.
+**Task của provider chuẩn OpenAI.** Workbench tự lưu cuộc trò chuyện của task trong file database và gửi lại cả cuộc trò chuyện ở mỗi lần gọi model.
 
 **Task của cụm agent.** Cụm không nối phiên: mỗi lần chạy lại, cụm nhận lại cả đề bài kèm mọi bình luận của bạn.
+
+**Phiên chat** lưu và nối phiên theo đúng cách của task: Claude Code giữ phiên của nó và workbench chỉ giữ id phiên; với provider chuẩn OpenAI thì workbench giữ cả cuộc trò chuyện.
+
+### Khi phiên quá dài: tóm gọn ngữ cảnh
+
+Mỗi model chỉ nhận được một lượng chữ nhất định trong một lần gọi (ngữ cảnh). Phiên càng dài thì càng gần giới hạn đó. Tóm gọn là thay phần trò chuyện cũ bằng một bản tóm tắt, phần gần nhất giữ nguyên văn, để phiên đi tiếp được. Việc này áp dụng cho cả phiên chat và task.
+
+| | Claude Code | Provider chuẩn OpenAI |
+|---|---|---|
+| Ai tóm gọn | Claude Code tự làm khi gần đầy | Workbench làm, vì provider không tự làm |
+| Khi nào | Do Claude Code quyết định | Khi cuộc trò chuyện chiếm quá khoảng 70% chỗ dành cho nó trong giới hạn ngữ cảnh của provider |
+| Cách làm | Tóm tắt phần cũ | Nấc 1: thay kết quả tool cũ bằng một dòng ghi chú, không tốn lần gọi model nào. Nấc 2, nếu vẫn dài: nhờ chính model đó tóm tắt phần cũ |
+| Nút **Tóm gọn** ở Chat | Gửi lệnh `/compact` vào phiên | Tóm tắt ngay phần cũ |
+
+Điều cần biết:
+
+- **Trang Chat và log của task vẫn giữ đủ.** Chỉ thứ agent mang theo là gọn đi. Tại chỗ tóm gọn có một dòng báo kèm số token trước và sau; ở Chat, bấm **Xem bản tóm tắt agent đang giữ** để đọc đúng thứ agent còn nhớ.
+- **Sau khi tóm gọn, agent chỉ còn nhớ bản tóm tắt của phần cũ.** Bản tóm tắt được dặn giữ yêu cầu của bạn, các quyết định đã chốt, danh sách task đang bàn, tên file và việc đang làm dở; chi tiết từng câu chữ có thể không còn. Điều gì quan trọng mà bạn thấy thiếu trong bản tóm tắt thì nhắn lại cho agent.
+- **Tóm gọn tốn token.** Mỗi lần tóm tắt là một lần gọi model, tính vào mức dùng của phiên hoặc task và vào trần ngày.
+- **Giới hạn ngữ cảnh của provider chuẩn OpenAI** đặt ở **Cài đặt**, mục provider, ô **Giới hạn ngữ cảnh (token)**. Để trống là 100.000. Model có ngữ cảnh nhỏ hơn thì nhập đúng con số của nó, nếu không endpoint sẽ từ chối trước khi workbench kịp tóm gọn. Trong trường hợp đó workbench tóm gọn rồi gửi lại một lần.
+- **Workbench đếm token của provider chuẩn OpenAI bằng số endpoint báo về**, phần chưa có số thì ước lượng khoảng 3 byte một token. Con số ở dòng **Ngữ cảnh N%** vì thế là gần đúng.
+- **Cụm agent** không nối phiên nên không có gì để tóm gọn.
 
 ## Điều khiển việc chạy
 
@@ -318,7 +349,7 @@ Trong lúc Claude Code đang chạy, số token ra của tin nhắn đang sinh �
 
 **Claude Code** gọi `claude -p --output-format stream-json` trong thư mục dự án, dùng phiên đăng nhập sẵn có. Workbench luôn thêm `--strict-mcp-config`, nên agent không dùng các MCP server cá nhân của bạn; muốn cấp server nào thì khai báo riêng (xem [Skill và MCP server](#skill-và-mcp-server)).
 
-**Chuẩn OpenAI** là bất kỳ endpoint nào có `POST <base URL>/chat/completions` và model hỗ trợ gọi tool (function calling). Workbench tự chạy vòng lặp agent với bộ tool `list_files`, `read_file`, `write_file`, `edit_file`, `search`. Mọi đường dẫn bị giới hạn trong thư mục dự án, và thư mục `.git` bị chặn. API key lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện.
+**Chuẩn OpenAI** là bất kỳ endpoint nào có `POST <base URL>/chat/completions` và model hỗ trợ gọi tool (function calling). Workbench tự chạy vòng lặp agent với bộ tool `list_files`, `read_file`, `write_file`, `edit_file`, `search`. Mọi đường dẫn bị giới hạn trong thư mục dự án, và thư mục `.git` bị chặn. API key lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện. Mỗi provider có ô **Giới hạn ngữ cảnh (token)**, dùng để [tóm gọn phiên dài](#khi-phiên-quá-dài-tóm-gọn-ngữ-cảnh).
 
 Các quyền chỉnh trong **Cài đặt**:
 
@@ -399,6 +430,36 @@ Một **cụm** là một nhóm agent có tên riêng, cùng làm một task the
 - Mã Python của cụm nằm sẵn trong `workbench.exe`. Khi thư mục `crew` chưa có, workbench bung mã ra đó và đặt file `.workbench-embedded` để đánh dấu. Thư mục có dấu này được ghi đè mỗi lần khởi động cho khớp với bản exe; `.venv` thì được giữ.
 - Thư mục `crew` của mã nguồn không có dấu đó nên workbench không đụng vào: sửa file Python ở đây có hiệu lực ngay.
 
+## Nối agent khác vào workbench (MCP)
+
+Workbench tự là một MCP server. Agent nối vào thì hỏi thẳng được workbench đang có gì và quản lý task, thay vì bạn phải mở giao diện. Hai nơi dùng nó:
+
+- **Agent trong trang Chat** được nối sẵn, không cần làm gì.
+- **Agent ngoài** như Codex hay Claude Code chạy ở terminal: nối theo hướng dẫn trong **Cài đặt**, mục **Nối agent khác vào workbench**. Mục đó có sẵn lệnh và đoạn cấu hình đúng với máy của bạn để chép.
+
+| Cách nối | Dùng khi | Cấu hình |
+|---|---|---|
+| HTTP | Agent nối được MCP qua địa chỉ web | `http://127.0.0.1:7900/mcp`. Claude Code: `claude mcp add --transport http workbench http://127.0.0.1:7900/mcp` |
+| Chạy một lệnh (stdio) | Agent chỉ nối MCP bằng cách chạy một lệnh | Lệnh `workbench.exe mcp`. Codex: thêm vào `config.toml` mục `[mcp_servers.workbench]` với `command` là đường dẫn tới `workbench.exe` và `args = ["mcp"]` |
+
+`workbench.exe mcp` chỉ là cầu nối: nó chuyển lời gọi của agent tới workbench đang chạy. Workbench chưa chạy thì agent nhận được lỗi nói rõ điều đó. Nếu workbench nghe ở địa chỉ khác mặc định thì thêm `-addr <địa chỉ>` sau `mcp`.
+
+**Agent làm được gì.**
+
+| Tool | Việc |
+|---|---|
+| `overview` | Tình trạng chung: số task theo trạng thái, hàng chờ, token hôm nay, tên các project, người nhận việc, skill |
+| `list_projects`, `list_assignees`, `list_skills`, `list_schedules` | Project; người nhận việc (provider và model, cụm agent); thư viện skill; lịch định kỳ |
+| `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
+| `get_usage`, `list_activity` | Mức dùng token; nhật ký |
+| `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
+| `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
+
+- Agent gọi task, project và người nhận **bằng tên**, đúng như khi nhập Excel: người nhận là `Tôi`, `Cụm <tên cụm>` hoặc `<tên provider> · <model>`. Tên sai thì agent nhận lại lỗi nói rõ sai ở đâu và không có gì được tạo.
+- Cổng này không xóa task, không nhận hay bỏ kết quả, không duyệt plan, và không đụng tới project, provider hay cài đặt. Những việc đó vẫn do bạn làm trên giao diện.
+- Agent nối vào làm các việc trên mà không hỏi lại bạn. Mỗi lần tạo, sửa, chạy, dừng task được ghi ở **Nhật ký** kèm tên agent, ví dụ “Agent ngoài (codex) cho chạy task #12”.
+- Agent chạy task và cụm agent không được nối vào cổng này.
+
 ## Telegram
 
 Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, và nhận lệnh từ điện thoại. Workbench tự gọi ra Telegram (long polling) nên không mở cổng nào trên máy; bot không gọi model nên không tốn thêm token.
@@ -445,6 +506,7 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 - API chỉ nhận request tới localhost và từ origin localhost; request thay đổi dữ liệu phải có `Content-Type: application/json`. Địa chỉ A2A của các cụm (`/a2a/...`) chịu cùng giới hạn này.
 - Workbench không có đăng nhập, nên đừng đổi `-addr` sang địa chỉ mà máy khác truy cập được.
 - Kênh duy nhất nhận lệnh từ ngoài máy là bot Telegram, nếu bạn bật.
+- Cổng MCP (`/mcp`) chịu cùng giới hạn localhost như API và cũng không có đăng nhập: chương trình nào chạy trên máy bạn cũng nối vào được, và tạo, sửa, cho chạy, dừng được task. Cho task chạy là cho một agent sửa file trong project. Agent trong Chat đọc file và (nếu bật “dùng mọi tool”) đọc trang web, là nội dung có thể chứa chỉ dẫn gài sẵn; hãy xem Nhật ký nếu thấy task lạ.
 - File đính kèm của các phiên chat nằm trong `data\chats\`, không mã hóa, và được gửi tới provider của phiên đó.
 - API key của provider, biến của MCP server và token của bot Telegram nằm trong file database, không mã hóa. Thư mục `data\` đã nằm trong `.gitignore`; đừng đưa nó vào nơi đồng bộ hoặc chia sẻ chung.
 
@@ -477,7 +539,7 @@ Test không gọi model thật:
 
 | Đường dẫn | Nội dung |
 |---|---|
-| `main.go` | Đọc cấu hình, khởi động engine và server |
+| `main.go` | Đọc cấu hình, khởi động engine và server; lệnh con `mcp` chạy cầu nối stdio tới MCP server |
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
 | `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
@@ -485,7 +547,7 @@ Test không gọi model thật:
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
-| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm và phục vụ giao diện |
+| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, cầu nối stdio ở `mcpbridge.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
 
@@ -501,7 +563,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET, POST | `/projects` | POST `{"repoPath", "name"}` |
 | DELETE | `/projects/{id}` | 409 nếu còn task hoặc lịch dùng |
 | POST | `/projects/{id}/open` | Mở thư mục repo trên máy |
-| GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "priceIn", "priceOut"}` |
+| GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "priceIn", "priceOut", "contextLimit"}`. `contextLimit` là giới hạn ngữ cảnh tính bằng token: 0 là mặc định 100.000, nhỏ nhất 8.000 |
 | PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
 | GET, PUT | `/settings` | Các giới hạn và quyền của agent |
@@ -568,11 +630,12 @@ Các trường của `POST /tasks`:
 | Method | Path | Ghi chú |
 |---|---|---|
 | GET, POST | `/chats` | POST `{"title", "providerId", "model", "projectId"}`; `title` và `projectId` bỏ trống được |
-| GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`. Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
+| GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `chat` có `contextTokens`, `contextLimit` (mức đầy ngữ cảnh, 0 là chưa biết) và `hasSession`. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`, `compact` (ngữ cảnh vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt). Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
 | PATCH | `/chats/{id}` | `{"title", "model"}`; trường không gửi thì giữ nguyên |
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
 | POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |
+| POST | `/chats/{id}/compact` | Nhờ agent tóm gọn ngữ cảnh của phiên; chạy ở nền như một lượt trả lời và trả về phiên. 409 nếu agent đang trả lời, phiên chưa có gì để tóm gọn, hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào |
 | GET | `/chats/{id}/files/{name}` | Một file đính kèm của phiên |
 
@@ -581,5 +644,7 @@ Các trường của `POST /tasks`:
 | Method | Path | Ghi chú |
 |---|---|---|
 | GET | `/a2a/crews/{id}/.well-known/agent-card.json` | Thẻ của cụm: tên, mô tả, địa chỉ nhận việc |
+| POST | `/mcp` | MCP server của workbench (Streamable HTTP): mỗi request một tin JSON-RPC 2.0, trả lời bằng JSON, không có luồng SSE. Hỗ trợ `initialize`, `ping`, `tools/list`, `tools/call`. Thêm `?from=chat-<id>` để nhật ký ghi là phiên chat đó gọi |
+| GET | `/api/mcp-info` | Cách nối agent ngoài vào MCP server: `{"name", "url", "command", "args", "tools"}` |
 | POST | `/a2a/crews/{id}` | JSON-RPC 2.0, chỉ có `message/send`; cần `Authorization: Bearer <token của lần chạy>`. Trả lời một lần khi cụm làm xong, không streaming |
 | POST | `/api/crew-runs/claude` | Nội bộ: tiến trình của một cụm chạy bằng Claude Code gọi để chạy một bước, `{"agent", "prompt"}`; cần token của lần chạy |

@@ -55,11 +55,14 @@ type Engine struct {
 	causes map[int64]string                  // lý do xếp hàng của task, dùng khi tạo lần chạy
 	direct map[int64]int64                   // project đang có task chạy ngay trong thư mục của nó → task đó
 	paused string
-	a2aURL string                            // địa chỉ gốc các cụm trên server này; rỗng = cụm không gọi được nhau
-	llmURL string                            // nơi tiến trình của cụm gọi về để chạy một bước bằng Claude Code
-	scopes map[string]*callScope             // token của cụm đang chạy → quyền giao việc của nó
-	chats  map[int64]context.CancelCauseFunc // phiên chat đang có agent trả lời → hàm dừng lượt đó
-	root   context.Context                   // context của Start: lượt chat sống theo nó chứ không theo request HTTP
+	a2aURL string // địa chỉ gốc các cụm trên server này; rỗng = cụm không gọi được nhau
+	llmURL string // nơi tiến trình của cụm gọi về để chạy một bước bằng Claude Code
+	mcpURL string // MCP server của workbench trên server này; rỗng = phiên chat Claude Code không có tool workbench
+	// chatTools trả về các tool workbench cho phiên chat chạy trên provider chuẩn OpenAI; nil = không có.
+	chatTools func(chatID int64) []runner.ExtraTool
+	scopes    map[string]*callScope             // token của cụm đang chạy → quyền giao việc của nó
+	chats     map[int64]context.CancelCauseFunc // phiên chat đang có agent trả lời → hàm dừng lượt đó
+	root      context.Context                   // context của Start: lượt chat sống theo nó chứ không theo request HTTP
 
 	skills *skills.Library             // thư viện skill, nằm cạnh database
 	open   func(path string) error     // mở một thư mục bằng trình quản lý file của máy
@@ -586,7 +589,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		Crew: crewSpec(j.crew), A2A: a2a, CrewClaudeURL: claudeURL,
 		SessionID: sessionID, SessionData: sessionData,
 		BaseURL: j.provider.BaseURL, APIKey: j.provider.APIKey,
-		PriceIn: j.provider.PriceIn, PriceOut: j.provider.PriceOut,
+		PriceIn: j.provider.PriceIn, PriceOut: j.provider.PriceOut, ContextLimit: j.provider.ContextLimit,
 		ReadOnly: j.planning,
 	}
 	if j.provider.Kind == store.KindClaudeCLI {

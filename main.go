@@ -23,7 +23,11 @@ import (
 )
 
 func main() {
-	addr := flag.String("addr", envOr("WORKBENCH_ADDR", "127.0.0.1:7900"), "địa chỉ nghe (API chỉ nhận request tới localhost)")
+	// `workbench mcp`: cầu nối stdio tới MCP server của một workbench đang chạy, cho agent ngoài chỉ biết chạy một lệnh.
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		os.Exit(mcpBridge(os.Args[2:]))
+	}
+	addr := flag.String("addr", envOr("WORKBENCH_ADDR", api.DefaultAddr), "địa chỉ nghe (API chỉ nhận request tới localhost)")
 	dbPath := flag.String("db", envOr("WORKBENCH_DB", filepath.Join("data", "workbench.db")), "đường dẫn file SQLite; thư viện skill nằm cạnh file này")
 	claudeBin := flag.String("claude", envOr("WORKBENCH_CLAUDE", "claude"), "lệnh chạy Claude Code")
 	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", "crew"), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI); chưa có thì workbench tự bung mã nguồn ra đó")
@@ -64,6 +68,7 @@ func main() {
 
 	eng.SetA2AURL(localURL(*addr) + api.A2APath)
 	eng.SetCrewClaudeURL(localURL(*addr) + api.CrewClaudePath)
+	eng.SetMCPURL(localURL(*addr) + api.MCPPath)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
@@ -97,6 +102,21 @@ func main() {
 	eng.Wait()
 	bot.Wait()
 	crewEnv.Wait()
+}
+
+// mcpBridge chạy cầu nối stdio: đọc tin MCP từ stdin, chuyển tới workbench đang chạy ở -addr, ghi phản hồi ra stdout.
+func mcpBridge(args []string) int {
+	fs := flag.NewFlagSet("workbench mcp", flag.ExitOnError)
+	addr := fs.String("addr", envOr("WORKBENCH_ADDR", api.DefaultAddr), "địa chỉ của workbench đang chạy")
+	fs.Parse(args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	log.SetOutput(os.Stderr) // stdout chỉ dành cho tin MCP
+	if err := api.MCPBridge(ctx, os.Stdin, os.Stdout, localURL(*addr)+api.MCPPath); err != nil {
+		log.Printf("cầu nối MCP: %v", err)
+		return 1
+	}
+	return 0
 }
 
 // localURL là địa chỉ để tiến trình trên cùng máy gọi vào server đang nghe ở addr.

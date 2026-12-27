@@ -316,6 +316,11 @@ var migrations = []string{
 	);
 	CREATE INDEX chat_turns_chat ON chat_turns(chat_id, id);
 	CREATE INDEX chat_turns_started ON chat_turns(started_at)`,
+	// Tóm gọn ngữ cảnh. providers.context_limit: giới hạn ngữ cảnh (token) của provider chuẩn OpenAI, 0 = mặc định.
+	// chats.context_tokens / context_limit: mức đầy ngữ cảnh của phiên ở lần gọi model gần nhất, 0 = chưa biết.
+	`ALTER TABLE providers ADD COLUMN context_limit INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE chats ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE chats ADD COLUMN context_limit  INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -903,25 +908,28 @@ func (s *Store) DeleteProject(ctx context.Context, id int64) error {
 // ---------- Provider ----------
 
 type Provider struct {
-	ID        int64     `json:"id"`
-	Name      string    `json:"name"`
-	Kind      string    `json:"kind"`
-	BaseURL   string    `json:"baseUrl"`
-	APIKey    string    `json:"-"` // không bao giờ trả về giao diện
-	HasKey    bool      `json:"hasKey"`
-	Models    []string  `json:"models"`
-	PriceIn   float64   `json:"priceIn"`  // giá mỗi 1 triệu token vào
-	PriceOut  float64   `json:"priceOut"` // giá mỗi 1 triệu token ra
-	CreatedAt time.Time `json:"createdAt"`
+	ID       int64    `json:"id"`
+	Name     string   `json:"name"`
+	Kind     string   `json:"kind"`
+	BaseURL  string   `json:"baseUrl"`
+	APIKey   string   `json:"-"` // không bao giờ trả về giao diện
+	HasKey   bool     `json:"hasKey"`
+	Models   []string `json:"models"`
+	PriceIn  float64  `json:"priceIn"`  // giá mỗi 1 triệu token vào
+	PriceOut float64  `json:"priceOut"` // giá mỗi 1 triệu token ra
+	// Giới hạn ngữ cảnh (token) của provider chuẩn OpenAI: lịch sử gửi đi vượt khoảng 70% con số này thì workbench tự
+	// tóm gọn phần cũ. 0 = dùng mặc định của runner. Claude Code tự lo ngữ cảnh nên không dùng.
+	ContextLimit int64     `json:"contextLimit"`
+	CreatedAt    time.Time `json:"createdAt"`
 }
 
-const providerSelect = `SELECT id, name, kind, base_url, api_key, models, price_in, price_out, created_at FROM providers`
+const providerSelect = `SELECT id, name, kind, base_url, api_key, models, price_in, price_out, context_limit, created_at FROM providers`
 
 func scanProvider(row scanner) (Provider, error) {
 	var p Provider
 	var models string
 	var created int64
-	if err := row.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &models, &p.PriceIn, &p.PriceOut, &created); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &models, &p.PriceIn, &p.PriceOut, &p.ContextLimit, &created); err != nil {
 		return Provider{}, err
 	}
 	p.HasKey = p.APIKey != ""
@@ -967,8 +975,8 @@ func (s *Store) GetProvider(ctx context.Context, id int64) (Provider, error) {
 
 func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error) {
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO providers (name, kind, base_url, api_key, models, price_in, price_out, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.Name, p.Kind, p.BaseURL, p.APIKey, strings.Join(p.Models, ","), p.PriceIn, p.PriceOut, nowMs())
+		`INSERT INTO providers (name, kind, base_url, api_key, models, price_in, price_out, context_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.Name, p.Kind, p.BaseURL, p.APIKey, strings.Join(p.Models, ","), p.PriceIn, p.PriceOut, p.ContextLimit, nowMs())
 	if err != nil {
 		return Provider{}, err
 	}
@@ -979,9 +987,9 @@ func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error
 // UpdateProvider ghi lại mọi trường trừ kind; APIKey rỗng nghĩa là giữ key cũ.
 func (s *Store) UpdateProvider(ctx context.Context, p Provider) (Provider, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE providers SET name = ?, base_url = ?, models = ?, price_in = ?, price_out = ?,
+		`UPDATE providers SET name = ?, base_url = ?, models = ?, price_in = ?, price_out = ?, context_limit = ?,
 		 api_key = CASE WHEN ? = '' THEN api_key ELSE ? END WHERE id = ?`,
-		p.Name, p.BaseURL, strings.Join(p.Models, ","), p.PriceIn, p.PriceOut, p.APIKey, p.APIKey, p.ID)
+		p.Name, p.BaseURL, strings.Join(p.Models, ","), p.PriceIn, p.PriceOut, p.ContextLimit, p.APIKey, p.APIKey, p.ID)
 	if err != nil {
 		return Provider{}, err
 	}

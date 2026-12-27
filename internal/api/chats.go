@@ -94,6 +94,18 @@ var proposalKeys = [importColCount]string{
 	colPriority: "priority", colStart: "startAt", colDue: "dueDate", colSkills: "skills",
 }
 
+// item hiểu một task agent đưa ra dưới dạng đối tượng JSON (các trường theo proposalKeys), theo đúng quy tắc của một
+// dòng trong file nhập Excel. line là số thứ tự của task để báo lỗi.
+func (im *importer) item(ctx context.Context, line int, item map[string]json.RawMessage) (importRow, error) {
+	var cols [importColCount]int
+	cells := make([]xlsx.Value, importColCount)
+	for c, key := range proposalKeys {
+		cols[c] = c
+		cells[c] = xlsx.Value{Text: rawText(item[key])}
+	}
+	return im.row(ctx, xlsx.Row{Line: line, Cells: cells}, cols)
+}
+
 // parseProposal tìm khối danh sách task trong lời của agent. text là lời đó đã bỏ khối; p là nil nếu không có khối nào.
 func (s *server) parseProposal(ctx context.Context, content string) (text string, p *chatProposal, err error) {
 	blocks := tasksBlock.FindAllStringSubmatchIndex(content, -1)
@@ -121,16 +133,8 @@ func (s *server) parseProposal(ctx context.Context, content string) (text string
 	if err != nil {
 		return text, nil, err
 	}
-	var cols [importColCount]int
-	for c := range cols {
-		cols[c] = c
-	}
 	for i, item := range items {
-		cells := make([]xlsx.Value, importColCount)
-		for c, key := range proposalKeys {
-			cells[c] = xlsx.Value{Text: rawText(item[key])}
-		}
-		row, err := im.row(ctx, xlsx.Row{Line: i + 1, Cells: cells}, cols)
+		row, err := im.item(ctx, i+1, item)
 		if err != nil {
 			return text, nil, err
 		}
@@ -316,6 +320,18 @@ func (s *server) stopChat(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]bool{"stopped": s.engine.ChatStop(id)}, nil
+}
+
+// compactChat cho agent tóm gọn ngữ cảnh của phiên ở nền. Trả về ngay; lời báo đến dưới dạng một tin nhắn loại compact.
+func (s *server) compactChat(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.engine.ChatCompact(r.Context(), id); err != nil {
+		return nil, err
+	}
+	return s.store.GetChat(r.Context(), id)
 }
 
 // windowsReserved là các tên file Windows không cho đặt, dù có đuôi hay không.
