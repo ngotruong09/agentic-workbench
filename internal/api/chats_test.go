@@ -482,7 +482,7 @@ func TestChatWithOpenAIProviderInlinesTextFiles(t *testing.T) {
 	}
 
 	// Provider chuẩn OpenAI không tự nối MCP: phiên nhận thẳng các tool của workbench và workbench chạy chúng.
-	if len(req.Extra) != len(mcpTools) || req.MCPServers != nil || !strings.Contains(req.System, "tool của Workbench") {
+	if len(req.Extra) != len(mcpToolsOn(store.DefaultSettings())) || req.MCPServers != nil || !strings.Contains(req.System, "tool của Workbench") {
 		t.Fatalf("tool workbench của phiên: %d tool, MCP %v", len(req.Extra), req.MCPServers)
 	}
 	tool := func(name, args string) string {

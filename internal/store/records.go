@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -457,10 +458,64 @@ type Settings struct {
 	// ví dụ "Bash(git *)" hoặc "WebSearch".
 	ClaudeExtraTools  string `json:"claudeExtraTools"`
 	ClaudeDeniedTools string `json:"claudeDeniedTools"`
+	// Các nhóm tool của cổng MCP đang bật, cách nhau bằng dấu phẩy (xem MCPGroups). Nhóm không có trong danh sách thì
+	// agent không thấy và không gọi được tool của nhóm đó, dù là agent ngoài hay agent trong trang Chat.
+	MCPGroups string `json:"mcpGroups"`
+}
+
+// Nhóm tool của cổng MCP. Người dùng bật tắt từng nhóm ở Cài đặt.
+const (
+	MCPGroupView       = "view"       // chỉ xem
+	MCPGroupTask       = "task"       // tạo, sửa, cho chạy, dừng task
+	MCPGroupDecide     = "decide"     // duyệt plan, nhận kết quả, bỏ task, xóa task
+	MCPGroupCrew       = "crew"       // tạo, sửa cụm agent
+	MCPGroupSkill      = "skill"      // tạo, sửa skill
+	MCPGroupSchedule   = "schedule"   // tạo lịch định kỳ
+	MCPGroupProject    = "project"    // thêm project
+	MCPGroupProvider   = "provider"   // thêm provider
+	MCPGroupMCP        = "mcp"        // khai báo MCP server cho agent
+	MCPGroupPermission = "permission" // mở, đóng quyền của agent
+)
+
+// MCPGroups là mọi nhóm tool của cổng MCP, theo thứ tự hiển thị.
+var MCPGroups = []string{
+	MCPGroupView, MCPGroupTask, MCPGroupDecide, MCPGroupCrew, MCPGroupSkill, MCPGroupSchedule,
+	MCPGroupProject, MCPGroupProvider, MCPGroupMCP, MCPGroupPermission,
+}
+
+// defaultMCPGroups: các nhóm bật sẵn. Bốn nhóm còn lại (duyệt và xóa task, provider, MCP server, quyền) tắt cho tới
+// khi người dùng tự bật: chúng xóa dữ liệu, hoặc mở đường cho agent chạy lệnh và gọi dịch vụ ngoài.
+var defaultMCPGroups = []string{MCPGroupView, MCPGroupTask, MCPGroupCrew, MCPGroupSkill, MCPGroupSchedule, MCPGroupProject}
+
+// JoinMCPGroups ghi một danh sách nhóm thành chuỗi lưu trong cài đặt: chỉ giữ nhóm có thật, theo thứ tự cố định.
+func JoinMCPGroups(groups []string) string {
+	on := []string{}
+	for _, g := range MCPGroups {
+		for _, want := range groups {
+			if strings.TrimSpace(want) == g {
+				on = append(on, g)
+				break
+			}
+		}
+	}
+	return strings.Join(on, ",")
+}
+
+// MCPGroupOn cho biết một nhóm tool của cổng MCP có đang bật không.
+func (s Settings) MCPGroupOn(group string) bool {
+	for _, g := range strings.Split(s.MCPGroups, ",") {
+		if g == group {
+			return true
+		}
+	}
+	return false
 }
 
 func DefaultSettings() Settings {
-	return Settings{DailyTokenCap: 5_000_000, TaskTokenCap: 1_000_000, MaxConcurrency: 2, MaxTurns: 50, ClaudeAllTools: true}
+	return Settings{
+		DailyTokenCap: 5_000_000, TaskTokenCap: 1_000_000, MaxConcurrency: 2, MaxTurns: 50, ClaudeAllTools: true,
+		MCPGroups: JoinMCPGroups(defaultMCPGroups),
+	}
 }
 
 func (s *Store) GetSettings(ctx context.Context) (Settings, error) {

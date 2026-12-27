@@ -44,25 +44,44 @@ func (s *server) createProject(r *http.Request) (any, error) {
 	if err := decode(r, &req); err != nil {
 		return nil, err
 	}
-	repoPath := strings.Trim(strings.TrimSpace(req.RepoPath), `"`)
-	if repoPath == "" {
-		return nil, badRequest("Thiếu đường dẫn repo.")
-	}
-	root, err := gitx.RepoRoot(r.Context(), repoPath)
-	if err != nil {
-		return nil, badRequest("Đường dẫn không dùng được: " + err.Error())
-	}
-	root = filepath.FromSlash(root)
-	name := strings.TrimSpace(req.Name)
-	if name == "" {
-		name = filepath.Base(root)
-	}
-	p, err := s.store.CreateProject(r.Context(), name, root)
+	p, err := s.addProject(r.Context(), req.Name, req.RepoPath, false)
 	if err != nil {
 		return nil, err
 	}
 	s.note(r.Context(), "project.created", nil, fmt.Sprintf("Thêm project %q (%s).", p.Name, p.RepoPath))
 	return created{p}, nil
+}
+
+// addProject thêm một project trỏ tới thư mục git repoPath; name rỗng thì lấy tên thư mục gốc của repo. unique: từ
+// chối nếu đã có project cùng tên hoặc cùng thư mục (agent gọi project bằng tên nên tên phải riêng).
+func (s *server) addProject(ctx context.Context, name, repoPath string, unique bool) (store.Project, error) {
+	repoPath = strings.Trim(strings.TrimSpace(repoPath), `"`)
+	if repoPath == "" {
+		return store.Project{}, badRequest("Thiếu đường dẫn repo.")
+	}
+	root, err := gitx.RepoRoot(ctx, repoPath)
+	if err != nil {
+		return store.Project{}, badRequest("Đường dẫn không dùng được: " + err.Error())
+	}
+	root = filepath.FromSlash(root)
+	if name = strings.TrimSpace(name); name == "" {
+		name = filepath.Base(root)
+	}
+	if unique {
+		projects, err := s.store.ListProjects(ctx)
+		if err != nil {
+			return store.Project{}, err
+		}
+		for _, p := range projects {
+			switch {
+			case fold(p.Name) == fold(name):
+				return store.Project{}, badRequest(fmt.Sprintf("Đã có project tên %q (%s). Hãy chọn tên khác.", p.Name, p.RepoPath))
+			case strings.EqualFold(filepath.Clean(p.RepoPath), filepath.Clean(root)):
+				return store.Project{}, badRequest(fmt.Sprintf("Thư mục này đã là project %q.", p.Name))
+			}
+		}
+	}
+	return s.store.CreateProject(ctx, name, root)
 }
 
 func (s *server) deleteProject(r *http.Request) (any, error) {
@@ -778,11 +797,15 @@ type scheduleReq struct {
 }
 
 func (s *server) scheduleFrom(r *http.Request) (store.Schedule, error) {
-	ctx := r.Context()
 	var req scheduleReq
 	if err := decode(r, &req); err != nil {
 		return store.Schedule{}, err
 	}
+	return s.cleanSchedule(r.Context(), req)
+}
+
+// cleanSchedule kiểm tra một lịch trước khi lưu và tính lần chạy kế tiếp.
+func (s *server) cleanSchedule(ctx context.Context, req scheduleReq) (store.Schedule, error) {
 	sc := store.Schedule{
 		Name: strings.TrimSpace(req.Name), Cron: strings.TrimSpace(req.Cron),
 		ProjectID: req.ProjectID, ProviderID: req.ProviderID, CrewID: req.CrewID,
@@ -992,25 +1015,33 @@ func (s *server) putSettings(r *http.Request) (any, error) {
 	if err := decode(r, &set); err != nil {
 		return nil, err
 	}
+	// Nhóm tool của cổng MCP chỉ đổi được qua đường dẫn riêng (putMCPGroups), để một lần lưu form cài đặt không vô tình
+	// ghi đè lựa chọn đó.
+	set.MCPGroups = old.MCPGroups
+	return s.saveSettings(r.Context(), old, set, "Đổi cài đặt")
+}
+
+// saveSettings kiểm tra, lưu cài đặt mới và ghi nhật ký nếu có gì đổi. lead là đầu câu của dòng nhật ký, cho biết ai đổi.
+func (s *server) saveSettings(ctx context.Context, old, set store.Settings, lead string) (store.Settings, error) {
 	switch {
 	case set.DailyTokenCap < 0 || set.TaskTokenCap < 0:
-		return nil, badRequest("Trần token không được âm (0 nghĩa là không giới hạn).")
+		return set, badRequest("Trần token không được âm (0 nghĩa là không giới hạn).")
 	case set.MaxConcurrency < 1 || set.MaxConcurrency > 8:
-		return nil, badRequest("Số agent chạy cùng lúc phải từ 1 đến 8.")
+		return set, badRequest("Số agent chạy cùng lúc phải từ 1 đến 8.")
 	case set.MaxTurns < 1 || set.MaxTurns > 500:
-		return nil, badRequest("Số lượt tối đa phải từ 1 đến 500.")
+		return set, badRequest("Số lượt tối đa phải từ 1 đến 500.")
 	case len(set.ClaudeExtraTools) > 4000 || len(set.ClaudeDeniedTools) > 4000:
-		return nil, badRequest("Danh sách tool quá dài.")
+		return set, badRequest("Danh sách tool quá dài.")
 	}
 	set.ClaudeExtraTools = strings.Join(runner.SplitTools(set.ClaudeExtraTools), ", ")
 	set.ClaudeDeniedTools = strings.Join(runner.SplitTools(set.ClaudeDeniedTools), ", ")
-	if err := s.store.SaveSettings(r.Context(), set); err != nil {
-		return nil, err
+	if err := s.store.SaveSettings(ctx, set); err != nil {
+		return set, err
 	}
 	if set != old {
-		s.note(r.Context(), "settings.changed", nil, fmt.Sprintf(
-			"Đổi cài đặt: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t.",
-			set.DailyTokenCap, set.TaskTokenCap, set.MaxConcurrency, set.MaxTurns, set.ClaudeAllTools, set.ClaudeChrome, set.ClaudeExtraTools, set.ClaudeDeniedTools, set.AllowCommands))
+		s.note(ctx, "settings.changed", nil, fmt.Sprintf(
+			"%s: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t.",
+			lead, set.DailyTokenCap, set.TaskTokenCap, set.MaxConcurrency, set.MaxTurns, set.ClaudeAllTools, set.ClaudeChrome, set.ClaudeExtraTools, set.ClaudeDeniedTools, set.AllowCommands))
 	}
 	s.engine.Wake()
 	return set, nil

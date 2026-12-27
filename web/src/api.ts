@@ -231,6 +231,19 @@ export interface McpInfo {
   /** Lệnh và tham số chạy cầu nối stdio, cho agent chỉ nối MCP bằng cách chạy một lệnh. */
   command: string;
   args: string[];
+  /** Tên các tool mà agent đang thấy: tool của những nhóm đang bật. */
+  tools: string[];
+  groups: McpGroup[];
+}
+
+/** Một nhóm tool của MCP server của workbench. Nhóm tắt thì agent không thấy và không gọi được tool của nhóm đó. */
+export interface McpGroup {
+  key: string;
+  label: string;
+  description: string;
+  /** Nhóm xóa dữ liệu hoặc mở thêm quyền cho agent. */
+  risky: boolean;
+  enabled: boolean;
   tools: string[];
 }
 
@@ -547,6 +560,7 @@ export const api = {
   openProjectFolder: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open`),
 
   mcpInfo: () => get<McpInfo>("/api/mcp-info"),
+  setMcpGroups: (groups: string[]) => request<McpInfo>("PUT", "/api/mcp-groups", { groups }),
   mcpServers: () => get<{ servers: McpServer[] }>("/api/mcp-servers").then((d) => d.servers),
   createMcp: (input: McpInput) => request<McpServer>("POST", "/api/mcp-servers", input),
   updateMcp: (id: number, input: McpInput) => request<McpServer>("PUT", `/api/mcp-servers/${id}`, input),

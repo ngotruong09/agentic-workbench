@@ -157,6 +157,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	// MCP server của workbench, cho agent ngoài và agent trong phiên chat.
 	mux.HandleFunc(MCPPath, s.mcp)
 	route("GET /api/mcp-info", s.mcpInfo)
+	route("PUT /api/mcp-groups", s.putMCPGroups)
 
 	// Các cụm agent giao việc cho nhau qua giao thức A2A: thẻ của cụm và JSON-RPC message/send.
 	mux.HandleFunc("GET "+A2APath+"/{id}/.well-known/agent-card.json", s.agentCard)

@@ -455,21 +455,50 @@ function connectSnippets(info: McpInfo) {
   };
 }
 
-/** Workbench tự là một MCP server: mục này chỉ cách nối agent ngoài vào để xem và quản lý task. */
+/** Workbench tự là một MCP server: mục này chọn agent được làm gì qua nó, và chỉ cách nối agent ngoài vào. */
 function ConnectSection() {
   const info = usePoll(api.mcpInfo, 60000);
+  const action = useAction();
   const snippets = info.data && connectSnippets(info.data);
+  const toggle = (key: string, on: boolean) => {
+    const groups = (info.data?.groups ?? []).filter((g) => (g.key === key ? on : g.enabled)).map((g) => g.key);
+    void action.run(async () => {
+      await api.setMcpGroups(groups);
+      await info.reload();
+    });
+  };
   return (
     <section className="card" aria-labelledby="connect-heading">
       <h3 id="connect-heading">Nối agent khác vào workbench</h3>
       <p className="muted small">
-        Workbench có sẵn một MCP server để agent khác (Codex, Claude Code ở terminal, …) hỏi thẳng workbench: xem project, task, người nhận việc,
-        skill, lịch, mức dùng, nhật ký, và tạo, sửa, cho chạy, dừng task. Agent trong trang Chat đã được nối sẵn. Agent nối vào làm được những
-        việc trên mà không hỏi lại bạn, và việc nó làm được ghi ở Nhật ký. Workbench phải đang chạy thì agent mới nối được.
+        Workbench có sẵn một MCP server để agent khác (Codex, Claude Code ở terminal, …) hỏi thẳng workbench và làm việc trong đó. Agent trong
+        trang Chat đã được nối sẵn. Agent nối vào làm được những việc bạn tick dưới đây mà không hỏi lại bạn, và việc nó làm được ghi ở Nhật
+        ký. Workbench phải đang chạy thì agent mới nối được.
       </p>
       <ErrorText>{info.error}</ErrorText>
       {info.data && snippets && (
         <>
+          <h4>Agent được làm gì</h4>
+          <p className="muted small">
+            Nhóm nào bỏ tick thì agent không thấy và không gọi được tool của nhóm đó. Áp dụng cho cả agent trong trang Chat lẫn agent ngoài, có
+            hiệu lực ngay; agent ngoài đang nối sẵn phải nối lại mới thấy tool của nhóm vừa bật. API key và token không bao giờ đi qua đây: bạn
+            tự điền ở mục Provider và MCP server.
+          </p>
+          <div className="mcp-groups">
+            {info.data.groups.map((g) => (
+              <label className="check" key={g.key}>
+                <input type="checkbox" checked={g.enabled} disabled={action.busy} onChange={(e) => toggle(g.key, e.target.checked)} />
+                <span>
+                  {g.label}
+                  {g.risky && <span className="mcp-risky">Cân nhắc trước khi bật</span>}
+                  <span className="small">{g.description}</span>
+                  <span className="small mcp-tools">{g.tools.join(", ")}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+          <ErrorText>{action.error}</ErrorText>
+          <h4>Cách nối</h4>
           <p>
             Địa chỉ: <code>{info.data.url}</code>
           </p>

@@ -237,9 +237,9 @@ Trang **Chat** dùng để trao đổi với agent trước khi giao việc: là
 
 **Agent trong phiên chat không sửa file.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
 
-**Agent biết workbench đang có gì.** Phiên chat được nối sẵn vào [cổng MCP của workbench](#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”.
+**Agent biết workbench đang có gì.** Phiên chat được nối sẵn vào [cổng MCP của workbench](#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”; tạo và sửa cụm agent, skill, tạo lịch, thêm project cũng được. Agent được làm những gì là do bạn tick ở **Cài đặt**, xem [Chọn agent được làm gì](#chọn-agent-được-làm-gì).
 
-- Agent làm các việc đó ngay, không hỏi lại. Mỗi lần nó tạo, sửa, chạy hoặc dừng task đều được ghi ở **Nhật ký**, kèm số của phiên chat.
+- Agent làm các việc đó ngay, không hỏi lại. Mỗi việc nó làm đều được ghi ở **Nhật ký**, kèm số của phiên chat.
 - Cho task chạy nghĩa là một agent khác sẽ sửa file thật trong project của task.
 - Phiên chat mở từ bản workbench cũ cũng có các tool này từ tin nhắn kế tiếp.
 
@@ -441,7 +441,7 @@ Một **cụm** là một nhóm agent có tên riêng, cùng làm một task the
 
 ## Nối agent khác vào workbench (MCP)
 
-Workbench tự là một MCP server. Agent nối vào thì hỏi thẳng được workbench đang có gì và quản lý task, thay vì bạn phải mở giao diện. Hai nơi dùng nó:
+Workbench tự là một MCP server. Agent nối vào thì hỏi thẳng được workbench đang có gì và làm việc trong đó (task, cụm agent, skill, lịch, …), thay vì bạn phải mở giao diện. Hai nơi dùng nó:
 
 - **Agent trong trang Chat** được nối sẵn, không cần làm gì.
 - **Agent ngoài** như Codex hay Claude Code chạy ở terminal: nối theo hướng dẫn trong **Cài đặt**, mục **Nối agent khác vào workbench**. Mục đó có sẵn lệnh và đoạn cấu hình đúng với máy của bạn để chép.
@@ -453,20 +453,46 @@ Workbench tự là một MCP server. Agent nối vào thì hỏi thẳng đượ
 
 `workbench.exe mcp` chỉ là cầu nối: nó chuyển lời gọi của agent tới workbench đang chạy. Workbench chưa chạy thì agent nhận được lỗi nói rõ điều đó. Nếu workbench nghe ở địa chỉ khác mặc định thì thêm `-addr <địa chỉ>` sau `mcp`.
 
-**Agent làm được gì.**
+### Chọn agent được làm gì
 
-| Tool | Việc |
-|---|---|
-| `overview` | Tình trạng chung: số task theo trạng thái, hàng chờ, token hôm nay, tên các project, người nhận việc, skill |
-| `list_projects`, `list_assignees`, `list_skills`, `list_schedules` | Project; người nhận việc (provider và model, cụm agent); thư viện skill; lịch định kỳ |
-| `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
-| `get_usage`, `list_activity` | Mức dùng token; nhật ký |
-| `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
-| `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
+Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nối agent khác vào workbench**, phần **Agent được làm gì**, bạn tick nhóm nào thì agent dùng được tool của nhóm đó. Nhóm bỏ tick thì agent không thấy tool, và có gọi thẳng tên tool cũng bị từ chối.
 
-- Agent gọi task, project và người nhận **bằng tên**, đúng như khi nhập Excel: người nhận là `Tôi`, `Cụm <tên cụm>` hoặc `<tên provider> · <model>`. Tên sai thì agent nhận lại lỗi nói rõ sai ở đâu và không có gì được tạo.
-- Cổng này không xóa task, không nhận hay bỏ kết quả, không duyệt plan, và không đụng tới project, provider hay cài đặt. Những việc đó vẫn do bạn làm trên giao diện.
-- Agent nối vào làm các việc trên mà không hỏi lại bạn. Mỗi lần tạo, sửa, chạy, dừng task được ghi ở **Nhật ký** kèm tên agent, ví dụ “Agent ngoài (codex) cho chạy task #12”.
+- Lựa chọn này áp dụng chung cho agent trong trang Chat và mọi agent ngoài (Codex, Claude Code ở terminal, …), có hiệu lực ngay. Agent ngoài đang nối sẵn phải nối lại mới thấy tool của nhóm vừa bật.
+- Chỉ bạn đổi được lựa chọn này, trên giao diện. Không có tool nào cho agent tự bật thêm nhóm.
+- Bỏ tick hết thì phiên Chat không còn tool nào của workbench.
+
+| Nhóm | Mặc định | Tool | Việc |
+|---|---|---|---|
+| **Xem** | Bật | `overview` | Tình trạng chung: số task theo trạng thái, hàng chờ, token hôm nay, tên các project, người nhận việc, skill |
+| | | `list_projects`, `list_assignees`, `list_skills`, `list_schedules` | Project; người nhận việc (provider và model, cụm agent); thư viện skill; lịch định kỳ |
+| | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
+| | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
+| | | `get_usage`, `list_activity`, `get_permissions` | Mức dùng token; nhật ký; quyền agent chạy task đang có |
+| **Task** | Bật | `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
+| | | `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
+| **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |
+| | | `discard_task`, `delete_task` | Bỏ task; xóa hẳn task chưa từng chạy. Cả hai không làm lại được |
+| **Cụm agent** | Bật | `create_crew`, `update_crew` | Tạo cụm (agent, bước việc, cụm được gọi sang); sửa cụm có sẵn |
+| **Skill** | Bật | `create_skill`, `update_skill` | Thêm skill vào thư viện; sửa mô tả hoặc nội dung skill |
+| **Lịch định kỳ** | Bật | `create_schedule` | Tạo lịch: tới giờ, lịch tự tạo task và cho agent hoặc cụm agent chạy |
+| **Project** | Bật | `create_project` | Thêm project trỏ tới một thư mục git đã có trên máy |
+| **Provider** | Tắt | `create_provider` | Thêm provider chuẩn OpenAI, không kèm API key |
+| **MCP server cho agent** | Tắt | `list_mcp_servers`, `create_mcp_server` | Xem và khai báo MCP server cho agent Claude Code, không kèm biến môi trường hay header |
+| **Quyền của agent** | Tắt | `update_permissions` | Bật tắt: Claude Code dùng mọi tool, điều khiển Chrome, provider chuẩn OpenAI chạy lệnh shell, tool cấp thêm, tool cấm |
+
+Bốn nhóm tắt sẵn là những nhóm nên cân nhắc trước khi bật:
+
+- **Duyệt và xóa task**: bỏ và xóa task không làm lại được; duyệt plan và nhận kết quả vốn là chỗ bạn kiểm tra việc của agent.
+- **Provider**: task giao cho một provider sẽ gửi nội dung giao việc và file trong project tới địa chỉ của provider đó.
+- **MCP server cho agent**: server loại stdio là một lệnh sẽ chạy trên máy bạn. Server do agent khai báo chỉ chạy khi bạn chọn nó cho một task trong hộp thoại task; tool của cổng này không gắn MCP server vào task.
+- **Quyền của agent**: bật nhóm này là agent tự mở được quyền cho các task chạy sau đó, ví dụ cho chạy lệnh shell hoặc điều khiển Chrome.
+
+Vài điều giống nhau ở mọi nhóm:
+
+- Agent gọi task bằng số, còn project, người nhận, cụm, skill **bằng tên**, đúng như khi nhập Excel: người nhận là `Tôi`, `Cụm <tên cụm>` hoặc `<tên provider> · <model>`. Tên sai thì agent nhận lại lỗi nói rõ sai ở đâu và không có gì được tạo.
+- **API key và token không đi qua cổng này.** `create_provider` tạo provider chưa có key, `create_mcp_server` không nhận biến môi trường hay header, và không tool nào trả các giá trị đó về. Bạn tự điền chúng ở **Cài đặt**, mục Provider và MCP server.
+- Cổng này không xóa project, provider, cụm, skill, lịch hay MCP server, không sửa lịch và provider đã có, và không đổi trần token. Những việc đó vẫn do bạn làm trên giao diện.
+- Agent nối vào làm các việc đang bật mà không hỏi lại bạn. Mỗi việc làm thay đổi dữ liệu được ghi ở **Nhật ký** kèm tên agent, ví dụ “Agent ngoài (codex) cho chạy task #12” hay “Agent của phiên chat #3 tạo cụm agent "Dev-UAT"”.
 - Agent chạy task và cụm agent không được nối vào cổng này.
 
 ## Telegram
@@ -515,7 +541,7 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 - API chỉ nhận request tới localhost và từ origin localhost; request thay đổi dữ liệu phải có `Content-Type: application/json`. Địa chỉ A2A của các cụm (`/a2a/...`) chịu cùng giới hạn này.
 - Workbench không có đăng nhập, nên đừng đổi `-addr` sang địa chỉ mà máy khác truy cập được.
 - Kênh duy nhất nhận lệnh từ ngoài máy là bot Telegram, nếu bạn bật.
-- Cổng MCP (`/mcp`) chịu cùng giới hạn localhost như API và cũng không có đăng nhập: chương trình nào chạy trên máy bạn cũng nối vào được, và tạo, sửa, cho chạy, dừng được task. Cho task chạy là cho một agent sửa file trong project. Agent trong Chat đọc file và (nếu bật “dùng mọi tool”) đọc trang web, là nội dung có thể chứa chỉ dẫn gài sẵn; hãy xem Nhật ký nếu thấy task lạ.
+- Cổng MCP (`/mcp`) chịu cùng giới hạn localhost như API và cũng không có đăng nhập: chương trình nào chạy trên máy bạn cũng nối vào được, và làm được mọi việc thuộc các nhóm tool đang bật (mặc định: xem, quản lý task, cụm agent, skill, lịch, project; xem [Chọn agent được làm gì](#chọn-agent-được-làm-gì)). Cho task chạy là cho một agent sửa file trong project. Chỉ bật các nhóm tắt sẵn (duyệt và xóa task, provider, MCP server, quyền của agent) khi bạn thật sự cần. Agent trong Chat đọc file và (nếu bật “dùng mọi tool”) đọc trang web, là nội dung có thể chứa chỉ dẫn gài sẵn; hãy xem Nhật ký nếu thấy task lạ.
 - File đính kèm của các phiên chat nằm trong `data\chats\`, không mã hóa, và được gửi tới provider của phiên đó.
 - API key của provider, biến của MCP server và token của bot Telegram nằm trong file database, không mã hóa. Thư mục `data\` đã nằm trong `.gitignore`; đừng đưa nó vào nơi đồng bộ hoặc chia sẻ chung.
 
@@ -556,7 +582,7 @@ Test không gọi model thật:
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
-| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, cầu nối stdio ở `mcpbridge.go`) và phục vụ giao diện |
+| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
 
@@ -655,6 +681,7 @@ Các trường của `POST /tasks`:
 |---|---|---|
 | GET | `/a2a/crews/{id}/.well-known/agent-card.json` | Thẻ của cụm: tên, mô tả, địa chỉ nhận việc |
 | POST | `/mcp` | MCP server của workbench (Streamable HTTP): mỗi request một tin JSON-RPC 2.0, trả lời bằng JSON, không có luồng SSE. Hỗ trợ `initialize`, `ping`, `tools/list`, `tools/call`. Thêm `?from=chat-<id>` để nhật ký ghi là phiên chat đó gọi |
-| GET | `/api/mcp-info` | Cách nối agent ngoài vào MCP server: `{"name", "url", "command", "args", "tools"}` |
+| GET | `/api/mcp-info` | Cách nối agent ngoài vào MCP server và các nhóm tool: `{"name", "url", "command", "args", "tools", "groups"}`. `tools` là tên các tool đang bật; mỗi nhóm có `key`, `label`, `description`, `risky`, `enabled`, `tools` |
+| PUT | `/api/mcp-groups` | Đặt các nhóm tool đang bật: `{"groups": ["view", "task", …]}`. Các nhóm: `view`, `task`, `decide`, `crew`, `skill`, `schedule`, `project`, `provider`, `mcp`, `permission`. Trả về như `/api/mcp-info`. `PUT /api/settings` không đổi được lựa chọn này |
 | POST | `/a2a/crews/{id}` | JSON-RPC 2.0, chỉ có `message/send`; cần `Authorization: Bearer <token của lần chạy>`. Trả lời một lần khi cụm làm xong, không streaming |
 | POST | `/api/crew-runs/claude` | Nội bộ: tiến trình của một cụm chạy bằng Claude Code gọi để chạy một bước, `{"agent", "prompt"}`; cần token của lần chạy |
