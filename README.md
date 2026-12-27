@@ -454,20 +454,52 @@ Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy
 
 ### MCP server có sẵn cho MantisBT
 
-`workbench.exe` kèm sẵn một MCP server cho [MantisBT](https://www.mantisbt.org/): agent xem project và ticket, và khi bạn cho phép thì tạo ticket và thêm ghi chú. Không cần cài thêm gì. Nó gọi REST API của Mantis (bản 2.x) bằng API token của bạn, nên agent chỉ thấy và làm được những gì tài khoản đó được phép.
+Repo này kèm một MCP server cho [MantisBT](https://www.mantisbt.org/): agent xem project và ticket, và khi bạn cho phép thì tạo ticket và thêm ghi chú. Nó là một chương trình riêng, `bin\mantis-mcp.exe`, không cần workbench đang chạy, nên agent ngoài như Codex hay Claude Code cũng dùng được. Nó gọi REST API của Mantis (bản 2.x) bằng API token của bạn, nên agent chỉ thấy và làm được những gì tài khoản đó được phép.
 
-**Khai báo.** Trên Mantis, vào **My Account → API Tokens** và tạo một token. Rồi ở **Cài đặt** của workbench, mục MCP server, thêm một server loại “Lệnh trên máy”:
+**Cấu hình một lần.** Địa chỉ trang và token nằm trong một file dùng chung, mặc định là `C:\Users\<bạn>\.mantis-mcp\config.json` (ngoài mọi repo). Nơi nào cần dùng chỉ việc gọi lệnh, không phải chép token vào từng chỗ.
 
-| Ô | Điền |
-|---|---|
-| Tên | Ví dụ `mantis` |
-| Lệnh | Đường dẫn đầy đủ tới `workbench.exe`, ví dụ `D:\GITHUB\workbench\bin\workbench.exe` |
-| Tham số | `mantis-mcp` |
-| Biến môi trường | `MANTIS_URL=https://địa-chỉ-trang-mantis` và `MANTIS_TOKEN=<token vừa tạo>`, mỗi dòng một cặp |
+1. Trên Mantis, vào **My Account → API Tokens** và tạo một token.
+2. Chạy `.\bin\mantis-mcp.exe -init` để tạo file mẫu, rồi mở file và điền:
 
-Sau đó tick server này cho task hoặc phiên chat cần dùng. Token chỉ điền ở đây: đừng dán vào chat, và nó không đi qua dòng lệnh.
+   ```json
+   {
+     "url": "https://địa-chỉ-trang-mantis",
+     "token": "<token vừa tạo>"
+   }
+   ```
 
-**Mặc định chỉ xem.** Muốn agent tạo được ticket và thêm ghi chú, thêm dòng `MANTIS_WRITE=1` vào biến môi trường. Workbench cho agent dùng mọi tool của server đã tick, nên đây là khóa thật: không có dòng đó thì hai tool ghi không tồn tại. Nên khai báo hai server, ví dụ `mantis` (chỉ xem) để tick thoải mái và `mantis-ghi` (có `MANTIS_WRITE=1`) chỉ tick khi cần tạo ticket.
+3. Chạy `.\bin\mantis-mcp.exe -check`. Nó in ra tài khoản, quyền và số project xem được; token không bao giờ được in.
+
+File lưu token dạng chữ thường. Không muốn vậy thì thay dòng `token` bằng `"token_env": "TÊN_BIẾN"` và đặt token vào biến môi trường Windows có tên đó. Đừng dán token vào chat, và đừng để file này trong thư mục có git.
+
+**Khai báo ở nơi dùng.** Trong **Cài đặt** của workbench, mục MCP server, thêm một server loại “Lệnh trên máy”, rồi tick nó cho task hoặc phiên chat cần dùng:
+
+| Ô | Chỉ xem | Được tạo ticket |
+|---|---|---|
+| Tên | `mantis` | `mantis-ghi` |
+| Lệnh | Đường dẫn đầy đủ tới `mantis-mcp.exe` | Như bên trái |
+| Tham số | Để trống | `-write` |
+| Biến môi trường | Để trống | Để trống |
+
+Với agent ngoài cũng vậy: lệnh là `mantis-mcp.exe`, thêm tham số `-write` nếu cho tạo ticket. Ví dụ trong `config.toml` của Codex:
+
+```toml
+[mcp_servers.mantis]
+command = "D:\\GITHUB\\workbench\\bin\\mantis-mcp.exe"
+```
+
+**Mặc định chỉ xem.** Không có `-write` thì hai tool ghi không tồn tại. Workbench cho agent dùng mọi tool của server đã tick, nên đây là khóa thật; vì vậy nên khai báo hai server như bảng trên và chỉ tick `mantis-ghi` khi cần tạo ticket. Quyền ghi không đặt được trong file cấu hình.
+
+| Tham số | Biến môi trường | Ý nghĩa |
+|---|---|---|
+| `-config <file>` | `MANTIS_CONFIG` | Dùng file cấu hình khác thay cho file mặc định |
+| `-url <địa chỉ>` | `MANTIS_URL` | Địa chỉ trang Mantis; thắng giá trị trong file |
+| | `MANTIS_TOKEN` | API token; thắng giá trị trong file. Token không có tham số dòng lệnh |
+| `-write` | `MANTIS_WRITE=1` | Cho tạo ticket và thêm ghi chú |
+| `-init` | | Tạo file cấu hình mẫu rồi thoát; file đã có thì giữ nguyên |
+| `-check` | | Thử kết nối bằng cấu hình hiện tại rồi thoát |
+
+Lệnh `workbench.exe mantis-mcp` làm đúng những việc trên với cùng tham số và cùng file cấu hình, cho máy chỉ có `workbench.exe`.
 
 | Tool | Làm gì |
 |---|---|
@@ -477,14 +509,14 @@ Sau đó tick server này cho task hoặc phiên chat cần dùng. Token chỉ �
 | `list_issues` | Một trang ticket theo project và bộ lọc (`assigned`, `reported`, `monitored`, `unassigned`, hoặc id bộ lọc đã lưu) |
 | `search_issues` | Tìm ticket theo cụm chữ, không phân biệt hoa thường và dấu tiếng Việt |
 | `get_issue` | Toàn bộ một ticket: mô tả, trường tùy chỉnh, ghi chú, tên file đính kèm, ticket liên quan, link |
-| `create_issue` | Tạo ticket (chỉ khi có `MANTIS_WRITE=1`) |
-| `add_note` | Thêm ghi chú công khai hoặc riêng tư vào ticket (chỉ khi có `MANTIS_WRITE=1`) |
+| `create_issue` | Tạo ticket (chỉ khi có `-write`) |
+| `add_note` | Thêm ghi chú công khai hoặc riêng tư vào ticket (chỉ khi có `-write`) |
 
 - **Tìm theo chữ là đọc rồi lọc.** REST API của Mantis không tìm theo từ khóa, nên `search_issues` đọc lần lượt từng trang 50 ticket (mặc định 5 trang, nhiều nhất 20) và lọc ở máy bạn. Kết quả ghi rõ đã đọc bao nhiêu ticket và còn ticket chưa đọc hay không; thu hẹp bằng project hoặc bộ lọc thì nhanh và đủ hơn.
 - **Tạo ticket là việc người khác nhìn thấy**, và Mantis có thể gửi email cho người liên quan. Tool không xóa, không đổi trạng thái, không giao lại người xử lý và không tải file lên. Trường bắt buộc do trang Mantis của bạn quy định; Mantis từ chối thì lời báo của nó được trả nguyên cho agent.
 - Nội dung file đính kèm và lịch sử thay đổi của ticket không được trả về; mô tả và ghi chú quá dài bị cắt bớt, ticket nhiều hơn 60 ghi chú thì chỉ hiện 60 ghi chú mới nhất.
 - Nội dung ticket là dữ liệu của tổ chức bạn và được gửi tới model mà agent đang dùng. Hãy hỏi người phụ trách hệ thống trước khi nối, và ưu tiên token của tài khoản chỉ xem khi chỉ cần tra cứu.
-- Chạy tay để thử: đặt ba biến trên rồi chạy `workbench.exe mantis-mcp`; nó nói MCP qua stdin và stdout. Agent ngoài như Claude Code hay Codex cũng khai báo được nó theo cùng cách.
+- Cấu hình thiếu hoặc hỏng thì server vẫn chạy và mỗi lời gọi tool báo rõ thiếu gì, để agent nói lại được cho bạn.
 
 ## Cụm agent
 
@@ -697,7 +729,8 @@ Test không gọi model thật:
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
-| `internal/mantis` | MCP server (stdio) cho MantisBT, chạy bằng `workbench.exe mantis-mcp`: gọi REST API của Mantis, tool xem và tool ghi |
+| `internal/mantis` | MCP server (stdio) cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi, đọc file cấu hình dùng chung |
+| `cmd/mantis-mcp` | Chương trình riêng `mantis-mcp.exe` của MCP server cho MantisBT |
 | `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |

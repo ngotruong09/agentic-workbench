@@ -9,11 +9,13 @@ import (
 	"slices"
 )
 
-// Config là cấu hình của MCP server, đọc từ biến môi trường của tiến trình.
+// Config là cấu hình của MCP server, gộp từ tham số dòng lệnh, biến môi trường và file cấu hình (xem resolve).
 type Config struct {
-	URL   string // địa chỉ trang Mantis (MANTIS_URL)
-	Token string // API token (MANTIS_TOKEN)
-	Write bool   // cho phép tool làm thay đổi Mantis (MANTIS_WRITE); mặc định chỉ xem
+	URL   string // địa chỉ trang Mantis
+	Token string // API token
+	Write bool   // cho phép tool làm thay đổi Mantis; mặc định chỉ xem
+	// Problem khác nil: cấu hình thiếu hoặc hỏng. Server vẫn chạy và báo lời này ở mỗi lời gọi tool.
+	Problem error
 }
 
 // Các phiên bản giao thức MCP server này nói được; agent xin bản khác thì nhận bản mới nhất ở đây.
@@ -36,6 +38,9 @@ const maxLine = 8 << 20
 // người dùng thay vì thấy một server chết ngay lúc khởi động.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, cfg Config) error {
 	client, configErr := NewClient(cfg.URL, cfg.Token)
+	if cfg.Problem != nil {
+		configErr = cfg.Problem
+	}
 	lines := bufio.NewScanner(in)
 	lines.Buffer(make([]byte, 64<<10), maxLine)
 	for lines.Scan() {

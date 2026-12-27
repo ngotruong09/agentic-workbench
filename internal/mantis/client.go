@@ -38,14 +38,14 @@ type Client struct {
 func NewClient(rawURL, token string) (*Client, error) {
 	rawURL, token = strings.TrimSpace(rawURL), strings.TrimSpace(token)
 	if rawURL == "" {
-		return nil, errors.New("chưa có địa chỉ trang Mantis: hãy đặt biến MANTIS_URL, ví dụ https://mantis.example.com")
+		return nil, errors.New("chưa có địa chỉ trang Mantis: hãy điền url vào file cấu hình hoặc đặt biến MANTIS_URL, ví dụ https://mantis.example.com")
 	}
 	if token == "" {
-		return nil, errors.New("chưa có API token của Mantis: hãy đặt biến MANTIS_TOKEN (tạo token ở My Account → API Tokens trên Mantis)")
+		return nil, errors.New("chưa có API token của Mantis: hãy điền token vào file cấu hình hoặc đặt biến MANTIS_TOKEN (tạo token ở My Account → API Tokens trên Mantis)")
 	}
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-		return nil, errors.New("MANTIS_URL phải có dạng http(s)://máy-chủ[/đường-dẫn]")
+		return nil, errors.New("địa chỉ trang Mantis (url trong file cấu hình hoặc biến MANTIS_URL) phải có dạng http(s)://máy-chủ[/đường-dẫn]")
 	}
 	path := strings.TrimRight(u.Path, "/")
 	site, base := "", ""
@@ -82,7 +82,7 @@ func (e *APIError) Error() string {
 	hint := ""
 	switch e.Status {
 	case http.StatusUnauthorized, http.StatusForbidden:
-		hint = " Kiểm tra API token (biến MANTIS_TOKEN) và quyền của tài khoản đó trên Mantis."
+		hint = " Kiểm tra API token (trong file cấu hình hoặc biến MANTIS_TOKEN) và quyền của tài khoản đó trên Mantis."
 	case http.StatusServiceUnavailable:
 		hint = " REST API của trang Mantis này có thể đang bị tắt."
 	}
@@ -138,7 +138,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		if resp.StatusCode >= 300 && resp.StatusCode < 400 {
-			return nil, errors.New("Mantis chuyển hướng sang trang khác thay vì trả dữ liệu; kiểm tra lại MANTIS_URL")
+			return nil, errors.New("Mantis chuyển hướng sang trang khác thay vì trả dữ liệu; kiểm tra lại địa chỉ trang (url trong file cấu hình hoặc biến MANTIS_URL)")
 		}
 		msg := strings.TrimSpace(strings.TrimPrefix(resp.Status, fmt.Sprint(resp.StatusCode)))
 		if m, ok := data.(map[string]any); ok {
@@ -152,7 +152,7 @@ func (c *Client) call(ctx context.Context, method, path string, query url.Values
 		return nil, &APIError{Status: resp.StatusCode, Message: msg}
 	}
 	if data == nil && len(bytes.TrimSpace(raw)) > 0 {
-		return nil, errors.New("Mantis trả về thứ không phải JSON; kiểm tra lại MANTIS_URL")
+		return nil, errors.New("Mantis trả về thứ không phải JSON; kiểm tra lại địa chỉ trang (url trong file cấu hình hoặc biến MANTIS_URL)")
 	}
 	return data, nil
 }
