@@ -717,7 +717,6 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 Workbench ghi lại chi tiết những gì nó làm vào file chữ, để khi có lỗi thì bạn, hoặc một agent, lần lại được chuyện gì đã xảy ra.
 
 - **Nơi lưu.** Thư mục `logs\` cạnh file database (mặc định `data\logs\`), mỗi ngày một file `workbench-NĂM-THÁNG-NGÀY.log`. File quá 14 ngày tự bị xóa. **Cài đặt** có nút **Mở thư mục log**.
-- **Ghi bất đồng bộ.** Log dùng `log/slog` của Go; việc che bí mật và ghi file do một goroutine nền làm, nên không giữ chân agent hay API. Khi log dồn quá 8192 dòng chờ ghi, dòng mới bị bỏ và log có một dòng `WARN  [log] thiếu N dòng log`. Tắt workbench bình thường thì mọi dòng đều được ghi nốt; bị tắt ngang (crash, End task) thì các dòng cuối đang chờ có thể mất.
 - **Ghi những gì.** Workbench bật và tắt; mỗi lần chạy của task (bắt đầu, từng sự kiện của agent, kết thúc, thời gian, token, lỗi); từng bước của cụm agent; lịch tới giờ; lượt trả lời trong Chat; tin bot Telegram gửi đi và lệnh nhận về; từng lời gọi qua cổng MCP (ai gọi, tool nào, được hay lỗi); request thay đổi dữ liệu tới API; mọi dòng của Nhật ký; và lỗi nội bộ.
 - **Không ghi.** API key, token của bot, biến và header của MCP server được che thành `***` trước khi ghi. Nội dung file đính kèm, nội dung tin nhắn Telegram bạn gửi và tham số của lời gọi MCP không được ghi.
 - **Có trong log.** Đường dẫn trên máy, nội dung giao việc, lệnh agent chạy và phần đầu kết quả của lệnh. Hãy xem qua trước khi gửi file log cho người khác.
@@ -783,7 +782,7 @@ Test không gọi model thật:
 | `internal/mantis` | MCP server cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi |
 | `internal/redmine` | MCP server cho Redmine: gọi REST API của Redmine, tool xem và tool ghi |
 | `cmd/mantis-mcp`, `cmd/redmine-mcp` | Chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe` |
-| `internal/applog` | Log chi tiết ra file (`log/slog`, ghi bất đồng bộ): mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
+| `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
