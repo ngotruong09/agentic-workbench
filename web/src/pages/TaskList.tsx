@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type ImportResult, type Priority, type TaskPage, type TaskStatus } from "../api";
+import { api, type BulkDeleteResult, type ImportResult, type Priority, type TaskPage, type TaskStatus } from "../api";
+import { BulkDeleteBar, BulkDeleteReport, useSelection } from "../BulkDelete";
 import { ImportDialog } from "../ImportDialog";
 import { ErrorText, Icon, PRIORITY_LABELS, STATUS_LABELS, StatusPill, assigneeLabel, dueInfo, num, toggle, usePoll, useStored, when } from "../ui";
 
@@ -71,6 +72,9 @@ export default function TaskListPage() {
   const crews = usePoll(api.crews, 30000);
   const [importing, setImporting] = useState(false);
   const [imported, setImported] = useState<ImportResult | null>(null);
+  // Task đã tick được giữ khi lật trang hoặc đổi bộ lọc, nên có thể chọn ở nhiều trang rồi xóa một lần.
+  const selection = useSelection();
+  const [deleted, setDeleted] = useState<BulkDeleteResult | null>(null);
 
   const filters = filterQuery(view).toString();
   const wanted = `${filters}&page=${view.page}&pageSize=${view.pageSize}`;
@@ -100,6 +104,8 @@ export default function TaskListPage() {
   }
 
   const total = page?.total ?? 0;
+  const onPage = page?.tasks.map((t) => t.id) ?? [];
+  const picked = onPage.filter((id) => selection.ids.has(id)).length;
   const from = page && total > 0 ? (page.page - 1) * page.pageSize + 1 : 0;
   const to = page ? Math.min(page.page * page.pageSize, total) : 0;
 
@@ -224,11 +230,34 @@ export default function TaskListPage() {
         </p>
       )}
       <ErrorText>{result.error}</ErrorText>
+      <BulkDeleteReport result={deleted} onClose={() => setDeleted(null)} />
+      <BulkDeleteBar
+        ids={[...selection.ids]}
+        onClear={selection.clear}
+        onDone={(done) => {
+          setDeleted(done);
+          selection.clear();
+          void result.reload();
+        }}
+      />
 
       <div className="table-wrap">
         <table className="grid">
           <thead>
             <tr>
+              <th className="pick">
+                <input
+                  type="checkbox"
+                  checked={onPage.length > 0 && picked === onPage.length}
+                  ref={(el) => {
+                    if (el) el.indeterminate = picked > 0 && picked < onPage.length;
+                  }}
+                  disabled={onPage.length === 0}
+                  onChange={(e) => selection.set(onPage, e.target.checked)}
+                  aria-label="Chọn mọi task của trang này"
+                  title="Chọn hoặc bỏ chọn mọi task của trang này"
+                />
+              </th>
               {COLUMNS.map((c) => (
                 <th key={c.key} className={c.numeric ? "num" : undefined} aria-sort={view.sort === c.key ? (view.dir === "asc" ? "ascending" : "descending") : undefined}>
                   <button type="button" className="sort" onClick={() => sortBy(c.key)} title={`Sắp xếp theo ${c.title === "#" ? "số task" : c.title.toLowerCase()}`}>
@@ -244,6 +273,14 @@ export default function TaskListPage() {
               const due = dueInfo(t);
               return (
                 <tr key={t.id}>
+                  <td className="pick">
+                    <input
+                      type="checkbox"
+                      checked={selection.ids.has(t.id)}
+                      onChange={(e) => selection.set([t.id], e.target.checked)}
+                      aria-label={`Chọn task #${t.id} ${t.title}`}
+                    />
+                  </td>
                   <td className="muted">#{t.id}</td>
                   <td className="grid-title">
                     <a href={`#/list/${t.id}`}>{t.title}</a>
@@ -263,14 +300,14 @@ export default function TaskListPage() {
             })}
             {page && page.tasks.length === 0 && (
               <tr>
-                <td colSpan={COLUMNS.length} className="muted grid-empty">
+                <td colSpan={COLUMNS.length + 1} className="muted grid-empty">
                   {filtered ? "Không có task nào khớp bộ lọc." : "Chưa có task nào."}
                 </td>
               </tr>
             )}
             {!page && !result.error && (
               <tr>
-                <td colSpan={COLUMNS.length} className="muted grid-empty">
+                <td colSpan={COLUMNS.length + 1} className="muted grid-empty">
                   Đang tải…
                 </td>
               </tr>

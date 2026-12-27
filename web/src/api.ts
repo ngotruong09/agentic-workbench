@@ -49,6 +49,12 @@ export interface Task {
   updatedAt: string;
 }
 
+/** Kết quả xóa nhiều task một lần: task đã xóa, và task không xóa được kèm lý do. */
+export interface BulkDeleteResult {
+  deleted: number[];
+  failed: { id: number; title: string; reason: string }[];
+}
+
 /** Một trang của danh sách task đã lọc và sắp xếp. */
 export interface TaskPage {
   tasks: Task[];
@@ -525,6 +531,8 @@ export const api = {
   /** Mở thư mục của task bằng trình quản lý file của máy: thư mục dự án, hoặc worktree riêng mà task cũ còn giữ. */
   openTaskFolder: (id: number, worktree: boolean) => request<{ path: string }>("POST", `/api/tasks/${id}/open`, { worktree }),
   deleteTask: (id: number) => request<unknown>("DELETE", `/api/tasks/${id}`),
+  /** Xóa nhiều task một lần; task không xóa được thì để nguyên và được báo lại. */
+  deleteTasks: (ids: number[]) => request<BulkDeleteResult>("POST", "/api/tasks/delete", { ids }),
   runTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/run`),
   cancelTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/cancel`),
   acceptTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/accept`),

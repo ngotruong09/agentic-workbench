@@ -198,6 +198,15 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 - Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ.
 - Dừng agent đang chạy, nhận kết quả, bỏ task, duyệt plan và trả lời câu hỏi của agent thì làm trong trang của task.
 
+**Tìm trong từng cột.** Dưới tên mỗi cột có ô **Tìm trong cột**, chỉ lọc các thẻ của cột đó. Ô này dò trong số task, tiêu đề, nội dung giao việc, người nhận, project, trạng thái, độ ưu tiên và skill; gõ nhiều từ thì thẻ phải có đủ các từ đó. Không phân biệt hoa thường và dấu: gõ `nghien cuu` vẫn ra “Nghiên cứu”. Khi đang lọc, số ở góc cột hiện dạng `3 / 11`. Chữ đã gõ được giữ khi bạn mở một task rồi quay lại.
+
+**Chọn nhiều task và xóa một lần.** Mỗi thẻ có một ô tick ở góc trên phải; ô tick cạnh ô tìm của cột chọn mọi thẻ đang hiện trong cột đó (sau khi lọc). Khi có task được chọn, phía trên bảng hiện thanh **Đã chọn N task** với nút **Xóa N task** (bấm thêm một lần để xác nhận) và **Bỏ chọn**.
+
+- Quy tắc xóa giống xóa từng task ở trang chi tiết: không xóa được task đang chạy hoặc trong hàng chờ, task đã từng chạy, và task đang có task khác chờ nó xong.
+- Task xóa được thì bị xóa; task không xóa được thì ở lại và được liệt kê kèm lý do. Hai task chờ nhau mà cùng được chọn thì xóa được cả hai.
+- Thẻ đã tick mà bị bộ lọc ẩn đi vẫn được tính là đã chọn.
+- Trang Danh sách cũng có cột tick để chọn nhiều và xóa; task đã tick được giữ khi lật trang.
+
 **Trang Danh sách.** Cùng các task đó ở dạng lưới, hợp cho việc tra cứu và làm báo cáo.
 
 - Lọc theo từ khóa (tiêu đề, nội dung, `#số`), trạng thái (chọn nhiều), project, người nhận (kể cả từng provider, từng cụm), độ ưu tiên, khoảng ngày tạo và khoảng hạn chót. Lọc theo hạn chót thì task không có hạn bị loại.
@@ -582,6 +591,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET | `/tasks/{id}` | Task, bình luận và các lần chạy |
 | PATCH | `/tasks/{id}` | Sửa các trường như POST; trường không gửi thì giữ nguyên. `"status"` chỉ cho task không giao cho agent; `"run": true` để giao luôn cho agent |
 | DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |
+| POST | `/tasks/delete` | Xóa nhiều task một lần: `{"ids": [..]}`, tối đa 500. Trả `{"deleted": [id], "failed": [{"id", "title", "reason"}]}`; task không xóa được thì để nguyên |
 | POST | `/tasks/{id}/run`, `/cancel`, `/accept`, `/discard` | |
 | POST | `/tasks/{id}/approve-plan` | Duyệt plan và cho agent làm; lỗi nếu không có plan nào đang chờ |
 | POST | `/tasks/{id}/comments` | `{"body", "run"}` |

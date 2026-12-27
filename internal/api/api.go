@@ -93,6 +93,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	mux.HandleFunc("GET /api/tasks/export", s.exportTasks)
 	mux.HandleFunc("GET /api/tasks/import-template", s.importTemplate)
 	route("POST /api/tasks/import", s.importTasks)
+	route("POST /api/tasks/delete", s.deleteTasks)
 	route("POST /api/tasks", s.createTask)
 	route("GET /api/tasks/{id}", s.getTask)
 	route("PATCH /api/tasks/{id}", s.updateTask)

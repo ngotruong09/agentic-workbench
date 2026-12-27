@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -519,6 +520,79 @@ func (s *server) deleteTask(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return map[string]bool{"ok": true}, s.engine.Delete(r.Context(), id)
+}
+
+// maxBulkDelete là số task tối đa xóa trong một lần gọi.
+const maxBulkDelete = 500
+
+// deleteFailure là một task không xóa được trong lần xóa nhiều task, kèm lý do để báo cho người dùng.
+type deleteFailure struct {
+	ID     int64  `json:"id"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
+// deleteTasks xóa nhiều task một lần, theo đúng quy tắc của xóa từng task. Task nào không xóa được thì để nguyên và
+// được báo lại kèm lý do; các task còn lại vẫn được xóa.
+func (s *server) deleteTasks(r *http.Request) (any, error) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	seen := map[int64]bool{}
+	ids := []int64{}
+	for _, id := range req.IDs {
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	switch {
+	case len(ids) == 0:
+		return nil, badRequest("Chưa chọn task nào để xóa.")
+	case len(ids) > maxBulkDelete:
+		return nil, badRequest(fmt.Sprintf("Mỗi lần chỉ xóa được tối đa %d task.", maxBulkDelete))
+	}
+	ctx := r.Context()
+	deleted := []int64{}
+	failures := map[int64]deleteFailure{}
+	// Xóa nhiều vòng: task đang được task khác chờ chỉ xóa được sau khi task chờ nó đã bị xóa, mà cả hai có thể cùng
+	// nằm trong danh sách. Lặp tới khi một vòng không xóa thêm được task nào.
+	for pending := ids; len(pending) > 0; {
+		var next []int64
+		for _, id := range pending {
+			task, err := s.store.GetTask(ctx, id)
+			if err == nil {
+				err = s.engine.Delete(ctx, id)
+			}
+			var refused engine.Error
+			switch {
+			case err == nil:
+				deleted = append(deleted, id)
+				delete(failures, id)
+			case errors.Is(err, store.ErrNotFound):
+				failures[id] = deleteFailure{ID: id, Reason: "Task không còn tồn tại."}
+			case errors.As(err, &refused):
+				failures[id] = deleteFailure{ID: id, Title: task.Title, Reason: string(refused)}
+				next = append(next, id)
+			default:
+				return nil, err
+			}
+		}
+		if len(next) == len(pending) {
+			break // không xóa thêm được gì
+		}
+		pending = next
+	}
+	failed := []deleteFailure{}
+	for _, id := range ids {
+		if f, ok := failures[id]; ok {
+			failed = append(failed, f)
+		}
+	}
+	return map[string]any{"deleted": deleted, "failed": failed}, nil
 }
 
 func (s *server) taskDetail(ctx context.Context, id int64) (any, error) {

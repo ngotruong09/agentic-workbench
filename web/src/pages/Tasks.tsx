@@ -1,7 +1,23 @@
 import { useEffect, useState } from "react";
-import { api, type ManualStatus, type Task, type TaskStatus } from "../api";
+import { api, type BulkDeleteResult, type ManualStatus, type Task, type TaskStatus } from "../api";
+import { BulkDeleteBar, BulkDeleteReport, fold, useSelection } from "../BulkDelete";
 import { TaskDialog } from "../TaskDialog";
-import { Avatar, ErrorText, Icon, PRIORITY_LABELS, StatusPill, assigneeLabel, automated, dueInfo, message, num, usePoll, useStored, when } from "../ui";
+import {
+  Avatar,
+  ErrorText,
+  Icon,
+  PRIORITY_LABELS,
+  STATUS_LABELS,
+  StatusPill,
+  assigneeLabel,
+  automated,
+  dueInfo,
+  message,
+  num,
+  usePoll,
+  useStored,
+  when,
+} from "../ui";
 
 type ColumnKey = "todo" | "doing" | "review" | "done";
 
@@ -68,6 +84,22 @@ function dropAction(task: Task, column: ColumnKey): Drop {
 }
 
 const NO_FILTER = { q: "", project: 0, who: "all", priority: "all", discarded: false };
+const NO_COLUMN_SEARCH: Record<ColumnKey, string> = { todo: "", doing: "", review: "", done: "" };
+
+/** Mọi chữ của một thẻ task mà ô tìm trong cột dò tới, đã bỏ dấu và viết thường. */
+function searchText(t: Task) {
+  return fold(`#${t.id} ${t.title} ${t.prompt} ${assigneeLabel(t)} ${t.projectName} ${STATUS_LABELS[t.status]} ${PRIORITY_LABELS[t.priority]} ${t.skills.join(" ")}`);
+}
+
+/** Lọc task theo chữ gõ ở ô tìm của cột: mọi từ đã gõ đều phải có trong thẻ, không phân biệt dấu và hoa thường. */
+function searchIn(list: Task[], query: string) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return list;
+  return list.filter((t) => {
+    const text = searchText(t);
+    return words.every((w) => text.includes(w));
+  });
+}
 
 export default function TasksPage() {
   const tasks = usePoll(api.tasks, 2500);
@@ -82,6 +114,9 @@ export default function TasksPage() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [doneShown, setDoneShown] = useState(DONE_PAGE);
+  const [columnSearch, setColumnSearch] = useStored("workbench.taskColumnSearch", NO_COLUMN_SEARCH);
+  const selection = useSelection();
+  const [deleted, setDeleted] = useState<BulkDeleteResult | null>(null);
 
   useEffect(() => {
     if (!notice) return;
@@ -100,6 +135,8 @@ export default function TasksPage() {
     return true;
   });
   const filtered = JSON.stringify({ ...filter, discarded: false }) !== JSON.stringify(NO_FILTER);
+  // Task đã tick vẫn được tính dù đang bị bộ lọc ẩn đi; task không còn tồn tại thì tự rời danh sách chọn.
+  const chosen = all.filter((t) => selection.ids.has(t.id)).map((t) => t.id);
 
   function cards(column: ColumnKey) {
     const list = visible.filter((t) => columnOf(t) === column);
@@ -206,6 +243,16 @@ export default function TasksPage() {
       </div>
 
       <ErrorText>{tasks.error || error}</ErrorText>
+      <BulkDeleteReport result={deleted} onClose={() => setDeleted(null)} />
+      <BulkDeleteBar
+        ids={chosen}
+        onClear={selection.clear}
+        onDone={(result) => {
+          setDeleted(result);
+          selection.clear();
+          void tasks.reload();
+        }}
+      />
       <p className="muted small" role="status">
         {notice ||
           (tasks.data === null && !tasks.error
@@ -217,8 +264,11 @@ export default function TasksPage() {
 
       <div className="board">
         {COLUMNS.map((col) => {
-          const list = cards(col.key);
+          const inColumn = cards(col.key);
+          const query = columnSearch[col.key] ?? "";
+          const list = searchIn(inColumn, query);
           const shown = col.key === "done" ? list.slice(0, doneShown) : list;
+          const picked = shown.filter((t) => selection.ids.has(t.id)).length;
           return (
             <section
               key={col.key}
@@ -241,19 +291,59 @@ export default function TasksPage() {
                 <span className="col-dot" aria-hidden="true" />
                 {col.title}
                 <span className="count">
-                  {list.length}
+                  {list.length < inColumn.length ? `${list.length} / ${inColumn.length}` : inColumn.length}
                   <span className="sr-only"> task</span>
                 </span>
               </h2>
+              <div className="col-tools">
+                <input
+                  type="search"
+                  className="col-search"
+                  value={query}
+                  onChange={(e) => setColumnSearch({ ...columnSearch, [col.key]: e.target.value })}
+                  placeholder="Tìm trong cột"
+                  aria-label={`Tìm trong cột ${col.title}`}
+                  title="Tìm theo số task, tiêu đề, nội dung, người nhận, project. Gõ không dấu cũng được."
+                />
+                <label className="col-all" title="Chọn hoặc bỏ chọn mọi task đang hiện trong cột này">
+                  <input
+                    type="checkbox"
+                    checked={shown.length > 0 && picked === shown.length}
+                    ref={(el) => {
+                      if (el) el.indeterminate = picked > 0 && picked < shown.length;
+                    }}
+                    disabled={shown.length === 0}
+                    onChange={(e) =>
+                      selection.set(
+                        shown.map((t) => t.id),
+                        e.target.checked,
+                      )
+                    }
+                  />
+                  <span className="sr-only">Chọn mọi task đang hiện trong cột {col.title}</span>
+                </label>
+              </div>
               <ul className="list">
                 {shown.map((task) => (
                   <li key={task.id}>
-                    <TaskCard task={task} onDragStart={() => setDragging(task)} onDragEnd={() => (setDragging(null), setOver(null))} />
+                    <TaskCard
+                      task={task}
+                      selected={selection.ids.has(task.id)}
+                      onSelect={(on) => selection.set([task.id], on)}
+                      onDragStart={() => setDragging(task)}
+                      onDragEnd={() => (setDragging(null), setOver(null))}
+                    />
                   </li>
                 ))}
               </ul>
               {list.length === 0 && (
-                <p className="col-empty">{all.length > 0 && visible.length === 0 ? "Không có task khớp bộ lọc." : "Chưa có task nào ở đây."}</p>
+                <p className="col-empty">
+                  {inColumn.length > 0
+                    ? "Không có task khớp chữ đang tìm trong cột này."
+                    : all.length > 0 && visible.length === 0
+                      ? "Không có task khớp bộ lọc."
+                      : "Chưa có task nào ở đây."}
+                </p>
               )}
               {shown.length < list.length && (
                 <button type="button" className="ghost" onClick={() => setDoneShown(doneShown + 50)}>
@@ -282,7 +372,25 @@ export default function TasksPage() {
   );
 }
 
-function TaskCard(props: { task: Task; onDragStart: () => void; onDragEnd: () => void }) {
+function TaskCard(props: { task: Task; selected: boolean; onSelect: (on: boolean) => void; onDragStart: () => void; onDragEnd: () => void }) {
+  const { task } = props;
+  return (
+    <div className={props.selected ? "tcard-box tcard-selected" : "tcard-box"}>
+      {/* Ô tick nằm ngoài đường dẫn của thẻ, để bấm chọn không mở trang chi tiết. */}
+      <input
+        type="checkbox"
+        className="tcard-check"
+        checked={props.selected}
+        onChange={(e) => props.onSelect(e.target.checked)}
+        aria-label={`Chọn task #${task.id} ${task.title}`}
+        title="Chọn task này"
+      />
+      <TaskCardLink task={task} onDragStart={props.onDragStart} onDragEnd={props.onDragEnd} />
+    </div>
+  );
+}
+
+function TaskCardLink(props: { task: Task; onDragStart: () => void; onDragEnd: () => void }) {
   const { task } = props;
   const due = dueInfo(task);
   // Cột đã nói lên trạng thái; chỉ hiện nhãn khi nó cho biết thêm điều gì.

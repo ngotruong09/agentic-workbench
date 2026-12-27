@@ -532,3 +532,60 @@ func TestSPAFallback(t *testing.T) {
 		t.Errorf("chưa build giao diện: muốn 503, nhận %d", resp.StatusCode)
 	}
 }
+
+// Xóa nhiều task một lần: task xóa được thì xóa (kể cả cặp task chờ nhau cùng nằm trong danh sách), task không xóa được
+// thì để nguyên và được báo lại kèm lý do.
+func TestDeleteManyTasks(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	create := func(body map[string]any) store.Task {
+		t.Helper()
+		var task store.Task
+		if code := e.call("POST", "/api/tasks", body, &task); code != http.StatusCreated {
+			t.Fatalf("tạo task %v: HTTP %d", body["title"], code)
+		}
+		return task
+	}
+	first := create(map[string]any{"title": "Việc trước"})
+	second := create(map[string]any{"title": "Việc sau", "dependsOn": []int64{first.ID}})
+	keep := create(map[string]any{"title": "Giữ lại"})
+	ran := create(map[string]any{"title": "Đã chạy", "assignee": "agent", "projectId": projectID, "providerId": providerID, "status": "doing"})
+	e.waitStatus(ran.ID, store.StatusReview)
+
+	var bad struct{ Error string }
+	if code := e.call("POST", "/api/tasks/delete", map[string]any{"ids": []int64{}}, &bad); code != http.StatusBadRequest || bad.Error == "" {
+		t.Fatalf("danh sách rỗng: HTTP %d %q", code, bad.Error)
+	}
+
+	var out struct {
+		Deleted []int64         `json:"deleted"`
+		Failed  []deleteFailure `json:"failed"`
+	}
+	// "Việc trước" đứng trước task đang chờ nó, lại bị lặp lại; 99999 không tồn tại.
+	ids := []int64{first.ID, second.ID, ran.ID, 99999, first.ID}
+	if code := e.call("POST", "/api/tasks/delete", map[string]any{"ids": ids}, &out); code != http.StatusOK {
+		t.Fatalf("xóa nhiều: HTTP %d", code)
+	}
+	if len(out.Deleted) != 2 || out.Deleted[0] != second.ID || out.Deleted[1] != first.ID {
+		t.Fatalf("phải xóa được cả hai task chờ nhau: %v", out.Deleted)
+	}
+	if len(out.Failed) != 2 || out.Failed[0].ID != ran.ID || out.Failed[0].Title != "Đã chạy" || !strings.Contains(out.Failed[0].Reason, "đã có lần chạy") ||
+		out.Failed[1].ID != 99999 || !strings.Contains(out.Failed[1].Reason, "không còn tồn tại") {
+		t.Fatalf("task không xóa được: %+v", out.Failed)
+	}
+	for id, want := range map[int64]int{first.ID: http.StatusNotFound, second.ID: http.StatusNotFound, ran.ID: http.StatusOK, keep.ID: http.StatusOK} {
+		if code := e.call("GET", "/api/tasks/"+itoa(id), nil, nil); code != want {
+			t.Errorf("task #%d sau khi xóa nhiều: HTTP %d, muốn %d", id, code, want)
+		}
+	}
+	activity, _ := e.st.ListActivity(context.Background(), 10)
+	logged := 0
+	for _, a := range activity {
+		if strings.HasPrefix(a.Message, "Xóa task #") {
+			logged++
+		}
+	}
+	if logged != 2 {
+		t.Errorf("mỗi task bị xóa phải có một dòng nhật ký: %d", logged)
+	}
+}
