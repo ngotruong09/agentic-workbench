@@ -100,6 +100,16 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/tasks/{id}/open", s.openTask)
 	route("POST /api/tasks/{id}/discard", s.discardTask)
 
+	route("GET /api/chats", s.listChats)
+	route("POST /api/chats", s.createChat)
+	route("GET /api/chats/{id}", s.getChat)
+	route("PATCH /api/chats/{id}", s.updateChat)
+	route("DELETE /api/chats/{id}", s.deleteChat)
+	route("POST /api/chats/{id}/messages", s.sendChatMessage)
+	route("POST /api/chats/{id}/stop", s.stopChat)
+	route("POST /api/chats/{id}/tasks", s.createChatTasks)
+	mux.HandleFunc("GET /api/chats/{id}/files/{name}", s.chatFile)
+
 	route("GET /api/runs/{id}/events", s.runEvents)
 	mux.HandleFunc("GET /api/runs/{id}/stream", s.streamRun)
 

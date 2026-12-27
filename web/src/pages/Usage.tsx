@@ -68,14 +68,18 @@ export default function UsagePage() {
           <UsageTable caption="Theo ngày" first="Ngày" rows={u.byDay} cell={(g) => g.day} total={u.total} />
           <UsageTable caption="Theo model" first="Provider · model" rows={u.byModel} cell={(g) => `${g.provider} · ${g.model}`} />
           <UsageTable
-            caption="Theo task (30 task dùng nhiều nhất)"
+            caption="Theo task và phiên chat (30 mục dùng nhiều nhất)"
             first="Task"
             rows={u.byTask}
-            cell={(g) => (
-              <a href={`#/usage/${g.taskId}`}>
-                #{g.taskId} {g.title}
-              </a>
-            )}
+            cell={(g) =>
+              g.chatId ? (
+                <a href={`#/chat/${g.chatId}`}>Chat: {g.title || `phiên #${g.chatId}`}</a>
+              ) : (
+                <a href={`#/usage/${g.taskId}`}>
+                  #{g.taskId} {g.title}
+                </a>
+              )
+            }
           />
         </>
       )}

@@ -140,6 +140,22 @@ func TestOpenAIRunsToolLoopAndResumes(t *testing.T) {
 	}
 }
 
+// Phiên chat thay lời dặn hệ thống mặc định ("agent làm việc một mình, không hỏi được") bằng lời dặn của phiên.
+func TestOpenAIUsesSessionSystemPrompt(t *testing.T) {
+	llm := &fakeLLM{t: t, responses: []string{textResp("Chào bạn.")}}
+	srv := httptest.NewServer(http.HandlerFunc(llm.handler))
+	defer srv.Close()
+	req := Request{Workdir: t.TempDir(), Prompt: "xin chào", Model: "m1", BaseURL: srv.URL + "/v1", System: "Bạn đang trò chuyện.", ReadOnly: true}
+	res, err := OpenAI{}.Run(context.Background(), req, &recSink{})
+	if err != nil || res.Text != "Chào bạn." {
+		t.Fatalf("Run: %q, %v", res.Text, err)
+	}
+	first := llm.requests[0].Messages
+	if len(first) != 2 || first[0].Role != "system" || first[0].Content != "Bạn đang trò chuyện." || first[1].Content != "xin chào" {
+		t.Fatalf("tin nhắn gửi đi: %+v", first)
+	}
+}
+
 func TestOpenAIStopsAtMaxTurnsAndKeepsSession(t *testing.T) {
 	llm := &fakeLLM{t: t, responses: []string{
 		toolCallResp("list_files", `{}`), toolCallResp("list_files", `{}`), toolCallResp("list_files", `{}`),

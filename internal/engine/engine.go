@@ -55,9 +55,11 @@ type Engine struct {
 	causes map[int64]string                  // lý do xếp hàng của task, dùng khi tạo lần chạy
 	direct map[int64]int64                   // project đang có task chạy ngay trong thư mục của nó → task đó
 	paused string
-	a2aURL string                // địa chỉ gốc các cụm trên server này; rỗng = cụm không gọi được nhau
-	llmURL string                // nơi tiến trình của cụm gọi về để chạy một bước bằng Claude Code
-	scopes map[string]*callScope // token của cụm đang chạy → quyền giao việc của nó
+	a2aURL string                            // địa chỉ gốc các cụm trên server này; rỗng = cụm không gọi được nhau
+	llmURL string                            // nơi tiến trình của cụm gọi về để chạy một bước bằng Claude Code
+	scopes map[string]*callScope             // token của cụm đang chạy → quyền giao việc của nó
+	chats  map[int64]context.CancelCauseFunc // phiên chat đang có agent trả lời → hàm dừng lượt đó
+	root   context.Context                   // context của Start: lượt chat sống theo nó chứ không theo request HTTP
 
 	skills *skills.Library             // thư viện skill, nằm cạnh database
 	open   func(path string) error     // mở một thư mục bằng trình quản lý file của máy
@@ -78,6 +80,7 @@ func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*En
 		causes: map[int64]string{},
 		direct: map[int64]int64{},
 		scopes: map[string]*callScope{},
+		chats:  map[int64]context.CancelCauseFunc{},
 		skills: &skills.Library{Dir: filepath.Join(abs, "skills")},
 		open:   openFolder,
 	}, nil
@@ -92,6 +95,12 @@ func (e *Engine) Start(ctx context.Context) error {
 	if n > 0 {
 		e.log(ctx, "run.interrupted", nil, fmt.Sprintf("%d task đang chạy dở khi workbench bị tắt đã được đánh dấu lỗi.", n))
 	}
+	if err := e.st.FailInterruptedChats(ctx, errChatShutdown.Error()); err != nil {
+		return err
+	}
+	e.mu.Lock()
+	e.root = ctx
+	e.mu.Unlock()
 	e.skipMissedSchedules(ctx)
 	e.wg.Add(1)
 	go func() {

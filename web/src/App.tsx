@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Icon, Meter, num, usePoll, type IconName } from "./ui";
 import ActivityPage from "./pages/Activity";
+import ChatPage from "./pages/Chat";
 import CrewsPage from "./pages/Crews";
 import GanttPage from "./pages/Gantt";
 import SchedulesPage from "./pages/Schedules";
@@ -26,6 +27,13 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     icon: "table",
     title: "Danh sách task",
     desc: "Mọi task dạng lưới: lọc theo nhiều tiêu chí, sắp xếp theo cột, lật trang và xuất báo cáo Excel.",
+  },
+  {
+    path: "/chat",
+    label: "Chat",
+    icon: "chat",
+    title: "Chat với agent",
+    desc: "Trao đổi với agent để làm rõ công việc, rồi chốt thành danh sách task.",
   },
   {
     path: "/gantt",
@@ -96,10 +104,13 @@ export default function App() {
   // Trang chi tiết task nằm dưới trang đã mở nó (#/tasks/12, #/list/12, #/gantt/12, …), để nút quay về trả đúng chỗ.
   const taskId = route.match(/^\/(?:tasks|list|gantt|usage|activity)\/(\d+)$/)?.[1];
   const current = NAV.find((item) => item.path === section) ?? NAV[0];
+  // #/chat là phiên mới, #/chat/7 là phiên số 7.
+  const chat = current.path === "/chat";
+  const chatId = chat ? route.match(/^\/chat\/(\d+)$/)?.[1] : undefined;
   const s = status.data;
-  // Bảng task vừa khít chiều cao màn hình (từng cột tự cuộn); bảng, Gantt và danh sách task dùng hết chiều ngang.
-  const board = !taskId && current.path === "/tasks";
-  const wide = !taskId && ["/tasks", "/gantt", "/list"].includes(current.path);
+  // Bảng task và màn hình chat vừa khít chiều cao màn hình (bên trong tự cuộn); bảng, chat, Gantt và danh sách task dùng hết chiều ngang.
+  const fit = !taskId && (current.path === "/tasks" || chat);
+  const wide = !taskId && ["/tasks", "/chat", "/gantt", "/list"].includes(current.path);
 
   return (
     <div className="shell">
@@ -145,18 +156,24 @@ export default function App() {
           </div>
         )}
       </aside>
-      <main className={`main${wide ? " main-wide" : ""}${board ? " main-fit" : ""}`}>
+      <main className={`main${wide ? " main-wide" : ""}${fit ? " main-fit" : ""}`}>
         <div className="main-inner">
           {status.error && <p className="banner banner-error">{status.error}</p>}
           {s?.paused && <p className="banner banner-warn">{s.paused}</p>}
-          {!taskId && (
-            <header className="page-head">
-              <h1>{current.title}</h1>
-              <p>{current.desc}</p>
-            </header>
+          {chat ? (
+            <h1 className="sr-only">{current.title}</h1>
+          ) : (
+            !taskId && (
+              <header className="page-head">
+                <h1>{current.title}</h1>
+                <p>{current.desc}</p>
+              </header>
+            )
           )}
           {taskId ? (
             <TaskDetailPage key={taskId} id={Number(taskId)} from={current.path} fromTitle={current.title} />
+          ) : chat ? (
+            <ChatPage id={chatId ? Number(chatId) : null} />
           ) : current.path === "/list" ? (
             <TaskListPage />
           ) : current.path === "/gantt" ? (

@@ -15,6 +15,7 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 **Dùng hằng ngày**
 
 - [Bảng task](#bảng-task)
+- [Chat với agent](#chat-với-agent)
 - [Agent làm việc ở đâu](#agent-làm-việc-ở-đâu)
 - [Phiên làm việc và lịch sử](#phiên-làm-việc-và-lịch-sử)
 - [Điều khiển việc chạy](#điều-khiển-việc-chạy)
@@ -118,6 +119,8 @@ Task, project, cụm agent và cấu hình đều nằm trong thư mục `data`,
 
 Tắt workbench, chép đè file `workbench.exe` mới (cách A) hoặc `git pull` rồi chạy lại `.\run.ps1` (cách B). Thư mục `data` được giữ nguyên.
 
+Bản mới có thể nâng cấp `data\workbench.db` ở lần chạy đầu. Sau đó bản workbench cũ không mở được database này nữa, nên nếu định quay lại bản cũ thì chép thư mục `data` ra một chỗ trước khi cập nhật.
+
 Nếu trang Cụm agent báo môi trường cần cập nhật thì bấm **Cài môi trường** lần nữa. Điều này xảy ra khi bản mới dùng thư viện Python khác bản cũ.
 
 ### Lỗi thường gặp
@@ -150,11 +153,12 @@ Thêm sau `.\workbench.exe` hoặc `.\run.ps1`, hoặc đặt bằng biến môi
 |---|---|
 | **Task** | Bảng bốn cột (Cần làm, Đang làm, Chờ duyệt, Xong); tạo task, giao cho bạn, cho agent hoặc cho cụm agent; xem log, thay đổi và trả lời của agent; bình luận để agent làm tiếp |
 | **Danh sách** | Mọi task dạng lưới có phân trang: lọc, sắp xếp theo cột, xuất báo cáo Excel, nhập nhiều task từ file Excel |
+| **Chat** | Trò chuyện với agent, đính kèm file và ảnh làm ngữ cảnh, rồi chốt cuộc trò chuyện thành danh sách task |
 | **Gantt** | Các task theo thời gian: kế hoạch, lần agent chạy thực tế, mũi tên phụ thuộc |
 | **Cụm agent** | Dựng nhóm agent làm việc nối tiếp (CrewAI); các cụm giao việc cho nhau qua A2A |
 | **Skill** | Thư viện skill của workbench: tạo, sửa, xóa, nhập từ `~/.claude/skills` |
 | **Lịch** | Tạo task định kỳ theo biểu thức cron |
-| **Mức dùng** | Token theo ngày, theo model, theo task |
+| **Mức dùng** | Token theo ngày, theo model, theo task và phiên chat |
 | **Nhật ký** | 300 sự kiện gần nhất |
 | **Cài đặt** | Project, provider, MCP server, trần token, quyền của agent, bot Telegram |
 
@@ -214,6 +218,32 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết 
 - Khi agent đã bắt đầu làm, hoặc task đã đóng, không đổi được nội dung, người nhận, model và project. Agent nối tiếp phiên cũ nên không đọc lại đề bài; muốn đổi yêu cầu thì viết bình luận.
 - Đổi người nhận đưa task về `Cần làm`.
 - Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
+
+## Chat với agent
+
+Trang **Chat** dùng để trao đổi với agent trước khi giao việc: làm rõ yêu cầu, đưa tài liệu, rồi để agent soạn danh sách task cho bạn duyệt.
+
+**Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
+
+**Agent trong phiên chat chỉ đọc.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
+
+**Đính kèm.** Bấm **Đính kèm**, kéo thả file vào ô nhập, hoặc dán ảnh. Mỗi tin nhắn tối đa 10 file, mỗi file tối đa 10 MB.
+
+- Claude Code nhận file chữ, ảnh, PDF và Excel.
+- Provider chuẩn OpenAI chỉ nhận file chữ và Excel, mỗi file tối đa 200 KB chữ.
+- File Excel phải không mã hóa, giống như ở Nhập Excel.
+- File nằm trong `data\chats\<số phiên>\` và bị xóa cùng phiên. Nội dung tin nhắn và file được gửi tới provider của phiên, nên đừng đính kèm mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
+
+**Chốt thành task.**
+
+1. Khi đã trao đổi xong, bấm **Chốt danh sách task**. Agent tổng hợp cuộc trò chuyện thành một bảng task: tiêu đề, nội dung giao việc, người nhận, project, độ ưu tiên, giờ bắt đầu, hạn chót, skill.
+2. Workbench kiểm tra từng task theo đúng quy tắc của Nhập Excel và ghi lỗi ngay trên dòng. Muốn sửa thì nhắn agent rồi chốt lại; bảng mới nhất nằm ở cuối.
+3. Bỏ tick những task chưa muốn tạo, rồi bấm **Tạo N task**. Chưa bấm thì chưa có task nào được tạo.
+4. Task vào cột **Cần làm** và chưa chạy; khung chat ghi lại số của từng task kèm đường dẫn. Task giao cho agent hoặc cụm agent có giờ bắt đầu thì tới giờ tự chạy.
+
+Mỗi task trong một bảng chỉ tạo được một lần. Một bảng tối đa 100 task. File đính kèm trong phiên chat không tự đi theo task: điều gì task cần biết thì phải nằm trong nội dung giao việc.
+
+**Token.** Chat chạy ngay, không xếp vào hàng chờ của task. Token của chat tính vào trần token mỗi ngày và hiện ở **Mức dùng**; chạm trần thì lượt trả lời đang chạy bị dừng và không gửi thêm được cho tới ngày hôm sau hoặc tới khi nâng trần.
 
 ## Agent làm việc ở đâu
 
@@ -277,7 +307,7 @@ Trần tính trên **token mới**: token vào không lấy từ cache cộng to
 
 | Giới hạn | Mặc định | Khi chạm |
 |---|---|---|
-| Trần token mỗi ngày | 5.000.000 | Agent đang chạy bị dừng, hàng chờ tạm nghỉ tới ngày hôm sau hoặc tới khi nâng trần |
+| Trần token mỗi ngày | 5.000.000 | Agent đang chạy bị dừng (kể cả lượt trả lời trong Chat), hàng chờ tạm nghỉ tới ngày hôm sau hoặc tới khi nâng trần |
 | Trần token cho một task | 1.000.000 | Lần chạy bị dừng, task chuyển sang `Lỗi`; nâng trần mới chạy tiếp được |
 | Số agent chạy cùng lúc | 2 | Task còn lại nằm chờ |
 | Số lượt tối đa của một lần chạy | 50 | Lần chạy bị dừng, phần đã làm được giữ lại |
@@ -415,6 +445,7 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 - API chỉ nhận request tới localhost và từ origin localhost; request thay đổi dữ liệu phải có `Content-Type: application/json`. Địa chỉ A2A của các cụm (`/a2a/...`) chịu cùng giới hạn này.
 - Workbench không có đăng nhập, nên đừng đổi `-addr` sang địa chỉ mà máy khác truy cập được.
 - Kênh duy nhất nhận lệnh từ ngoài máy là bot Telegram, nếu bạn bật.
+- File đính kèm của các phiên chat nằm trong `data\chats\`, không mã hóa, và được gửi tới provider của phiên đó.
 - API key của provider, biến của MCP server và token của bot Telegram nằm trong file database, không mã hóa. Thư mục `data\` đã nằm trong `.gitignore`; đừng đưa nó vào nơi đồng bộ hoặc chia sẻ chung.
 
 ## Phát triển
@@ -452,7 +483,7 @@ Test không gọi model thật:
 | `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
-| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm |
+| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
@@ -474,7 +505,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
 | GET, PUT | `/settings` | Các giới hạn và quyền của agent |
-| GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task |
+| GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`) |
 | GET | `/activity` | 300 sự kiện gần nhất |
 
 **Task và lần chạy**
@@ -531,6 +562,19 @@ Các trường của `POST /tasks`:
 | PUT, DELETE | `/mcp-servers/{id}` | PUT: biến có giá trị rỗng thì giữ giá trị cũ, biến không gửi thì bị xóa |
 | GET, PUT, DELETE | `/telegram` | GET: trạng thái kết nối, không bao giờ có token. PUT `{"token", "enabled", "details"}`; token rỗng thì giữ token cũ, đổi token thì phải ghép đôi lại. DELETE: xóa token và ghép đôi |
 | POST | `/telegram/pair`, `/telegram/unpair`, `/telegram/test` | Tạo mã ghép đôi; bỏ ghép đôi; gửi một tin thử |
+
+**Chat**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET, POST | `/chats` | POST `{"title", "providerId", "model", "projectId"}`; `title` và `projectId` bỏ trống được |
+| GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`. Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
+| PATCH | `/chats/{id}` | `{"title", "model"}`; trường không gửi thì giữ nguyên |
+| DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
+| POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
+| POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |
+| POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào |
+| GET | `/chats/{id}/files/{name}` | Một file đính kèm của phiên |
 
 **Ngoài `/api`**
 

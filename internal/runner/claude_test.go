@@ -51,7 +51,7 @@ func fakeClaude(mode string) {
 		fmt.Println(`{"type":"user","message":{"content":[{"type":"tool_result","content":[{"type":"text","text":"đã ghi a.txt"}]}]}}`)
 		assistant("m2", `{"type":"text","text":"Xong."}`, usage(5, 0, 6000, 2))
 		fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.0123,"session_id":"phien-moi","result":"args=[%s] prompt=[%s]","usage":%s}`+"\n",
-			args, strings.TrimSpace(string(prompt)), usage(15, 1000, 11000, 240))
+			args, strings.ReplaceAll(strings.TrimSpace(string(prompt)), "\n", `\n`), usage(15, 1000, 11000, 240))
 	case "error":
 		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"hết hạn mức","session_id":"phien-moi","usage":` + usage(1, 0, 0, 0) + `}`)
 	case "silent":
@@ -110,6 +110,26 @@ func TestClaudeResumeFlag(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "--resume phien-cu") || strings.Contains(res.Text, "--model") {
 		t.Fatalf("dòng lệnh: %s", res.Text)
+	}
+}
+
+// Phiên chat: lời dặn đi trước tin nhắn đầu của phiên mới (phiên nối lại thì không lặp lại), thư mục file đính kèm được
+// mở thêm bằng --add-dir.
+func TestClaudeSystemPrefaceAndAddDirs(t *testing.T) {
+	req := Request{Workdir: t.TempDir(), Prompt: "xin chào", System: "Bạn đang trò chuyện.", AddDirs: []string{"thu-muc-a", "thu-muc-b"}}
+	res, err := fake(t, "ok").Run(context.Background(), req, &recSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "--add-dir thu-muc-a --add-dir thu-muc-b") || !strings.Contains(res.Text, "prompt=[Bạn đang trò chuyện.\n\n---\n\nxin chào]") {
+		t.Fatalf("phiên mới: %s", res.Text)
+	}
+	req.SessionID = "phien-cu"
+	if res, err = fake(t, "ok").Run(context.Background(), req, &recSink{}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "prompt=[xin chào]") {
+		t.Fatalf("phiên nối lại không được lặp lời dặn: %s", res.Text)
 	}
 }
 

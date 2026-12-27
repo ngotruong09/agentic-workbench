@@ -44,7 +44,13 @@ type Request struct {
 	AllTools      bool // Claude Code: cấp sẵn mọi tool (shell, web, agent con...) để không bị từ chối giữa chừng
 	Chrome        bool // Claude Code: bật Claude in Chrome và cấp sẵn các tool trình duyệt
 
-	ReadOnly bool // provider chuẩn OpenAI: chỉ có tool đọc và tìm kiếm (bước lập plan)
+	ReadOnly bool // provider chuẩn OpenAI: chỉ có tool đọc và tìm kiếm (bước lập plan, phiên chat)
+
+	// System là lời dặn riêng cho phiên, dùng cho phiên chat thay cho vai "agent làm việc một mình". Provider chuẩn
+	// OpenAI: thay lời dặn hệ thống mặc định. Claude Code: đặt trước tin nhắn đầu của phiên mới. Phiên nối lại thì đã có.
+	System string
+	// AddDirs là các thư mục ngoài Workdir mà Claude Code được đọc thêm (--add-dir), ví dụ nơi lưu file đính kèm.
+	AddDirs []string
 
 	// Claude Code: giới hạn và mở rộng bộ tool của phiên.
 	Tools       []string    // khác nil: phiên chỉ có đúng các tool dựng sẵn này (kể cả danh sách rỗng), thay cho AllTools

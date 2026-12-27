@@ -1,0 +1,350 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"workbench/internal/runner"
+	"workbench/internal/store"
+)
+
+// Phiên chat: bạn trò chuyện trực tiếp với một agent để làm rõ công việc rồi chốt danh sách task. Mỗi tin nhắn của bạn
+// là một lượt chạy của runner, nối tiếp phiên trước. Khác với task: lượt chat chạy ngay, không qua hàng chờ và không
+// tính vào số agent chạy cùng lúc, vì có người đang ngồi chờ câu trả lời; agent chỉ có quyền đọc. Token của chat vẫn
+// tính vào trần ngày.
+
+var (
+	errChatStop     = errors.New("Bạn đã dừng lượt trả lời.")
+	errChatShutdown = errors.New("Workbench bị tắt khi agent đang trả lời.")
+)
+
+// ChatInlineLimit là dung lượng tối đa của một file chữ được chép thẳng vào tin nhắn gửi provider chuẩn OpenAI.
+const ChatInlineLimit = 200 << 10
+
+// ChatTextSuffix là đuôi của bản chữ mà workbench dựng sẵn cho một file đính kèm agent không tự đọc được (file Excel):
+// bản chữ của "so-lieu.xlsx" là "so-lieu.xlsx.txt" trong ChatTextDir.
+const ChatTextSuffix = ".txt"
+
+// ChatInput là một tin nhắn bạn gửi vào phiên.
+type ChatInput struct {
+	Display string   // lời bạn nhắn, hiện trong phiên
+	Prompt  string   // lời gửi cho agent; rỗng thì dùng Display. Khác Display khi workbench kèm thêm chỉ dẫn (chốt danh sách task)
+	Files   []string // tên các file đính kèm, đã lưu trong ChatFilesDir
+}
+
+// ChatDir là thư mục riêng của phiên chat, nằm cạnh database. Phiên không gắn project thì agent làm việc ở đây.
+func (e *Engine) ChatDir(chatID int64) string {
+	return filepath.Join(e.dataDir, "chats", strconv.FormatInt(chatID, 10))
+}
+
+// ChatFilesDir là nơi lưu file đính kèm của phiên.
+func (e *Engine) ChatFilesDir(chatID int64) string { return filepath.Join(e.ChatDir(chatID), "files") }
+
+// ChatTextDir là nơi lưu bản chữ của các file đính kèm agent không tự đọc được, tách khỏi file gốc để không trùng tên.
+func (e *Engine) ChatTextDir(chatID int64) string { return filepath.Join(e.ChatDir(chatID), "text") }
+
+func chatSystem(project *store.Project, web bool) string {
+	var sb strings.Builder
+	sb.WriteString("Bạn đang trò chuyện trực tiếp với người dùng trong Workbench, một công cụ giao việc cho agent. ")
+	sb.WriteString("Mục đích của phiên: giúp người dùng làm rõ công việc, bối cảnh và cách chia việc, để cuối cùng chốt được một danh sách task.\n")
+	sb.WriteString("- Trả lời bằng ngôn ngữ người dùng đang dùng, ngắn gọn, đi thẳng vào việc. Thiếu thông tin thì hỏi lại thay vì đoán.\n")
+	sb.WriteString("- Bạn chỉ có quyền đọc: đọc file trong thư mục làm việc và file người dùng đính kèm")
+	if web {
+		sb.WriteString(", tra cứu web")
+	}
+	sb.WriteString(". Không sửa file, không chạy lệnh: việc thực thi thuộc về các task sẽ được tạo sau.\n")
+	sb.WriteString(`- Khi người dùng muốn chốt hoặc tạo task mà bạn chưa nhận được mẫu danh sách task, hãy bảo họ bấm nút "Chốt danh sách task" cạnh ô nhập.` + "\n")
+	if project != nil {
+		fmt.Fprintf(&sb, "- Thư mục làm việc là project %q (%s).", project.Name, project.RepoPath)
+	} else {
+		sb.WriteString("- Phiên này không gắn với project nào.")
+	}
+	return sb.String()
+}
+
+// attachments viết phần nói về file đính kèm để nối vào lời gửi agent. Claude Code tự đọc file theo đường dẫn (kể cả
+// ảnh và PDF); provider chuẩn OpenAI không với tới thư mục đó nên nội dung file chữ được chép thẳng vào.
+func attachments(kind, dir, textDir string, files []string) string {
+	if len(files) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	if kind == store.KindClaudeCLI {
+		sb.WriteString("\n\nFile đính kèm của tin nhắn này (hãy đọc bằng tool Read trước khi trả lời):")
+		for _, name := range files {
+			if text := filepath.Join(textDir, name+ChatTextSuffix); exists(text) {
+				fmt.Fprintf(&sb, "\n- %s (bản chữ workbench đã chuyển sẵn từ file %s)", text, name)
+				continue
+			}
+			sb.WriteString("\n- " + filepath.Join(dir, name))
+		}
+		return sb.String()
+	}
+	sb.WriteString("\n\nFile đính kèm của tin nhắn này:")
+	for _, name := range files {
+		path := filepath.Join(dir, name)
+		if text := filepath.Join(textDir, name+ChatTextSuffix); exists(text) {
+			path = text
+		}
+		raw, err := os.ReadFile(path)
+		switch {
+		case err != nil:
+			fmt.Fprintf(&sb, "\n\n--- %s: không đọc được file ---", name)
+		case !utf8.Valid(raw):
+			fmt.Fprintf(&sb, "\n\n--- %s: không phải file chữ nên không gửi kèm được ---", name)
+		default:
+			text := string(raw)
+			if len(text) > ChatInlineLimit {
+				text = text[:ChatInlineLimit]
+				for !utf8.ValidString(text) { // không cắt giữa một ký tự
+					text = text[:len(text)-1]
+				}
+				text += "\n… (đã cắt bớt)"
+			}
+			fmt.Fprintf(&sb, "\n\n--- bắt đầu file %s ---\n%s\n--- hết file %s ---", name, text, name)
+		}
+	}
+	return sb.String()
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// ChatSend ghi tin nhắn của bạn vào phiên rồi cho agent trả lời ở nền. Trả về ngay sau khi tin nhắn được ghi; câu trả
+// lời đến dần dưới dạng các tin nhắn mới của phiên. Lỗi kiểu Error là lỗi để báo thẳng cho người dùng.
+func (e *Engine) ChatSend(ctx context.Context, chatID int64, in ChatInput) (store.ChatMessage, error) {
+	chat, err := e.st.GetChat(ctx, chatID)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
+	if chat.ProviderID == nil {
+		return store.ChatMessage{}, errorf("Provider của phiên này đã bị xóa. Hãy mở phiên mới.")
+	}
+	provider, err := e.st.GetProvider(ctx, *chat.ProviderID)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
+	run, ok := e.runners[provider.Kind]
+	if !ok || (provider.Kind != store.KindClaudeCLI && provider.Kind != store.KindOpenAI) {
+		return store.ChatMessage{}, errorf("Provider %s không chat được.", provider.Name)
+	}
+	var project *store.Project
+	workdir := e.ChatDir(chatID)
+	switch {
+	case chat.ProjectID != nil:
+		p, err := e.st.GetProject(ctx, *chat.ProjectID)
+		if err != nil {
+			return store.ChatMessage{}, err
+		}
+		project, workdir = &p, p.RepoPath
+	case chat.ProjectName != "":
+		return store.ChatMessage{}, errorf("Project %q của phiên này đã bị xóa. Hãy mở phiên mới.", chat.ProjectName)
+	}
+	filesDir := e.ChatFilesDir(chatID)
+	if err := os.MkdirAll(filesDir, 0o755); err != nil {
+		return store.ChatMessage{}, fmt.Errorf("tạo thư mục của phiên chat: %w", err)
+	}
+	set, err := e.st.GetSettings(ctx)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
+	dayStart := e.dayStart()
+	if set.DailyTokenCap > 0 {
+		used, err := e.st.TokensSince(ctx, dayStart)
+		if err != nil {
+			return store.ChatMessage{}, err
+		}
+		if used >= set.DailyTokenCap {
+			return store.ChatMessage{}, errorf("Đã dùng %s / %s token hôm nay, chạm trần ngày. Nâng trần trong Cài đặt nếu muốn chat tiếp.",
+				Num(used), Num(set.DailyTokenCap))
+		}
+	}
+	sessionID, sessionData, err := e.st.ChatSession(ctx, chatID)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
+
+	claimed, err := e.st.ClaimChat(ctx, chatID)
+	if err != nil {
+		return store.ChatMessage{}, err
+	}
+	if !claimed {
+		return store.ChatMessage{}, errorf("Agent đang trả lời. Hãy chờ xong hoặc bấm Dừng rồi gửi tiếp.")
+	}
+	// Từ đây phiên đang ở trạng thái "đang trả lời": mọi lối ra khi chưa chạy được đều phải trả phiên về rảnh.
+	bg := context.WithoutCancel(ctx)
+	abort := func(err error) (store.ChatMessage, error) {
+		e.st.ReleaseChat(bg, chatID, "")
+		return store.ChatMessage{}, err
+	}
+	msg, err := e.st.AddChatMessage(ctx, chatID, store.ChatUser, in.Display, in.Files)
+	if err != nil {
+		return abort(err)
+	}
+	turnID, err := e.st.StartChatTurn(ctx, chatID, provider.Name, chat.Model)
+	if err != nil {
+		return abort(err)
+	}
+
+	prompt := in.Prompt
+	if prompt == "" {
+		prompt = in.Display
+	}
+	req := runner.Request{
+		Workdir: workdir, Prompt: prompt + attachments(provider.Kind, filesDir, e.ChatTextDir(chatID), in.Files), Model: chat.Model,
+		MaxTurns: set.MaxTurns, ReadOnly: true, System: chatSystem(project, provider.Kind == store.KindClaudeCLI && set.ClaudeAllTools),
+		SessionID: sessionID, SessionData: sessionData,
+		BaseURL: provider.BaseURL, APIKey: provider.APIKey, PriceIn: provider.PriceIn, PriceOut: provider.PriceOut,
+	}
+	if provider.Kind == store.KindClaudeCLI {
+		// Phiên chỉ có tool đọc (và tra web nếu cài đặt cho phép), nên agent không thể sửa file hay chạy lệnh.
+		req.Tools = runner.PlanTools(set.ClaudeAllTools, false)
+		req.DeniedTools = runner.SplitTools(set.ClaudeDeniedTools)
+		if project != nil {
+			req.AddDirs = []string{e.ChatDir(chatID)} // file đính kèm nằm ngoài thư mục project
+		}
+	}
+
+	e.mu.Lock()
+	root := e.root
+	if root == nil {
+		root = context.Background() // engine chưa Start (chỉ có trong bài thử)
+	}
+	runCtx, cancel := context.WithCancelCause(root)
+	e.chats[chatID] = cancel
+	e.mu.Unlock()
+	job := &chatJob{e: e, bg: context.WithoutCancel(root), cancel: cancel, chatID: chatID, turnID: turnID, set: set, dayStart: dayStart}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer cancel(nil)
+		job.run(runCtx, run, req)
+	}()
+	return msg, nil
+}
+
+// ChatStop dừng lượt agent đang trả lời trong phiên. Trả về false nếu phiên không có lượt nào đang chạy.
+func (e *Engine) ChatStop(chatID int64) bool {
+	e.mu.Lock()
+	cancel, ok := e.chats[chatID]
+	e.mu.Unlock()
+	if ok {
+		cancel(errChatStop)
+	}
+	return ok
+}
+
+// ChatDelete xóa phiên chat cùng tin nhắn và file đính kèm của nó. Phiên đang có agent trả lời thì phải dừng trước.
+func (e *Engine) ChatDelete(ctx context.Context, chatID int64) error {
+	chat, err := e.st.GetChat(ctx, chatID)
+	if err != nil {
+		return err
+	}
+	e.mu.Lock()
+	_, running := e.chats[chatID]
+	e.mu.Unlock()
+	if running || chat.Status == store.ChatRunning {
+		return errorf("Agent đang trả lời trong phiên này. Hãy bấm Dừng rồi xóa.")
+	}
+	if err := e.st.DeleteChat(ctx, chatID); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(e.ChatDir(chatID)); err != nil {
+		log.Printf("xóa thư mục của phiên chat #%d: %v", chatID, err)
+	}
+	e.log(ctx, "chat.deleted", nil, fmt.Sprintf("Xóa phiên chat %q.", chat.Title))
+	return nil
+}
+
+// chatJob là một lượt agent trả lời trong phiên chat; nó nhận log và mức dùng từ runner.
+type chatJob struct {
+	e        *Engine
+	bg       context.Context // không bị hủy khi lượt bị dừng, để vẫn ghi được kết quả
+	cancel   context.CancelCauseFunc
+	chatID   int64
+	turnID   int64
+	set      store.Settings
+	dayStart time.Time
+	mu       sync.Mutex
+}
+
+func (j *chatJob) Event(kind, content string) {
+	switch kind {
+	case runner.EventText, runner.EventTool, runner.EventToolResult, runner.EventSystem, runner.EventError:
+	default:
+		kind = store.ChatSystem
+	}
+	if _, err := j.e.st.AddChatMessage(j.bg, j.chatID, kind, content, nil); err != nil {
+		log.Printf("ghi tin nhắn của phiên chat #%d: %v", j.chatID, err)
+	}
+}
+
+func (j *chatJob) Usage(u runner.Usage) {
+	j.mu.Lock()
+	err := j.e.st.UpdateChatTurnUsage(j.bg, j.turnID, u.Input, u.Cached, u.Output, u.Cost)
+	j.mu.Unlock()
+	if err != nil {
+		log.Printf("ghi mức dùng của phiên chat #%d: %v", j.chatID, err)
+		return
+	}
+	if limit := j.set.DailyTokenCap; limit > 0 {
+		if used, err := j.e.st.TokensSince(j.bg, j.dayStart); err == nil && used >= limit {
+			j.cancel(errDailyCap)
+		}
+	}
+}
+
+func (j *chatJob) run(ctx context.Context, run runner.Runner, req runner.Request) {
+	e, st := j.e, j.e.st
+	resumed := req.SessionID != "" || req.SessionData != ""
+	res, err := run.Run(ctx, req, j)
+	j.Usage(res.Usage)
+
+	switch {
+	case res.SessionID != "" || res.SessionData != "":
+		if serr := st.SetChatSession(j.bg, j.chatID, res.SessionID, res.SessionData); serr != nil {
+			log.Printf("lưu phiên của chat #%d: %v", j.chatID, serr)
+		}
+	case err != nil && resumed && res.Usage.Turns == 0 && ctx.Err() == nil:
+		// Nối phiên cũ thất bại ngay từ đầu (phiên đã mất): bỏ phiên để tin nhắn sau bắt đầu phiên mới.
+		st.SetChatSession(j.bg, j.chatID, "", "")
+		j.Event(runner.EventSystem, "Không nối lại được phiên làm việc cũ của agent. Tin nhắn sau sẽ bắt đầu phiên mới: agent không còn nhớ phần trò chuyện trước, bạn hãy nhắc lại ý chính.")
+	}
+
+	msg := ""
+	cause := context.Cause(ctx)
+	switch {
+	case err == nil:
+	case errors.Is(cause, errChatStop), errors.Is(cause, errDailyCap):
+		msg = cause.Error()
+	case ctx.Err() != nil:
+		msg = errChatShutdown.Error()
+	default:
+		msg = err.Error()
+	}
+	if msg != "" {
+		j.Event(runner.EventError, msg)
+	}
+	if err := st.FinishChatTurn(j.bg, j.turnID); err != nil {
+		log.Printf("kết thúc lượt của phiên chat #%d: %v", j.chatID, err)
+	}
+	// Gỡ hàm dừng trước khi trả phiên về rảnh: ngay khi phiên rảnh, bạn có thể gửi tin mới, và lượt mới phải đăng ký
+	// được hàm dừng của riêng nó mà không bị lượt cũ xóa mất.
+	e.mu.Lock()
+	delete(e.chats, j.chatID)
+	e.mu.Unlock()
+	if err := st.ReleaseChat(j.bg, j.chatID, msg); err != nil {
+		log.Printf("cập nhật phiên chat #%d: %v", j.chatID, err)
+	}
+}

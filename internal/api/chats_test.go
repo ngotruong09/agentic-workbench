@@ -1,0 +1,478 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"workbench/internal/runner"
+	"workbench/internal/store"
+	"workbench/internal/xlsx"
+)
+
+// chatRunner đóng vai agent của phiên chat: ghi lại mọi yêu cầu nhận được và trả lời theo kịch bản của bài thử.
+type chatRunner struct {
+	mu    sync.Mutex
+	reqs  []runner.Request
+	reply func(n int, ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error)
+}
+
+func (c *chatRunner) Run(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+	c.mu.Lock()
+	c.reqs = append(c.reqs, req)
+	n := len(c.reqs)
+	c.mu.Unlock()
+	return c.reply(n, ctx, req, sink)
+}
+
+func (c *chatRunner) last() runner.Request {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.reqs[len(c.reqs)-1]
+}
+
+// say trả lời một câu, như runner thật: lời của agent đi qua sink, kèm mức dùng và id phiên để nối lại.
+func say(text string) func(int, context.Context, runner.Request, runner.Sink) (runner.Result, error) {
+	return func(_ int, _ context.Context, _ runner.Request, sink runner.Sink) (runner.Result, error) {
+		sink.Event(runner.EventSystem, "Bắt đầu")
+		sink.Event(runner.EventTool, "Read {}")
+		sink.Event(runner.EventToolResult, "nội dung file")
+		sink.Event(runner.EventText, text)
+		u := runner.Usage{Input: 100, Cached: 40, Output: 20, Cost: 0.01, Turns: 1}
+		sink.Usage(u)
+		return runner.Result{Text: text, SessionID: "phien-chat", Usage: u}, nil
+	}
+}
+
+type chatView struct {
+	Chat     store.Chat `json:"chat"`
+	Messages []struct {
+		store.ChatMessage
+		Proposal *struct {
+			Rows []struct {
+				Line     int      `json:"line"`
+				Title    string   `json:"title"`
+				Assignee string   `json:"assignee"`
+				Errors   []string `json:"errors"`
+			} `json:"rows"`
+			Valid   int    `json:"valid"`
+			Invalid int    `json:"invalid"`
+			Error   string `json:"error"`
+		} `json:"proposal"`
+		Created *chatCreated `json:"created"`
+	} `json:"messages"`
+}
+
+// waitChat chờ agent trả lời xong rồi trả về phiên và mọi tin nhắn.
+func (e *env) waitChat(id int64) chatView {
+	e.t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var v chatView
+		if code := e.call("GET", "/api/chats/"+itoa(id), nil, &v); code != http.StatusOK {
+			e.t.Fatalf("đọc phiên chat #%d: HTTP %d", id, code)
+		}
+		if v.Chat.Status == store.ChatIdle {
+			return v
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("phiên chat #%d vẫn đang trả lời", id)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func b64(raw []byte) string { return base64.StdEncoding.EncodeToString(raw) }
+
+var tinyPNG = []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89")
+
+func TestChatSessionFilesAndTasks(t *testing.T) {
+	agent := &chatRunner{reply: say("Chào bạn.")}
+	e := newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: agent, store.KindCrew: fakeRunner{}})
+	projectID, claudeID, _ := e.seed()
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1"}}, &hub)
+	var crew store.Crew
+	if code := e.call("POST", "/api/crews", crewBody("Dev-UAT", hub.ID), &crew); code != http.StatusCreated {
+		t.Fatalf("tạo cụm: HTTP %d", code)
+	}
+	e.call("POST", "/api/skills", map[string]any{"name": "viet-api", "description": "Cách viết API", "body": "Bước 1.\n"}, nil)
+
+	// Tạo phiên: thiếu model thì lấy model đầu của provider; model lạ hoặc provider lạ bị từ chối.
+	var bad struct{ Error string }
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": claudeID, "model": "khong-co"}, &bad); code != http.StatusBadRequest {
+		t.Errorf("model lạ: HTTP %d", code)
+	}
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": 999}, &bad); code != http.StatusBadRequest {
+		t.Errorf("provider lạ: HTTP %d", code)
+	}
+	var chat store.Chat
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": claudeID, "projectId": projectID}, &chat); code != http.StatusCreated ||
+		chat.Model != "sonnet" || chat.ProjectName != "repo" || chat.Status != store.ChatIdle || chat.ProviderKind != store.KindClaudeCLI {
+		t.Fatalf("tạo phiên: HTTP %d %+v", code, chat)
+	}
+	base := "/api/chats/" + itoa(chat.ID)
+
+	// Tin nhắn đầu kèm file chữ, ảnh và Excel.
+	var sheet bytes.Buffer
+	if err := xlsx.Write(&sheet, "Số liệu", []xlsx.Column{{Title: "Hạng mục"}, {Title: "Số"}}, [][]xlsx.Cell{{xlsx.Text("Doanh thu"), xlsx.Int(42)}}); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "   "}, &bad); code != http.StatusBadRequest {
+		t.Errorf("tin nhắn trống: HTTP %d", code)
+	}
+	var sent store.ChatMessage
+	code := e.call("POST", base+"/messages", map[string]any{"text": "  Xin chào,\n xem giúp các file này  ", "files": []map[string]string{
+		{"name": `C:\Tải về\ghi chú.txt`, "data": b64([]byte("việc cần làm: A, B"))},
+		{"name": "../../ảnh: màn hình?.png", "data": b64(tinyPNG)},
+		{"name": "số liệu.xlsx", "data": b64(sheet.Bytes())},
+	}}, &sent)
+	if code != http.StatusCreated || sent.Kind != store.ChatUser || !slices.Equal(sent.Files, []string{"ghi chú.txt", "ảnh_ màn hình_.png", "số liệu.xlsx"}) {
+		t.Fatalf("gửi tin nhắn: HTTP %d %+v", code, sent)
+	}
+	v := e.waitChat(chat.ID)
+	if v.Chat.Title != "Xin chào, xem giúp các file này" || v.Chat.Tokens != 120 || v.Chat.Cost != 0.01 || v.Chat.Error != "" {
+		t.Errorf("phiên sau lượt đầu = %+v", v.Chat)
+	}
+	kinds := []string{}
+	for _, m := range v.Messages {
+		kinds = append(kinds, m.Kind)
+	}
+	if !slices.Equal(kinds, []string{"user", "system", "tool", "tool_result", "text"}) || v.Messages[4].Content != "Chào bạn." || v.Messages[4].Proposal != nil {
+		t.Fatalf("tin nhắn của phiên: %v %+v", kinds, v.Messages)
+	}
+
+	// Agent chạy trong thư mục project, chỉ có tool đọc, được đọc thêm thư mục của phiên; lời dặn của phiên đi kèm.
+	req := agent.last()
+	chatDir := e.eng.ChatDir(chat.ID)
+	project, err := e.st.GetProject(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Workdir != project.RepoPath || !req.ReadOnly || req.SessionID != "" || req.Model != "sonnet" || !slices.Equal(req.AddDirs, []string{chatDir}) {
+		t.Errorf("yêu cầu gửi agent: workdir %q readOnly %v session %q model %q addDirs %v", req.Workdir, req.ReadOnly, req.SessionID, req.Model, req.AddDirs)
+	}
+	for _, tool := range []string{"Edit", "Write", "Bash", "PowerShell"} {
+		if slices.Contains(req.Tools, tool) {
+			t.Errorf("phiên chat không được có tool %s: %v", tool, req.Tools)
+		}
+	}
+	if !slices.Contains(req.Tools, "Read") || !strings.Contains(req.System, "chỉ có quyền đọc") || !strings.Contains(req.System, `project "repo"`) {
+		t.Errorf("tool %v, lời dặn %q", req.Tools, req.System)
+	}
+	textCopy := filepath.Join(e.eng.ChatTextDir(chat.ID), "số liệu.xlsx.txt")
+	for _, want := range []string{
+		"Xin chào,\n xem giúp các file này", filepath.Join(chatDir, "files", "ghi chú.txt"), filepath.Join(chatDir, "files", "ảnh_ màn hình_.png"), textCopy,
+	} {
+		if !strings.Contains(req.Prompt, want) {
+			t.Errorf("lời gửi agent thiếu %q:\n%s", want, req.Prompt)
+		}
+	}
+	if strings.Contains(req.Prompt, filepath.Join(chatDir, "files", "số liệu.xlsx")) {
+		t.Error("file Excel phải được đưa cho agent dưới dạng bản chữ")
+	}
+	if got, _ := os.ReadFile(textCopy); !strings.Contains(string(got), "2\tDoanh thu\t42") || !strings.Contains(string(got), `sheet "Số liệu"`) {
+		t.Errorf("bản chữ của file Excel = %q", got)
+	}
+
+	// Tải file đính kèm: ảnh hiện thẳng, loại khác là file tải về; không ra được ngoài thư mục file của phiên.
+	get := func(name string) (*http.Response, []byte) {
+		t.Helper()
+		resp, err := http.Get(e.srv.URL + base + "/files/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp, raw
+	}
+	if resp, raw := get("ảnh_ màn hình_.png"); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || !bytes.Equal(raw, tinyPNG) || resp.Header.Get("Content-Disposition") != "" {
+		t.Errorf("ảnh: HTTP %d %v", resp.StatusCode, resp.Header)
+	}
+	if resp, raw := get("ghi chú.txt"); resp.StatusCode != 200 || resp.Header.Get("Content-Disposition") != "attachment" || string(raw) != "việc cần làm: A, B" || resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("file chữ: HTTP %d %v", resp.StatusCode, resp.Header)
+	}
+	for _, name := range []string{"khong-co.txt", "..%2F..%2Fworkbench.db", "..%5Ctext%5Csố liệu.xlsx.txt"} {
+		if resp, _ := get(name); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("file %q: HTTP %d, muốn 404", name, resp.StatusCode)
+		}
+	}
+
+	// Tin nhắn sau nối tiếp phiên của agent, không lặp lại file cũ; file trùng tên được đánh số.
+	e.call("POST", base+"/messages", map[string]any{"text": "tiếp", "files": []map[string]string{{"name": "ghi chú.txt", "data": b64([]byte("bản hai"))}}}, &sent)
+	if !slices.Equal(sent.Files, []string{"ghi chú (2).txt"}) {
+		t.Errorf("file trùng tên: %v", sent.Files)
+	}
+	e.waitChat(chat.ID)
+	if req = agent.last(); req.SessionID != "phien-chat" || strings.Contains(req.Prompt, "ảnh_") || !strings.Contains(req.Prompt, "ghi chú (2).txt") {
+		t.Errorf("lượt hai: phiên %q, lời gửi %q", req.SessionID, req.Prompt)
+	}
+
+	// Đổi tên và model của phiên.
+	if code := e.call("PATCH", base, map[string]any{"title": " Kế hoạch tuần ", "model": "haiku"}, &chat); code != http.StatusOK || chat.Title != "Kế hoạch tuần" || chat.Model != "haiku" {
+		t.Errorf("sửa phiên: HTTP %d %+v", code, chat)
+	}
+	if code := e.call("PATCH", base, map[string]any{"model": "khong-co"}, &bad); code != http.StatusBadRequest {
+		t.Errorf("đổi sang model lạ: HTTP %d", code)
+	}
+
+	// Chốt danh sách task: workbench gửi kèm mẫu và các tên đang có; agent trả về một khối danh sách.
+	start := time.Now().AddDate(0, 0, 2).Format("02/01/2006") + " 09:00"
+	agent.reply = say("Mình chốt ba task:\n\n```workbench-tasks\n" + `[
+ {"title": "Viết API đăng nhập", "prompt": "Viết endpoint POST /login, có test.", "assignee": "Cụm Dev-UAT", "project": "repo", "priority": "Cao", "startAt": "` + start + `", "dueDate": "05/06/2031", "skills": ["viet-api"]},
+ {"title": "Gọi khách hàng", "prompt": null, "assignee": "Tôi", "project": "", "priority": "", "startAt": "", "dueDate": "", "skills": []},
+ {"title": "Việc ở project lạ", "assignee": "Cụm Dev-UAT", "project": "khong-co"}
+]` + "\n```\n\nBạn xem lại nhé.")
+	e.call("POST", base+"/messages", map[string]any{"finalize": true}, &sent)
+	if sent.Content != "Chốt danh sách task" {
+		t.Errorf("tin nhắn hiện trong phiên khi chốt = %q", sent.Content)
+	}
+	v = e.waitChat(chat.ID)
+	req = agent.last()
+	for _, want := range []string{"workbench-tasks", "Cụm Dev-UAT", "hub · m1", "repo", "viet-api", "dd/MM/yyyy HH:mm"} {
+		if !strings.Contains(req.Prompt, want) {
+			t.Errorf("chỉ dẫn chốt task thiếu %q", want)
+		}
+	}
+	if req.Model != "haiku" {
+		t.Errorf("model sau khi đổi = %q", req.Model)
+	}
+	answer := v.Messages[len(v.Messages)-1]
+	if answer.Kind != store.ChatText || answer.Content != "Mình chốt ba task:\n\n\n\nBạn xem lại nhé." || answer.Proposal == nil {
+		t.Fatalf("câu trả lời có danh sách: %+v", answer)
+	}
+	p := answer.Proposal
+	if p.Error != "" || p.Valid != 2 || p.Invalid != 1 || len(p.Rows) != 3 || p.Rows[0].Assignee != "Cụm Dev-UAT" || len(p.Rows[0].Errors) != 0 ||
+		len(p.Rows[2].Errors) != 1 || !strings.Contains(p.Rows[2].Errors[0], `Không có project tên "khong-co"`) {
+		t.Fatalf("danh sách đề xuất = %+v", p)
+	}
+
+	// Chỉ đọc phần mới: after là id tin nhắn cuối đã có.
+	var newer chatView
+	e.call("GET", base+"?after="+itoa(answer.ID-1), nil, &newer)
+	if len(newer.Messages) != 1 || newer.Messages[0].ID != answer.ID {
+		t.Errorf("after: nhận %d tin nhắn", len(newer.Messages))
+	}
+
+	// Tạo task: chọn phải task lỗi thì không tạo gì; chọn task đúng thì tạo ở Cần làm; không tạo trùng.
+	pick := func(lines ...int) (int, *chatCreated, string) {
+		t.Helper()
+		var out struct {
+			Created *chatCreated `json:"created"`
+			Error   string       `json:"error"`
+		}
+		code := e.call("POST", base+"/tasks", map[string]any{"messageId": answer.ID, "lines": lines}, &out)
+		return code, out.Created, out.Error
+	}
+	if code, _, msg := pick(1, 3); code != http.StatusBadRequest || !strings.Contains(msg, "Task số 3 còn lỗi") {
+		t.Errorf("chọn task lỗi: HTTP %d %q", code, msg)
+	}
+	if code, _, _ := pick(); code != http.StatusBadRequest {
+		t.Errorf("không chọn task nào: HTTP %d", code)
+	}
+	if code, _, _ := pick(9); code != http.StatusBadRequest {
+		t.Errorf("task không có trong danh sách: HTTP %d", code)
+	}
+	if n := e.taskCount(); n != 0 {
+		t.Fatalf("chưa xác nhận hợp lệ mà đã có %d task", n)
+	}
+	code, done, _ := pick(2, 1, 2)
+	if code != http.StatusCreated || done == nil || len(done.Tasks) != 2 || done.MessageID != answer.ID {
+		t.Fatalf("tạo task: HTTP %d %+v", code, done)
+	}
+	var list struct {
+		Tasks []store.Task `json:"tasks"`
+	}
+	e.call("GET", "/api/tasks", nil, &list)
+	byTitle := map[string]store.Task{}
+	for _, task := range list.Tasks {
+		byTitle[task.Title] = task
+	}
+	if task := byTitle["Viết API đăng nhập"]; len(list.Tasks) != 2 || task.Status != store.StatusTodo || task.Assignee != store.AssigneeCrew || task.CrewID == nil || *task.CrewID != crew.ID ||
+		task.Priority != store.PriorityHigh || task.StartAt == nil || task.DueDate != "2031-06-05" || !slices.Equal(task.Skills, []string{"viet-api"}) || task.Prompt != "Viết endpoint POST /login, có test." {
+		t.Errorf("task của cụm = %+v (%d task)", task, len(list.Tasks))
+	}
+	if task := byTitle["Gọi khách hàng"]; task.Assignee != store.AssigneeMe || task.Status != store.StatusTodo || task.Prompt != "" {
+		t.Errorf("task của tôi = %+v", task)
+	}
+	if code, _, msg := pick(1); code != http.StatusBadRequest || !strings.Contains(msg, "đã được tạo rồi") {
+		t.Errorf("tạo lại task đã tạo: HTTP %d %q", code, msg)
+	}
+	v = e.waitChat(chat.ID)
+	if last := v.Messages[len(v.Messages)-1]; last.Kind != store.ChatTasksCreated || last.Created == nil || last.Created.Tasks[0].Line != 1 || last.Content != "" {
+		t.Errorf("tin nhắn báo đã tạo task = %+v", last)
+	}
+
+	// Token của chat tính vào mức dùng trong ngày và hiện ở trang Mức dùng như một dòng riêng.
+	var status struct {
+		TokensToday int64 `json:"tokensToday"`
+	}
+	e.call("GET", "/api/status", nil, &status)
+	if status.TokensToday != 360 {
+		t.Errorf("token hôm nay = %d, muốn 360 (ba lượt chat)", status.TokensToday)
+	}
+	var usage struct {
+		ByTask []struct {
+			TaskID, ChatID int64
+			Title          string
+			Runs           int
+		} `json:"byTask"`
+	}
+	e.call("GET", "/api/usage", nil, &usage)
+	if len(usage.ByTask) != 1 || usage.ByTask[0].ChatID != chat.ID || usage.ByTask[0].TaskID != 0 || usage.ByTask[0].Title != "Kế hoạch tuần" || usage.ByTask[0].Runs != 3 {
+		t.Errorf("mức dùng theo task = %+v", usage.ByTask)
+	}
+
+	// Chạm trần ngày thì không gửi tiếp được.
+	set, _ := e.st.GetSettings(context.Background())
+	set.DailyTokenCap = 300
+	if err := e.st.SaveSettings(context.Background(), set); err != nil {
+		t.Fatal(err)
+	}
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "nữa"}, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "chạm trần ngày") {
+		t.Errorf("gửi khi chạm trần: HTTP %d %q", code, bad.Error)
+	}
+
+	var chats struct {
+		Chats []store.Chat `json:"chats"`
+	}
+	e.call("GET", "/api/chats", nil, &chats)
+	if len(chats.Chats) != 1 || chats.Chats[0].ID != chat.ID {
+		t.Errorf("danh sách phiên = %+v", chats.Chats)
+	}
+}
+
+func TestChatStopErrorsAndDelete(t *testing.T) {
+	started := make(chan struct{}, 4)
+	agent := &chatRunner{}
+	agent.reply = func(n int, ctx context.Context, _ runner.Request, sink runner.Sink) (runner.Result, error) {
+		switch n {
+		case 1: // treo cho tới khi bị dừng
+			sink.Event(runner.EventText, "Đang nghĩ…")
+			started <- struct{}{}
+			<-ctx.Done()
+			return runner.Result{SessionID: "phien-chat", Usage: runner.Usage{Input: 5, Output: 1, Turns: 1}}, context.Cause(ctx)
+		case 2: // nối phiên cũ thất bại ngay từ đầu
+			return runner.Result{}, errors.New("claude báo lỗi: không thấy phiên")
+		}
+		return say("Chào lại.")(n, ctx, runner.Request{}, sink)
+	}
+	e := newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: agent, store.KindCrew: fakeRunner{}})
+	_, claudeID, _ := e.seed()
+	var chat store.Chat
+	e.call("POST", "/api/chats", map[string]any{"providerId": claudeID, "title": "Thử dừng"}, &chat)
+	base := "/api/chats/" + itoa(chat.ID)
+	var bad struct{ Error string }
+
+	e.call("POST", base+"/messages", map[string]any{"text": "câu hỏi dài"}, nil)
+	<-started
+	var v chatView
+	e.call("GET", base, nil, &v)
+	if v.Chat.Status != store.ChatRunning {
+		t.Fatalf("phiên phải đang trả lời: %+v", v.Chat)
+	}
+	// Phiên không gắn project thì agent làm việc trong thư mục riêng của phiên.
+	if req := agent.last(); req.Workdir != e.eng.ChatDir(chat.ID) || len(req.AddDirs) != 0 || !strings.Contains(req.System, "không gắn với project") {
+		t.Errorf("phiên không project: workdir %q addDirs %v", req.Workdir, req.AddDirs)
+	}
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "chen ngang"}, &bad); code != http.StatusConflict {
+		t.Errorf("gửi khi agent đang trả lời: HTTP %d", code)
+	}
+	if code := e.call("DELETE", base, nil, &bad); code != http.StatusConflict {
+		t.Errorf("xóa khi agent đang trả lời: HTTP %d", code)
+	}
+	var stopped struct{ Stopped bool }
+	if code := e.call("POST", base+"/stop", nil, &stopped); code != http.StatusOK || !stopped.Stopped {
+		t.Errorf("dừng: HTTP %d %+v", code, stopped)
+	}
+	v = e.waitChat(chat.ID)
+	if last := v.Messages[len(v.Messages)-1]; last.Kind != store.ChatError || last.Content != "Bạn đã dừng lượt trả lời." || v.Chat.Error != last.Content || v.Chat.Tokens != 6 {
+		t.Errorf("sau khi dừng: %+v, phiên %+v", last, v.Chat)
+	}
+	e.call("POST", base+"/stop", nil, &stopped)
+	if stopped.Stopped {
+		t.Error("không còn gì để dừng")
+	}
+
+	// Lượt sau nối phiên cũ nhưng hỏng ngay: phiên của agent bị bỏ, lượt kế tiếp bắt đầu phiên mới.
+	e.call("POST", base+"/messages", map[string]any{"text": "tiếp"}, nil)
+	v = e.waitChat(chat.ID)
+	if agent.last().SessionID != "phien-chat" || v.Chat.Error == "" {
+		t.Errorf("lượt hai: phiên %q, lỗi %q", agent.last().SessionID, v.Chat.Error)
+	}
+	texts := []string{}
+	for _, m := range v.Messages {
+		texts = append(texts, m.Kind+": "+m.Content)
+	}
+	if joined := strings.Join(texts, "\n"); !strings.Contains(joined, "system: Không nối lại được phiên làm việc cũ") || !strings.Contains(joined, "error: claude báo lỗi: không thấy phiên") {
+		t.Errorf("tin nhắn sau lượt lỗi:\n%s", joined)
+	}
+	e.call("POST", base+"/messages", map[string]any{"text": "lại"}, nil)
+	if v = e.waitChat(chat.ID); agent.last().SessionID != "" || v.Chat.Error != "" {
+		t.Errorf("lượt ba phải mở phiên mới: phiên %q, lỗi %q", agent.last().SessionID, v.Chat.Error)
+	}
+
+	// Xóa phiên: tin nhắn và thư mục của phiên đi theo.
+	dir := e.eng.ChatDir(chat.ID)
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("thư mục của phiên: %v", err)
+	}
+	if code := e.call("DELETE", base, nil, nil); code != http.StatusOK {
+		t.Fatalf("xóa phiên: HTTP %d", code)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("thư mục của phiên vẫn còn: %v", err)
+	}
+	if code := e.call("GET", base, nil, &bad); code != http.StatusNotFound {
+		t.Errorf("đọc phiên đã xóa: HTTP %d", code)
+	}
+}
+
+// Provider chuẩn OpenAI không với tới thư mục file của phiên: file chữ được chép vào tin nhắn, ảnh bị từ chối.
+func TestChatWithOpenAIProviderInlinesTextFiles(t *testing.T) {
+	agent := &chatRunner{reply: say("Đã đọc.")}
+	e := newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: fakeRunner{}, store.KindOpenAI: agent, store.KindCrew: fakeRunner{}})
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1", "m2"}}, &hub)
+	var chat store.Chat
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": hub.ID, "model": "m2"}, &chat); code != http.StatusCreated || chat.ProviderKind != store.KindOpenAI {
+		t.Fatalf("tạo phiên: HTTP %d %+v", code, chat)
+	}
+	base := "/api/chats/" + itoa(chat.ID)
+	var bad struct{ Error string }
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "xem ảnh", "files": []map[string]string{{"name": "a.png", "data": b64(tinyPNG)}}}, &bad); code != http.StatusBadRequest || !strings.Contains(bad.Error, "chỉ nhận file chữ") {
+		t.Errorf("gửi ảnh: HTTP %d %q", code, bad.Error)
+	}
+	big := bytes.Repeat([]byte("a"), 201<<10)
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "dài", "files": []map[string]string{{"name": "to.log", "data": b64(big)}}}, &bad); code != http.StatusBadRequest {
+		t.Errorf("file chữ quá dài: HTTP %d", code)
+	}
+	if entries, _ := os.ReadDir(e.eng.ChatFilesDir(chat.ID)); len(entries) != 0 {
+		t.Errorf("tin nhắn bị từ chối mà vẫn để lại %d file", len(entries))
+	}
+	if code := e.call("POST", base+"/messages", map[string]any{"text": "đọc giúp", "files": []map[string]string{{"name": "ghi chú.md", "data": b64([]byte("# Việc\n- A"))}}}, nil); code != http.StatusCreated {
+		t.Fatalf("gửi file chữ: HTTP %d", code)
+	}
+	v := e.waitChat(chat.ID)
+	req := agent.last()
+	if req.Workdir != e.eng.ChatDir(chat.ID) || !req.ReadOnly || req.Tools != nil || req.Model != "m2" || req.BaseURL != "https://hub/v1" || req.APIKey != "k" ||
+		!strings.Contains(req.System, "chỉ có quyền đọc") || strings.Contains(req.System, "tra cứu web") {
+		t.Errorf("yêu cầu gửi provider: %+v", req)
+	}
+	if !strings.Contains(req.Prompt, "--- bắt đầu file ghi chú.md ---\n# Việc\n- A\n--- hết file ghi chú.md ---") {
+		t.Errorf("nội dung file phải nằm trong tin nhắn:\n%s", req.Prompt)
+	}
+	if v.Chat.Title != "đọc giúp" || v.Messages[len(v.Messages)-1].Content != "Đã đọc." {
+		t.Errorf("phiên = %+v", v.Chat)
+	}
+}

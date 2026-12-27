@@ -337,6 +337,8 @@ export interface UsageGroup extends UsageTotals {
   provider?: string;
   model?: string;
   taskId?: number;
+  /** Dòng này là một phiên chat chứ không phải task. */
+  chatId?: number;
   title?: string;
 }
 
@@ -392,6 +394,60 @@ export interface ImportResult {
   lastId: number;
 }
 
+/** Một phiên chat với agent. */
+export interface Chat {
+  id: number;
+  title: string;
+  /** null: provider của phiên đã bị xóa, không nhắn tiếp được. */
+  providerId: number | null;
+  providerName: string;
+  providerKind: Provider["kind"] | "";
+  model: string;
+  projectId: number | null;
+  projectName: string;
+  status: "idle" | "running";
+  /** Lỗi của lượt trả lời gần nhất; rỗng nếu lượt đó xong bình thường. */
+  error: string;
+  tokens: number;
+  cost: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** Danh sách task agent đề xuất trong một tin nhắn, đã kiểm theo đúng quy tắc của nhập Excel. */
+export interface ChatProposal {
+  /** line là số thứ tự của task trong danh sách, tính từ 1. */
+  rows: ImportRow[];
+  valid: number;
+  invalid: number;
+  /** Khác rỗng: agent đưa danh sách không đọc được. */
+  error: string;
+}
+
+export interface ChatCreated {
+  /** Tin nhắn chứa danh sách đề xuất mà các task này được tạo từ đó. */
+  messageId: number;
+  tasks: { line: number; id: number; title: string }[];
+}
+
+export interface ChatMessage {
+  id: number;
+  chatId: number;
+  kind: "user" | "text" | "tool" | "tool_result" | "system" | "error" | "tasks_created";
+  content: string;
+  /** Tên các file đính kèm (tin nhắn của bạn). */
+  files: string[];
+  createdAt: string;
+  proposal?: ChatProposal;
+  created?: ChatCreated;
+}
+
+export interface ChatFile {
+  name: string;
+  /** Nội dung file dạng base64. */
+  data: string;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -425,6 +481,19 @@ export const api = {
   importTemplateUrl: "/api/tasks/import-template",
   /** Nhập task từ file Excel; data là nội dung file dạng base64. dryRun là chỉ kiểm tra để xem trước, chưa tạo task. */
   importTasks: (file: { name: string; data: string }, dryRun: boolean) => request<ImportResult>("POST", "/api/tasks/import", { ...file, dryRun }),
+  chats: () => get<{ chats: Chat[] }>("/api/chats").then((d) => d.chats),
+  createChat: (input: { providerId: number; model: string; projectId: number }) => request<Chat>("POST", "/api/chats", input),
+  /** Phiên và các tin nhắn có id lớn hơn after. */
+  chat: (id: number, after = 0) => get<{ chat: Chat; messages: ChatMessage[] }>(`/api/chats/${id}?after=${after}`),
+  updateChat: (id: number, patch: { title?: string; model?: string }) => request<Chat>("PATCH", `/api/chats/${id}`, patch),
+  deleteChat: (id: number) => request<{ ok: boolean }>("DELETE", `/api/chats/${id}`),
+  /** Gửi tin nhắn; finalize là nhờ agent chốt danh sách task theo mẫu của workbench. */
+  sendChat: (id: number, input: { text: string; files: ChatFile[]; finalize?: boolean }) =>
+    request<ChatMessage>("POST", `/api/chats/${id}/messages`, input),
+  stopChat: (id: number) => request<{ stopped: boolean }>("POST", `/api/chats/${id}/stop`),
+  /** Tạo các task được chọn (theo số thứ tự) từ danh sách đề xuất ở một tin nhắn. */
+  createChatTasks: (id: number, messageId: number, lines: number[]) => request<ChatMessage>("POST", `/api/chats/${id}/tasks`, { messageId, lines }),
+  chatFileUrl: (id: number, name: string) => `/api/chats/${id}/files/${encodeURIComponent(name)}`,
   task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
   /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
   createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus }) => request<Task>("POST", "/api/tasks", input),

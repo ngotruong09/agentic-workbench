@@ -44,13 +44,18 @@ func newEnv(t *testing.T) *env { return newEnvWith(t, fakeRunner{}) }
 
 // newEnvWith dựng server thử với runner của cụm agent do bài thử chọn; các cụm gọi nhau qua chính server này.
 func newEnvWith(t *testing.T, crewRunner runner.Runner) *env {
+	return newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: fakeRunner{}, store.KindCrew: crewRunner})
+}
+
+// newEnvRunners dựng server thử với đúng các runner bài thử đưa vào.
+func newEnvRunners(t *testing.T, runners map[string]runner.Runner) *env {
 	t.Helper()
 	dataDir := t.TempDir()
 	st, err := store.Open(filepath.Join(dataDir, "workbench.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	eng, err := engine.New(st, dataDir, map[string]runner.Runner{store.KindClaudeCLI: fakeRunner{}, store.KindCrew: crewRunner})
+	eng, err := engine.New(st, dataDir, runners)
 	if err != nil {
 		t.Fatal(err)
 	}

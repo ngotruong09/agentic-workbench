@@ -218,10 +218,12 @@ func (s *Store) ListRunEvents(ctx context.Context, runID, afterID int64, limit i
 
 // ---------- Mức sử dụng ----------
 
-// TokensSince trả về tổng token mới (vào + ra) của các lần chạy bắt đầu từ thời điểm since.
+// TokensSince trả về tổng token mới (vào + ra) của các lần chạy và các lượt chat bắt đầu từ thời điểm since.
 func (s *Store) TokensSince(ctx context.Context, since time.Time) (int64, error) {
 	var n int64
-	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM runs WHERE started_at >= ?`, since.UnixMilli()).Scan(&n)
+	err := s.db.QueryRowContext(ctx,
+		`SELECT (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM runs WHERE started_at >= ?1)
+		      + (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE started_at >= ?1)`, since.UnixMilli()).Scan(&n)
 	return n, err
 }
 
@@ -232,10 +234,12 @@ func (s *Store) TaskTokens(ctx context.Context, taskID int64) (int64, error) {
 	return n, err
 }
 
+// UsageRow là mức dùng của một lần chạy của task (TaskID khác 0) hoặc một lượt trả lời trong phiên chat (ChatID khác 0).
 type UsageRow struct {
 	StartedAt    time.Time
 	TaskID       int64
-	TaskTitle    string
+	ChatID       int64
+	TaskTitle    string // tiêu đề task, hoặc tên phiên chat
 	ProviderName string
 	Model        string
 	InputTokens  int64
@@ -246,8 +250,12 @@ type UsageRow struct {
 
 func (s *Store) UsageRows(ctx context.Context, since time.Time) ([]UsageRow, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT r.started_at, r.task_id, t.title, r.provider_name, r.model, r.input_tokens, r.cached_tokens, r.output_tokens, r.cost
-		 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.started_at >= ? ORDER BY r.started_at`, since.UnixMilli())
+		`SELECT r.started_at, r.task_id, 0, t.title, r.provider_name, r.model, r.input_tokens, r.cached_tokens, r.output_tokens, r.cost
+		 FROM runs r JOIN tasks t ON t.id = r.task_id WHERE r.started_at >= ?1
+		 UNION ALL
+		 SELECT u.started_at, 0, u.chat_id, c.title, u.provider_name, u.model, u.input_tokens, u.cached_tokens, u.output_tokens, u.cost
+		 FROM chat_turns u JOIN chats c ON c.id = u.chat_id WHERE u.started_at >= ?1
+		 ORDER BY 1`, since.UnixMilli())
 	if err != nil {
 		return nil, err
 	}
@@ -256,7 +264,7 @@ func (s *Store) UsageRows(ctx context.Context, since time.Time) ([]UsageRow, err
 	for rows.Next() {
 		var u UsageRow
 		var started int64
-		if err := rows.Scan(&started, &u.TaskID, &u.TaskTitle, &u.ProviderName, &u.Model, &u.InputTokens, &u.CachedTokens, &u.OutputTokens, &u.Cost); err != nil {
+		if err := rows.Scan(&started, &u.TaskID, &u.ChatID, &u.TaskTitle, &u.ProviderName, &u.Model, &u.InputTokens, &u.CachedTokens, &u.OutputTokens, &u.Cost); err != nil {
 			return nil, err
 		}
 		u.StartedAt = fromMs(started)

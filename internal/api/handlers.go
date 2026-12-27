@@ -820,6 +820,7 @@ type usageGroup struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
 	TaskID   int64  `json:"taskId,omitempty"`
+	ChatID   int64  `json:"chatId,omitempty"` // dòng "theo task" là một phiên chat chứ không phải task
 	Title    string `json:"title,omitempty"`
 	usageTotals
 }
@@ -856,10 +857,15 @@ func (s *server) usage(r *http.Request) (any, error) {
 			byModel[key] = &usageGroup{Provider: u.ProviderName, Model: u.Model}
 		}
 		byModel[key].add(u)
-		if byTask[u.TaskID] == nil {
-			byTask[u.TaskID] = &usageGroup{TaskID: u.TaskID, Title: u.TaskTitle}
+		// Phiên chat đứng chung bảng với task; khóa âm để id phiên không trùng id task.
+		source := u.TaskID
+		if u.ChatID != 0 {
+			source = -u.ChatID
 		}
-		byTask[u.TaskID].add(u)
+		if byTask[source] == nil {
+			byTask[source] = &usageGroup{TaskID: u.TaskID, ChatID: u.ChatID, Title: u.TaskTitle}
+		}
+		byTask[source].add(u)
 	}
 	fresh := func(g *usageGroup) int64 { return g.InputTokens + g.OutputTokens }
 	dayList := collect(byDay, func(a, b *usageGroup) bool { return a.Day > b.Day })

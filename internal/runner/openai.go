@@ -70,7 +70,11 @@ func (o OpenAI) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		}
 	}
 	if len(messages) == 0 {
-		messages = []chatMessage{{Role: "system", Content: systemPrompt}}
+		system := systemPrompt
+		if req.System != "" {
+			system = req.System
+		}
+		messages = []chatMessage{{Role: "system", Content: system}}
 	}
 	messages = append(messages, chatMessage{Role: "user", Content: req.Prompt})
 

@@ -276,6 +276,46 @@ var migrations = []string{
 	INSERT INTO sqlite_sequence (name, seq) SELECT 'schedules_new', seq FROM sqlite_sequence WHERE name = 'schedules';
 	DROP TABLE schedules;
 	ALTER TABLE schedules_new RENAME TO schedules`,
+	// Phiên chat với một agent. Xóa provider hay project thì phiên vẫn còn để đọc lại (cột tên giữ bản chụp), chỉ không
+	// nhắn tiếp được. chat_turns ghi mức dùng của từng lượt trả lời, tính vào trần ngày như một lần chạy của task.
+	`CREATE TABLE chats (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		title         TEXT    NOT NULL DEFAULT '',
+		provider_id   INTEGER REFERENCES providers(id) ON DELETE SET NULL,
+		provider_name TEXT    NOT NULL DEFAULT '',
+		model         TEXT    NOT NULL DEFAULT '',
+		project_id    INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+		project_name  TEXT    NOT NULL DEFAULT '',
+		session_id    TEXT    NOT NULL DEFAULT '',
+		session_data  TEXT    NOT NULL DEFAULT '',
+		status        TEXT    NOT NULL DEFAULT 'idle',
+		error         TEXT    NOT NULL DEFAULT '',
+		created_at    INTEGER NOT NULL,
+		updated_at    INTEGER NOT NULL
+	);
+	CREATE TABLE chat_messages (
+		id         INTEGER PRIMARY KEY AUTOINCREMENT,
+		chat_id    INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		kind       TEXT    NOT NULL,
+		content    TEXT    NOT NULL DEFAULT '',
+		files      TEXT    NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX chat_messages_chat ON chat_messages(chat_id, id);
+	CREATE TABLE chat_turns (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		chat_id       INTEGER NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+		provider_name TEXT    NOT NULL DEFAULT '',
+		model         TEXT    NOT NULL DEFAULT '',
+		input_tokens  INTEGER NOT NULL DEFAULT 0,
+		cached_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cost          REAL    NOT NULL DEFAULT 0,
+		started_at    INTEGER NOT NULL,
+		finished_at   INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX chat_turns_chat ON chat_turns(chat_id, id);
+	CREATE INDEX chat_turns_started ON chat_turns(started_at)`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

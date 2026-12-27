@@ -199,6 +199,15 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
 	}
+	for _, dir := range req.AddDirs {
+		args = append(args, "--add-dir", dir)
+	}
+	prompt := req.Prompt
+	if req.System != "" && req.SessionID == "" {
+		// Lời dặn đi cùng tin nhắn đầu qua stdin thay vì qua tham số dòng lệnh: chữ nhiều dòng, có dấu nháy không an toàn
+		// khi `claude` trên Windows là một file .cmd.
+		prompt = req.System + "\n\n---\n\n" + prompt
+	}
 
 	runCtx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
@@ -209,7 +218,7 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		// Tool call_crew chờ cả một cụm khác chạy xong, có thể nhiều phút.
 		cmd.Env = append(cmd.Env, "MCP_TOOL_TIMEOUT=3600000")
 	}
-	cmd.Stdin = strings.NewReader(req.Prompt)
+	cmd.Stdin = strings.NewReader(prompt)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	stdout, err := cmd.StdoutPipe()
