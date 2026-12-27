@@ -180,8 +180,8 @@ func TestMCPProtocol(t *testing.T) {
 		}
 	}
 	// 14 tool xem và quản lý task (kể cả get_logs), cộng tool của các nhóm bật sẵn khác (xem TestMCPGroupsHideAndBlockTools).
-	if len(list.Tools) != 23 {
-		t.Errorf("có %d tool, muốn 23", len(list.Tools))
+	if len(list.Tools) != 24 {
+		t.Errorf("có %d tool, muốn 24", len(list.Tools))
 	}
 
 	if reply := c.request("resources/list", nil); reply.Error == nil || reply.Error.Code != rpcMethodNotFound {
@@ -228,7 +228,7 @@ func TestMCPProtocol(t *testing.T) {
 		Tools   []string `json:"tools"`
 	}
 	if code := e.call("GET", "/api/mcp-info", nil, &info); code != http.StatusOK || info.URL != e.srv.URL+MCPPath || info.Command == "" ||
-		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 23 {
+		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 24 {
 		t.Errorf("mcp-info: HTTP %d %+v", code, info)
 	}
 }

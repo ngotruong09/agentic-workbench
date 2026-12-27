@@ -4,6 +4,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -377,5 +378,81 @@ func TestReportAPIAndExcelExport(t *testing.T) {
 	}
 	if resp, err := http.Get(e.srv.URL + "/api/reports/export?period=abc"); err != nil || resp.StatusCode != http.StatusBadRequest {
 		t.Errorf("xuất với period sai: %v %v", resp.StatusCode, err)
+	}
+}
+
+// Agent nối qua MCP đọc được báo cáo bằng get_report: cùng số liệu với trang Báo cáo, project gọi bằng tên.
+func TestReportOverMCP(t *testing.T) {
+	e := newEnv(t)
+	projectID, _, _ := e.seed()
+	var done store.Task
+	e.call("POST", "/api/tasks", map[string]any{"title": "Việc đã xong", "assignee": "me", "projectId": projectID, "dueDate": "2000-01-01"}, &done)
+	e.call("POST", "/api/tasks", map[string]any{"title": "Việc quá hạn", "assignee": "me", "dueDate": "2000-01-02"}, nil)
+	e.call("PATCH", "/api/tasks/"+itoa(done.ID), map[string]any{"status": "done"}, nil)
+	var projects struct {
+		Projects []store.Project `json:"projects"`
+	}
+	e.call("GET", "/api/projects", nil, &projects)
+	projectName := projects.Projects[0].Name
+
+	type out struct {
+		Period struct {
+			Kind       string `json:"kind"`
+			Label      string `json:"label"`
+			From       string `json:"from"`
+			To         string `json:"to"`
+			InProgress bool   `json:"inProgress"`
+			Previous   string `json:"previous"`
+		} `json:"period"`
+		Project         string           `json:"project"`
+		Summary         map[string]any   `json:"summary"`
+		PreviousSummary map[string]any   `json:"previousSummary"`
+		ByTime          []map[string]any `json:"byTime"`
+		ByProject       []map[string]any `json:"byProject"`
+		ByAssignee      []map[string]any `json:"byAssignee"`
+		DoneTasks       []map[string]any `json:"doneTasks"`
+		DoneTasksTotal  int              `json:"doneTasksTotal"`
+		OverdueTasks    []map[string]any `json:"overdueTasks"`
+		Problems        []map[string]any `json:"problems"`
+	}
+	c := e.mcp(MCPPath, "codex-test")
+	if !slices.Contains(c.toolNames(), "get_report") {
+		t.Fatal("get_report phải có sẵn trong nhóm Xem")
+	}
+
+	var week out
+	text, failed := c.tool("get_report", nil, &week)
+	if failed || week.Period.Kind != "week" || !week.Period.InProgress || !strings.HasPrefix(week.Period.Label, "Tuần ") || week.Project != "mọi project" {
+		t.Fatalf("get_report mặc định: failed=%v %s", failed, text)
+	}
+	if week.Summary["tasksCreated"] != float64(2) || week.Summary["tasksDone"] != float64(1) || week.Summary["tasksDoneLate"] != float64(1) ||
+		week.Summary["tasksOverdue"] != float64(1) || week.Summary["runs"] != float64(0) || week.Summary["name"] != nil {
+		t.Errorf("tổng của tuần: %v", week.Summary)
+	}
+	// Dòng tổng giữ cả số bằng 0; dòng chia nhỏ thì bỏ, và chỉ ngày có số liệu mới được liệt kê.
+	if v, ok := week.PreviousSummary["tasksCreated"]; !ok || v != float64(0) {
+		t.Errorf("tổng kỳ trước phải có đủ các số, kể cả 0: %v", week.PreviousSummary)
+	}
+	if len(week.ByTime) != 1 || week.ByTime[0]["tasksCreated"] != float64(2) || week.ByTime[0]["runs"] != nil {
+		t.Errorf("theo thời gian: %v", week.ByTime)
+	}
+	if len(week.ByProject) != 2 || len(week.ByAssignee) != 1 || week.ByAssignee[0]["name"] != "Tôi" {
+		t.Errorf("theo project %v, theo người nhận %v", week.ByProject, week.ByAssignee)
+	}
+	if week.DoneTasksTotal != 1 || len(week.DoneTasks) != 1 || week.DoneTasks[0]["title"] != "Việc đã xong" || week.DoneTasks[0]["late"] != true ||
+		len(week.OverdueTasks) != 1 || week.OverdueTasks[0]["status"] != "Cần làm" || week.Problems == nil {
+		t.Errorf("danh sách: xong %v, quá hạn %v, sự cố %v", week.DoneTasks, week.OverdueTasks, week.Problems)
+	}
+
+	var year out
+	if text, failed = c.tool("get_report", map[string]any{"period": "Year", "date": "2020-06-15", "project": strings.ToUpper(projectName)}, &year); failed ||
+		year.Period.Label != "Năm 2020" || year.Period.From != "2020-01-01" || year.Period.To != "2020-12-31" || year.Period.InProgress ||
+		year.Period.Previous != "Năm 2019" || year.Project != projectName || year.Summary["tasksCreated"] != float64(0) || len(year.ByTime) != 0 {
+		t.Errorf("năm 2020 theo project: failed=%v %s", failed, text)
+	}
+	for _, bad := range []map[string]any{{"period": "quarter"}, {"date": "15/06/2020"}, {"project": "không có"}} {
+		if text, failed = c.tool("get_report", bad, nil); !failed {
+			t.Errorf("%v phải bị từ chối, nhận %s", bad, text)
+		}
 	}
 }

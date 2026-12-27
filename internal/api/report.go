@@ -3,10 +3,13 @@ package api
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"workbench/internal/store"
@@ -589,6 +592,154 @@ func (s *server) report(r *http.Request) (any, error) {
 		return nil, err
 	}
 	return body, nil
+}
+
+// ---------- Báo cáo cho agent nối qua MCP ----------
+
+// mcpReportList là số dòng tối đa của mỗi danh sách (task xong, task quá hạn, sự cố) trả cho agent.
+const mcpReportList = 50
+
+// mcpReportRow viết một dòng số liệu cho agent. full là dòng tổng: giữ cả các số bằng 0 để agent khỏi phải đoán; các
+// dòng chia nhỏ thì bỏ số bằng 0 cho gọn.
+func mcpReportRow(r reportRow, full bool) map[string]any {
+	out := map[string]any{}
+	if r.Key != "" {
+		out["name"] = cmp.Or(r.Name, r.Key)
+	}
+	put := func(key string, v float64, value any) {
+		if full || v != 0 {
+			out[key] = value
+		}
+	}
+	count := func(key string, n int) { put(key, float64(n), n) }
+	round1 := func(v float64) float64 { return float64(int64(v*10+0.5)) / 10 }
+	count("tasksCreated", r.Created)
+	count("tasksDone", r.Done)
+	count("tasksDoneOnTime", r.DoneOnTime)
+	count("tasksDoneLate", r.DoneLate)
+	count("tasksDiscarded", r.Discarded)
+	count("tasksOpenAtEnd", r.Open)
+	count("tasksOverdue", r.Overdue)
+	put("avgDaysToFinish", r.LeadSeconds, round1(r.LeadSeconds/86400))
+	count("runs", r.Runs)
+	count("runsSucceeded", r.RunsOK)
+	count("runsFailed", r.RunsFailed)
+	count("runsStoppedByUser", r.RunsCanceled)
+	if rate, ok := r.successRate(); ok {
+		out["runSuccessPercent"] = round1(rate)
+	}
+	count("chatTurns", r.ChatTurns)
+	put("newTokens", float64(r.Tokens), r.Tokens)
+	put("inputTokens", float64(r.InputTokens), r.InputTokens)
+	put("outputTokens", float64(r.OutputTokens), r.OutputTokens)
+	put("cachedTokens", float64(r.CachedTokens), r.CachedTokens)
+	put("costUsd", r.Cost, float64(int64(r.Cost*10000+0.5))/10000)
+	put("agentHours", float64(r.RunSeconds), round1(float64(r.RunSeconds)/3600))
+	count("agentQuestions", r.Questions)
+	count("plansWaiting", r.Plans)
+	count("stallWarnings", r.Stalled)
+	count("loopWarnings", r.Looping)
+	count("tokenCapHits", r.Caps)
+	return out
+}
+
+// mcpReport trả báo cáo của một kỳ cho agent: cùng số liệu với trang Báo cáo, viết gọn và cắt bớt các danh sách dài.
+func (s *server) mcpReport(ctx context.Context, a mcpArgs) (any, int64, error) {
+	q := url.Values{}
+	if v := strings.ToLower(strings.TrimSpace(a.text("period"))); v != "" {
+		q.Set("period", v)
+	}
+	if v := a.text("date"); v != "" {
+		q.Set("date", v)
+	}
+	if name := a.text("project"); name != "" {
+		projects, err := s.store.ListProjects(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		p, n := named(projects, name, func(p store.Project) string { return p.Name })
+		if n == 0 {
+			return nil, 0, badRequest(fmt.Sprintf("Không có project tên %q. Gọi list_projects để xem các project đang có.", name))
+		}
+		q.Set("project", strconv.FormatInt(p.ID, 10))
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/reports?"+q.Encode(), nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	b, _, err := s.loadReport(req)
+	if err != nil {
+		return nil, 0, err
+	}
+
+	rows := func(list []*reportRow, skipEmpty bool) []map[string]any {
+		out := []map[string]any{}
+		for _, r := range list {
+			row := mcpReportRow(*r, false)
+			if skipEmpty && len(row) <= 1 { // chỉ có tên: khoảng thời gian này không có gì
+				continue
+			}
+			out = append(out, row)
+		}
+		return out
+	}
+	done := []map[string]any{}
+	for _, t := range b.Done[:min(len(b.Done), mcpReportList)] {
+		row := map[string]any{
+			"id": t.ID, "title": t.Title, "project": t.Project, "assignee": t.Assignee, "doneAt": mcpTime(t.DoneAt),
+			"daysToFinish": float64(int64(t.LeadSeconds/86400*10+0.5)) / 10, "tokens": t.Tokens,
+		}
+		if t.DueDate != "" {
+			row["dueDate"], row["late"] = strings.Replace(t.DueDate, "T", " ", 1), t.Late
+		}
+		done = append(done, row)
+	}
+	overdue := []map[string]any{}
+	for _, t := range b.Overdue[:min(len(b.Overdue), mcpReportList)] {
+		overdue = append(overdue, map[string]any{
+			"id": t.ID, "title": t.Title, "project": t.Project, "assignee": t.Assignee, "status": statusLabel(t.task),
+			"dueDate": strings.Replace(t.DueDate, "T", " ", 1), "daysLate": t.DaysLate,
+		})
+	}
+	// Sự cố nhiều thì giữ các sự cố mới nhất.
+	problems := []map[string]any{}
+	for _, p := range b.Problems[max(0, len(b.Problems)-mcpReportList):] {
+		row := map[string]any{"at": p.At.Local().Format(mcpTimeLayout), "type": p.Label, "message": clip(p.Message, 300)}
+		if p.TaskID != nil {
+			row["taskId"], row["taskTitle"] = *p.TaskID, p.Title
+		}
+		problems = append(problems, row)
+	}
+	period := map[string]any{
+		"kind": b.Period.Kind, "label": b.Period.Label, "from": b.Period.From.Format("2006-01-02"),
+		"to": b.Period.To.AddDate(0, 0, -1).Format("2006-01-02"), "inProgress": b.Period.Current, "previous": b.Period.PrevLabel,
+		"previousDate": b.Period.Prev, "openAndOverdueCountedAt": b.AsOf.Local().Format(mcpTimeLayout),
+	}
+	return map[string]any{
+		"period":            period,
+		"project":           cmp.Or(b.ProjectName, "mọi project"),
+		"summary":           mcpReportRow(unnamed(b.Summary), true),
+		"previousSummary":   mcpReportRow(unnamed(b.Previous), true),
+		"byTime":            rows(b.Buckets, true),
+		"byProject":         rows(b.Projects, false),
+		"byAssignee":        rows(b.Assignees, false),
+		"byModel":           rows(b.Models, false),
+		"doneTasks":         done,
+		"doneTasksTotal":    len(b.Done),
+		"overdueTasks":      overdue,
+		"overdueTasksTotal": len(b.Overdue),
+		"problems":          problems,
+		"problemsTotal":     len(b.Problems),
+		"notes": "Tuần tính từ thứ hai tới chủ nhật, theo giờ máy. byTime chỉ liệt kê ngày (hoặc tháng) có số liệu. Dòng chia nhỏ bỏ các số bằng 0. " +
+			"newTokens là token vào không lấy từ cache cộng token ra, gồm cả lượt trả lời trong Chat. runSuccessPercent tính trên lần chạy thành công hoặc lỗi, không tính lần người dùng bấm dừng. " +
+			"Task đã xóa không còn trong báo cáo.",
+	}, 0, nil
+}
+
+// unnamed trả về bản sao số liệu của r không kèm tên, để dòng tổng không lặp lại nhãn của kỳ.
+func unnamed(r reportRow) reportRow {
+	r.Key, r.Name = "", ""
+	return r
 }
 
 // ---------- Xuất Excel ----------

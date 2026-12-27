@@ -397,6 +397,8 @@ Trang **Báo cáo** tổng hợp kết quả của một kỳ để bạn xem l�
 
 **Xuất Excel.** Nút **Xuất Excel** tải file `.xlsx` của kỳ đang xem, mỗi phần ở trên là một sheet (8 sheet), sheet đầu đặt số của kỳ này cạnh kỳ trước và mức chênh lệch. Ngày giờ và con số là ô ngày, ô số thật của Excel nên lọc, sắp xếp và tính tiếp được.
 
+**Nhờ agent viết báo cáo.** Agent trong trang Chat và agent ngoài đã nối đọc được báo cáo bằng tool `get_report` (nhóm **Xem**, bật sẵn), với tham số `period` (`week`, `month`, `year`), `date` (một ngày trong kỳ) và `project` (tên project). Ví dụ hỏi trong Chat: “tổng kết tuần này giúp tôi, so với tuần trước” hay “viết báo cáo tháng 11 của project Demo”. Tool trả cùng số liệu với trang Báo cáo; danh sách task xong, task quá hạn và sự cố mỗi loại tối đa 50 dòng.
+
 Cần biết khi đọc số:
 
 - Một task tính là **xong** ở thời điểm nó chuyển sang cột Xong (bạn nhận kết quả, hoặc tự đánh dấu xong). Với database tạo từ bản cũ, task đã xong từ trước lấy giờ của dòng nhật ký nhận kết quả, không có thì lấy lần sửa cuối.
@@ -519,6 +521,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
 | | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
 | | | `get_usage`, `list_activity`, `get_permissions` | Mức dùng token; nhật ký; quyền agent chạy task đang có |
+| | | `get_report` | Báo cáo của một tuần, tháng hoặc năm, kèm số của kỳ trước (xem [Báo cáo](#báo-cáo)) |
 | | | `get_logs` | Log chi tiết của workbench để tìm lỗi: lọc theo ngày, mức, từ khóa, số task (xem [Log chi tiết](#log-chi-tiết)) |
 | **Task** | Bật | `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
 | | | `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |

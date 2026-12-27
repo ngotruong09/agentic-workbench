@@ -165,7 +165,7 @@ type mcpGroup struct {
 }
 
 var mcpGroups = []mcpGroup{
-	{store.MCPGroupView, "Xem", "Xem project, task, người nhận việc, cụm agent, skill, lịch, mức dùng, nhật ký và quyền của agent. Không đổi gì.", false},
+	{store.MCPGroupView, "Xem", "Xem project, task, người nhận việc, cụm agent, skill, lịch, mức dùng, báo cáo theo kỳ, nhật ký, log chi tiết và quyền của agent. Không đổi gì.", false},
 	{store.MCPGroupTask, "Task", "Tạo, sửa, cho chạy và dừng task.", false},
 	{store.MCPGroupDecide, "Duyệt và xóa task", "Duyệt plan, nhận kết quả, bỏ task, xóa task. Bỏ và xóa không làm lại được.", true},
 	{store.MCPGroupCrew, "Cụm agent", "Tạo và sửa cụm agent.", false},
@@ -390,6 +390,16 @@ var mcpTools = []mcpTool{
 			"limit": pInt("Số dòng tối đa, mặc định 200, tối đa 500."),
 		},
 		run: (*server).mcpLogs,
+	},
+	{
+		name: "get_report", group: store.MCPGroupView, title: "Báo cáo theo kỳ",
+		desc: "Báo cáo kết quả của một tuần, một tháng hoặc một năm, kèm số của kỳ liền trước để so sánh: task tạo mới, task xong (đúng hạn, trễ hạn), task còn mở và quá hạn, lần chạy của agent và tỷ lệ thành công, token, chi phí; chia theo thời gian, theo project, theo người nhận, theo model; danh sách task xong, task quá hạn và sự cố (lần chạy lỗi, agent kẹt, chạm trần token). Dùng khi người dùng muốn tổng kết hoặc viết báo cáo tuần, tháng, năm.",
+		props: map[string]any{
+			"period":  pStr("Loại kỳ: week (mặc định, thứ hai tới chủ nhật), month hoặc year."),
+			"date":    pStr("Một ngày bất kỳ trong kỳ cần xem, dạng YYYY-MM-DD. Mặc định là kỳ đang diễn ra. Muốn xem kỳ trước thì đưa một ngày thuộc kỳ đó."),
+			"project": pStr("Chỉ tính những gì thuộc project có tên này (xem list_projects). Mặc định mọi project."),
+		},
+		run: (*server).mcpReport,
 	},
 	{
 		name: "create_task", group: store.MCPGroupTask, title: "Tạo task",
