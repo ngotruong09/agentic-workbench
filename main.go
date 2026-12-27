@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -46,6 +47,7 @@ func main() {
 	if err := applog.Open(logDir, logKeepDays); err != nil {
 		log.Printf("không mở được thư mục log %s, workbench chạy tiếp mà không ghi log ra file: %v", logDir, err)
 	} else {
+		slog.SetDefault(applog.Logger()) // gọi trước SetOutput, vì SetDefault cũng đổi nơi nhận của gói log
 		log.SetFlags(0)
 		log.SetOutput(applog.Writer(os.Stderr))
 		defer applog.Close()
@@ -54,13 +56,13 @@ func main() {
 
 	st, err := store.Open(*dbPath)
 	if err != nil {
-		log.Fatalf("mở database: %v", err)
+		fatalf("mở database: %v", err)
 	}
 	defer st.Close()
 
 	crewAbs, err := filepath.Abs(*crewDir)
 	if err != nil {
-		log.Fatalf("thư mục crew: %v", err)
+		fatalf("thư mục crew: %v", err)
 	}
 	// Máy chỉ có file chạy: bung mã Python của cụm agent ra thư mục crew. Thư mục mã nguồn có sẵn thì giữ nguyên.
 	if unpacked, err := runner.UnpackCrew(crewAbs, crewsrc.Files()); err != nil {
@@ -75,7 +77,7 @@ func main() {
 		store.KindCrew:      crew,
 	})
 	if err != nil {
-		log.Fatalf("khởi tạo engine: %v", err)
+		fatalf("khởi tạo engine: %v", err)
 	}
 
 	// Bot Telegram: báo khi task cần bạn và nhận lệnh từ người đã ghép đôi. Chưa cấu hình thì nó không nối đi đâu.
@@ -91,10 +93,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := eng.Start(ctx); err != nil {
-		log.Fatalf("khởi động engine: %v", err)
+		fatalf("khởi động engine: %v", err)
 	}
 	if err := bot.Start(ctx); err != nil {
-		log.Fatalf("khởi động bot Telegram: %v", err)
+		fatalf("khởi động bot Telegram: %v", err)
 	}
 	crewEnv := runner.NewCrewEnv(ctx, crew, *uvBin)
 
@@ -116,13 +118,20 @@ func main() {
 	fmt.Fprintf(os.Stderr, "%s workbench nghe ở http://%s (db=%s)\n", time.Now().Format("2006/01/02 15:04:05"), *addr, *dbPath)
 	applog.Infof("workbench", "nghe ở http://%s", *addr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("server: %v", err)
+		fatalf("server: %v", err)
 	}
 	// Chờ agent đang chạy dừng hẳn và ghi xong trạng thái trước khi đóng database.
 	eng.Wait()
 	bot.Wait()
 	crewEnv.Wait()
 	applog.Infof("workbench", "đã tắt")
+}
+
+// fatalf báo lỗi rồi thoát. Dùng thay log.Fatalf, vì log ghi bất đồng bộ: thoát ngay thì chính dòng lỗi này không kịp ra file.
+func fatalf(format string, args ...any) {
+	log.Printf(format, args...)
+	applog.Close()
+	os.Exit(1)
 }
 
 // logKeepDays là số ngày giữ file log; file cũ hơn tự bị xóa.

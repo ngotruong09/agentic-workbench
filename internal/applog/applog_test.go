@@ -3,9 +3,11 @@ package applog
 import (
 	"bytes"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -129,5 +131,59 @@ func TestClosedLoggerDropsWrites(t *testing.T) {
 	Infof("x", "không ghi đi đâu cả")
 	if res, err := Read(Query{}); err != nil || len(res.Lines) != 0 || Dir() != "" {
 		t.Errorf("chưa Open mà vẫn có log: %+v %v", res, err)
+	}
+}
+
+// Nhiều goroutine ghi cùng lúc: Close phải ghi nốt mọi dòng đang chờ, mỗi dòng nguyên vẹn.
+func TestCloseWritesEverythingQueued(t *testing.T) {
+	dir, _ := open(t, 14, time.Date(2031, 3, 5, 9, 0, 0, 0, time.Local))
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Go(func() {
+			for i := range 500 {
+				Infof("x", "goroutine %d dòng %d.", g, i)
+			}
+		})
+	}
+	wg.Wait()
+	Close()
+	raw, err := os.ReadFile(filepath.Join(dir, filePrefix+"2031-03-05"+fileSuffix))
+	if err != nil || strings.Count(string(raw), "\n") != 4000 {
+		t.Fatalf("số dòng ra file: %d, muốn 4000 (%v)", strings.Count(string(raw), "\n"), err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+		if !strings.HasPrefix(line, "2031-03-05 09:00:00 INFO  [x] goroutine ") || !strings.HasSuffix(line, ".") {
+			t.Fatalf("dòng bị hỏng: %q", line)
+		}
+	}
+}
+
+// Hàng đợi đầy: nơi gọi không phải chờ, và số dòng bị bỏ được báo trong log.
+func TestFullQueueDropsWithoutBlocking(t *testing.T) {
+	open(t, 14, time.Date(2031, 3, 5, 9, 0, 0, 0, time.Local))
+	Close()
+	// Goroutine ghi chưa chạy, nên hàng đợi hai chỗ chắc chắn đầy.
+	s := &sink{dir: t.TempDir(), keep: 14, queue: make(chan entry, 2), done: make(chan struct{})}
+	std.out.Store(s)
+	for i := range 5 {
+		Infof("x", "dòng %d", i)
+	}
+	go s.run()
+	res, _ := Read(Query{})
+	if len(res.Lines) != 3 || !strings.Contains(strings.Join(res.Lines, "\n"), "WARN  [log] thiếu 3 dòng log") {
+		t.Errorf("hàng đợi đầy: %q", res.Lines)
+	}
+}
+
+func TestSlogLogger(t *testing.T) {
+	open(t, 14, time.Date(2031, 3, 5, 9, 0, 0, 0, time.Local))
+	l := Logger().With(AreaKey, "chat", "phien", 7)
+	r := slog.NewRecord(std.clock(), Warn, "chậm", 0)
+	r.AddAttrs(slog.Int("giay", 3), slog.Group("may", "ten", "a"))
+	if err := l.Handler().Handle(t.Context(), r); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := Read(Query{}); len(res.Lines) != 1 || res.Lines[0] != "2031-03-05 09:00:00 WARN  [chat] chậm phien=7 giay=3 may.ten=a" {
+		t.Errorf("dòng ghi qua slog: %q", res.Lines)
 	}
 }

@@ -5,41 +5,47 @@
 //
 //	2026-12-27 14:05:01 INFO  [lần chạy] task #12 lần chạy #34 kết thúc: succeeded sau 2m10s
 //
+// Bên dưới là log/slog với một Handler riêng, ghi bất đồng bộ: nơi gọi chỉ đưa dòng log vào hàng đợi rồi đi tiếp, một
+// goroutine nền lo che bí mật và ghi file. Hàng đợi đầy thì bỏ dòng mới chứ không bắt nơi gọi chờ, và số dòng bị bỏ được
+// ghi lại trong log. Vì vậy phải gọi Close trước khi thoát chương trình, nếu không các dòng cuối có thể chưa kịp ra file.
+//
 // Log không được chứa bí mật: mọi dòng đi qua mask, che token của bot Telegram, khóa dạng sk-…, giá trị sau Bearer,
 // và các chuỗi đã đăng ký bằng Secret (API key của provider, biến của MCP server).
 package applog
 
 import (
+	"bytes"
+	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 // Level là mức của một dòng log.
-type Level int
+type Level = slog.Level
 
 const (
-	Debug Level = iota // từng bước bên trong: sự kiện của lần chạy, request API
-	Info               // việc đã xảy ra: bắt đầu, kết thúc, ai gọi gì
-	Warn               // đáng để ý nhưng workbench vẫn chạy tiếp
-	Error              // một việc không làm được
+	Debug = slog.LevelDebug // từng bước bên trong: sự kiện của lần chạy, request API
+	Info  = slog.LevelInfo  // việc đã xảy ra: bắt đầu, kết thúc, ai gọi gì
+	Warn  = slog.LevelWarn  // đáng để ý nhưng workbench vẫn chạy tiếp
+	Error = slog.LevelError // một việc không làm được
 )
 
-var levelNames = [...]string{"DEBUG", "INFO", "WARN", "ERROR"}
-
-func (l Level) String() string { return levelNames[l] }
+var levels = [...]Level{Debug, Info, Warn, Error}
 
 // ParseLevel đọc tên mức (debug, info, warn, error), không phân biệt hoa thường.
 func ParseLevel(s string) (Level, bool) {
-	for i, name := range levelNames {
-		if strings.EqualFold(strings.TrimSpace(s), name) {
-			return Level(i), true
+	for _, l := range levels {
+		if strings.EqualFold(strings.TrimSpace(s), l.String()) {
+			return l, true
 		}
 	}
 	return Info, false
@@ -51,19 +57,26 @@ const (
 	dayLayout  = "2006-01-02"
 	timeLayout = "2006-01-02 15:04:05"
 	maxLine    = 4000 // một dòng dài hơn thì cắt bớt
+	queueSize  = 8192 // số dòng chờ ghi tối đa; đầy thì bỏ dòng mới
+	batchSize  = 64 << 10
 )
 
+// logger là trạng thái chung của gói. out là nil khi chưa Open hoặc đã Close.
 type logger struct {
-	mu      sync.Mutex
-	dir     string
-	keep    int // số ngày giữ file
-	day     string
-	file    *os.File
+	out     atomic.Pointer[sink]
+	mu      sync.Mutex // giữ now và secrets
 	now     func() time.Time
-	secrets []string
+	secrets []string // chỉ thêm vào cuối, nên bản chụp của slice dùng được ngoài khóa
 }
 
 var std = &logger{now: time.Now}
+
+func (l *logger) clock() time.Time {
+	l.mu.Lock()
+	now := l.now
+	l.mu.Unlock()
+	return now()
+}
 
 // Open bắt đầu ghi log vào thư mục dir, giữ file của keepDays ngày gần nhất.
 func Open(dir string, keepDays int) error {
@@ -74,53 +87,166 @@ func Open(dir string, keepDays int) error {
 	if err := os.MkdirAll(abs, 0o755); err != nil {
 		return err
 	}
-	std.mu.Lock()
-	defer std.mu.Unlock()
-	std.closeLocked()
-	std.dir, std.keep = abs, keepDays
-	return std.rotateLocked(std.now())
+	Close()
+	s := &sink{dir: abs, keep: keepDays, queue: make(chan entry, queueSize), done: make(chan struct{})}
+	if err := s.rotate(std.clock()); err != nil {
+		return err
+	}
+	go s.run()
+	std.out.Store(s)
+	return nil
 }
 
-// Close đóng file log đang mở và ngừng ghi.
+// Close ghi nốt các dòng đang chờ, đóng file log và ngừng ghi.
 func Close() {
-	std.mu.Lock()
-	defer std.mu.Unlock()
-	std.closeLocked()
-	std.dir = ""
+	if s := std.out.Swap(nil); s != nil {
+		s.sync(true)
+		<-s.done
+	}
+}
+
+// Flush chờ tới khi mọi dòng đã đưa vào hàng đợi được ghi ra file.
+func Flush() {
+	if s := std.out.Load(); s != nil {
+		s.sync(false)
+	}
 }
 
 // Dir trả về thư mục log đang dùng; rỗng nếu chưa Open.
 func Dir() string {
-	std.mu.Lock()
-	defer std.mu.Unlock()
-	return std.dir
+	if s := std.out.Load(); s != nil {
+		return s.dir
+	}
+	return ""
 }
 
-func (l *logger) closeLocked() {
-	if l.file != nil {
-		l.file.Close()
-		l.file = nil
-	}
-	l.day = ""
+// entry là một dòng log đang chờ ghi, hoặc (khi synced khác nil) một yêu cầu ghi hết những gì đứng trước nó.
+type entry struct {
+	at     time.Time
+	level  Level
+	area   string
+	msg    string
+	synced chan struct{}
+	stop   bool
 }
 
-// rotateLocked mở file của ngày hiện tại nếu chưa mở, và xóa file quá hạn giữ khi sang ngày mới.
-func (l *logger) rotateLocked(now time.Time) error {
-	day := now.Format(dayLayout)
-	if l.file != nil && l.day == day {
-		return nil
+// sink ghi các dòng log ra file. Sau Open, chỉ goroutine run được động tới file, day, batch và lines.
+type sink struct {
+	dir   string
+	keep  int // số ngày giữ file
+	queue chan entry
+	done  chan struct{} // đóng khi run kết thúc
+	lost  atomic.Int64  // số dòng chưa ra được file: hàng đợi đầy hoặc ghi lỗi
+
+	day   string
+	file  *os.File
+	batch bytes.Buffer
+	lines int64 // số dòng trong batch
+}
+
+// add đưa một dòng vào hàng đợi, không bao giờ chờ.
+func (s *sink) add(e entry) {
+	select {
+	case s.queue <- e:
+	default:
+		s.lost.Add(1)
 	}
-	l.closeLocked()
-	f, err := os.OpenFile(filepath.Join(l.dir, filePrefix+day+fileSuffix), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+}
+
+// sync chờ mọi dòng đã vào hàng đợi trước lời gọi này được ghi ra file; stop thì goroutine ghi dừng luôn sau đó.
+func (s *sink) sync(stop bool) {
+	e := entry{synced: make(chan struct{}), stop: stop}
+	select {
+	case s.queue <- e:
+	case <-s.done:
+		return
+	}
+	select {
+	case <-e.synced:
+	case <-s.done:
+	}
+}
+
+// run lấy từng dòng trong hàng đợi, gom lại và ghi ra file ngay khi hàng đợi cạn, nên lúc bình thường log ra file gần
+// như tức thì, còn lúc dồn dập thì nhiều dòng đi chung một lần ghi.
+func (s *sink) run() {
+	defer close(s.done)
+	defer s.closeFile()
+	for e := range s.queue {
+		if e.synced == nil {
+			s.format(e)
+		}
+		if e.synced != nil || len(s.queue) == 0 || s.batch.Len() >= batchSize {
+			s.reportLost()
+			s.commit()
+		}
+		if e.synced != nil {
+			close(e.synced)
+		}
+		if e.stop {
+			return
+		}
+	}
+}
+
+func (s *sink) format(e entry) {
+	if s.file == nil || s.day != e.at.Format(dayLayout) {
+		s.commit() // các dòng đang gom thuộc file của ngày trước
+		if err := s.rotate(e.at); err != nil {
+			s.lost.Add(1)
+			return
+		}
+	}
+	fmt.Fprintf(&s.batch, "%s %-5s [%s] %s\n", e.at.Format(timeLayout), e.level, e.area, std.mask(oneLine(e.msg)))
+	s.lines++
+}
+
+// reportLost ghi vào log số dòng đã mất kể từ lần báo trước, để người đọc biết log có chỗ thiếu.
+func (s *sink) reportLost() {
+	if n := s.lost.Swap(0); n > 0 {
+		before := s.lines
+		s.format(entry{at: std.clock(), level: Warn, area: "log", msg: fmt.Sprintf("thiếu %d dòng log: ghi không kịp hoặc không ghi được ra file", n)})
+		if s.lines == before { // vẫn không mở được file: giữ số cũ để báo sau
+			s.lost.Store(n)
+			return
+		}
+		s.lines += n // ghi hỏng dòng báo này thì n dòng kia phải được báo lại
+	}
+}
+
+func (s *sink) commit() {
+	if s.batch.Len() == 0 {
+		return
+	}
+	if _, err := s.file.Write(s.batch.Bytes()); err != nil {
+		s.lost.Add(s.lines)
+	}
+	s.batch.Reset()
+	s.lines = 0
+}
+
+func (s *sink) closeFile() {
+	if s.file != nil {
+		s.file.Close()
+		s.file = nil
+	}
+	s.day = ""
+}
+
+// rotate mở file log của ngày chứa at và xóa các file quá hạn giữ.
+func (s *sink) rotate(at time.Time) error {
+	s.closeFile()
+	day := at.Format(dayLayout)
+	f, err := os.OpenFile(filepath.Join(s.dir, filePrefix+day+fileSuffix), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
 	}
-	l.file, l.day = f, day
-	if l.keep > 0 {
-		oldest := now.AddDate(0, 0, -(l.keep - 1)).Format(dayLayout)
-		for _, d := range daysIn(l.dir) {
+	s.file, s.day = f, day
+	if s.keep > 0 {
+		oldest := at.AddDate(0, 0, -(s.keep - 1)).Format(dayLayout)
+		for _, d := range daysIn(s.dir) {
 			if d < oldest {
-				os.Remove(filepath.Join(l.dir, filePrefix+d+fileSuffix))
+				os.Remove(filepath.Join(s.dir, filePrefix+d+fileSuffix))
 			}
 		}
 	}
@@ -179,8 +305,11 @@ var secretPatterns = []*regexp.Regexp{
 
 const masked = "***"
 
-func (l *logger) maskLocked(s string) string {
-	for _, secret := range l.secrets {
+func (l *logger) mask(s string) string {
+	l.mu.Lock()
+	secrets := l.secrets
+	l.mu.Unlock()
+	for _, secret := range secrets {
 		s = strings.ReplaceAll(s, secret, masked)
 	}
 	s = secretPatterns[0].ReplaceAllString(s, masked)
@@ -200,28 +329,85 @@ func oneLine(s string) string {
 	return s
 }
 
-func (l *logger) write(level Level, area, msg string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.dir == "" {
-		return
+// AreaKey là tên thuộc tính slog cho biết phần nào của workbench sinh ra dòng log (lần chạy, chat, mcp, …).
+const AreaKey = "area"
+
+const defaultArea = "hệ thống"
+
+// handler là slog.Handler đưa các dòng log vào hàng đợi của gói. Thuộc tính area nằm trong ngoặc vuông, các thuộc tính
+// khác nối vào cuối dòng dạng tên=giá trị.
+type handler struct {
+	area   string
+	attrs  string // các thuộc tính đã gắn bằng With, đã thành chữ
+	prefix string // tên các nhóm đang mở, kèm dấu chấm
+}
+
+// Logger trả về slog.Logger ghi vào file log của workbench.
+func Logger() *slog.Logger { return slog.New(handler{area: defaultArea}) }
+
+func (h handler) Enabled(context.Context, slog.Level) bool { return std.out.Load() != nil }
+
+func (h handler) Handle(_ context.Context, r slog.Record) error {
+	s := std.out.Load()
+	if s == nil {
+		return nil
 	}
-	now := l.now()
-	if err := l.rotateLocked(now); err != nil {
-		return
+	r.Attrs(func(a slog.Attr) bool {
+		h.add(a)
+		return true
+	})
+	s.add(entry{at: r.Time, level: r.Level, area: h.area, msg: r.Message + h.attrs})
+	return nil
+}
+
+func (h handler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	for _, a := range attrs {
+		h.add(a)
 	}
-	fmt.Fprintf(l.file, "%s %-5s [%s] %s\n", now.Format(timeLayout), level, area, l.maskLocked(oneLine(msg)))
+	return h
+}
+
+func (h handler) WithGroup(name string) slog.Handler {
+	if name != "" {
+		h.prefix += name + "."
+	}
+	return h
+}
+
+func (h *handler) add(a slog.Attr) {
+	a.Value = a.Value.Resolve()
+	switch {
+	case a.Equal(slog.Attr{}):
+	case a.Value.Kind() == slog.KindGroup:
+		inner := *h
+		if a.Key != "" {
+			inner.prefix += a.Key + "."
+		}
+		for _, g := range a.Value.Group() {
+			inner.add(g)
+		}
+		h.area, h.attrs = inner.area, inner.attrs
+	case h.prefix == "" && a.Key == AreaKey:
+		h.area = a.Value.String()
+	default:
+		h.attrs += " " + h.prefix + a.Key + "=" + a.Value.String()
+	}
 }
 
 // Debugf, Infof, Warnf, Errorf ghi một dòng log. area là phần của workbench sinh ra dòng đó (lần chạy, chat, mcp, …).
-func Debugf(area, format string, args ...any) { std.write(Debug, area, fmt.Sprintf(format, args...)) }
-func Infof(area, format string, args ...any)  { std.write(Info, area, fmt.Sprintf(format, args...)) }
-func Warnf(area, format string, args ...any)  { std.write(Warn, area, fmt.Sprintf(format, args...)) }
-func Errorf(area, format string, args ...any) { std.write(Error, area, fmt.Sprintf(format, args...)) }
+func Debugf(area, format string, args ...any) { Logf(Debug, area, format, args...) }
+func Infof(area, format string, args ...any)  { Logf(Info, area, format, args...) }
+func Warnf(area, format string, args ...any)  { Logf(Warn, area, format, args...) }
+func Errorf(area, format string, args ...any) { Logf(Error, area, format, args...) }
 
 // Logf ghi một dòng ở mức cho trước.
 func Logf(level Level, area, format string, args ...any) {
-	std.write(level, area, fmt.Sprintf(format, args...))
+	h := handler{area: area}
+	if !h.Enabled(context.Background(), level) {
+		return
+	}
+	// Dựng câu ngay tại đây, không để goroutine nền làm: args có thể bị nơi gọi sửa sau khi hàm này trả về.
+	h.Handle(context.Background(), slog.NewRecord(std.clock(), level, fmt.Sprintf(format, args...), 0))
 }
 
 // Clip cắt s còn tối đa n ký tự, để nội dung dài (kết quả tool, câu trả lời) không làm phình file log.
@@ -241,12 +427,9 @@ func (w stdWriter) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	if w.console != nil {
-		std.mu.Lock()
-		now, line := std.now(), std.maskLocked(msg)
-		std.mu.Unlock()
-		fmt.Fprintf(w.console, "%s %s\n", now.Format("2006/01/02 15:04:05"), line)
+		fmt.Fprintf(w.console, "%s %s\n", std.clock().Format("2006/01/02 15:04:05"), std.mask(msg))
 	}
-	std.write(Warn, "hệ thống", msg)
+	Warnf(defaultArea, "%s", msg)
 	return len(p), nil
 }
 
@@ -282,9 +465,8 @@ func Read(q Query) (Result, error) {
 	if dir == "" {
 		return Result{Lines: []string{}, Days: []string{}}, nil
 	}
-	std.mu.Lock()
-	today := std.now().Format(dayLayout)
-	std.mu.Unlock()
+	Flush() // để kết quả có cả những dòng vừa ghi
+	today := std.clock().Format(dayLayout)
 	if q.Day == "" {
 		q.Day = today
 	}
@@ -345,9 +527,9 @@ lines:
 func lineLevel(line string) Level {
 	if len(line) > len(timeLayout)+1 {
 		rest := line[len(timeLayout)+1:]
-		for i, name := range levelNames {
-			if strings.HasPrefix(rest, name) {
-				return Level(i)
+		for _, l := range levels {
+			if strings.HasPrefix(rest, l.String()) {
+				return l
 			}
 		}
 	}
