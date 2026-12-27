@@ -5,6 +5,7 @@ import ActivityPage from "./pages/Activity";
 import ChatPage from "./pages/Chat";
 import CrewsPage from "./pages/Crews";
 import GanttPage from "./pages/Gantt";
+import ReportsPage from "./pages/Reports";
 import SchedulesPage from "./pages/Schedules";
 import SettingsPage from "./pages/Settings";
 import SkillsPage from "./pages/Skills";
@@ -71,6 +72,13 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     desc: "Token và chi phí theo ngày, theo model và theo task.",
   },
   {
+    path: "/reports",
+    label: "Báo cáo",
+    icon: "report",
+    title: "Báo cáo",
+    desc: "Kết quả công việc theo tuần, tháng hoặc năm: task tạo mới và task xong, lần chạy của agent, token và chi phí, task quá hạn và sự cố. Xuất được ra Excel.",
+  },
+  {
     path: "/activity",
     label: "Nhật ký",
     icon: "activity",
@@ -102,7 +110,7 @@ export default function App() {
   const status = usePoll(api.status, 3000);
   const section = "/" + (route.split("/")[1] ?? "");
   // Trang chi tiết task nằm dưới trang đã mở nó (#/tasks/12, #/list/12, #/gantt/12, …), để nút quay về trả đúng chỗ.
-  const taskId = route.match(/^\/(?:tasks|list|gantt|usage|activity)\/(\d+)$/)?.[1];
+  const taskId = route.match(/^\/(?:tasks|list|gantt|usage|reports|activity)\/(\d+)$/)?.[1];
   const current = NAV.find((item) => item.path === section) ?? NAV[0];
   // #/chat là phiên mới, #/chat/7 là phiên số 7.
   const chat = current.path === "/chat";
@@ -186,6 +194,8 @@ export default function App() {
             <SchedulesPage />
           ) : current.path === "/usage" ? (
             <UsagePage />
+          ) : current.path === "/reports" ? (
+            <ReportsPage />
           ) : current.path === "/activity" ? (
             <ActivityPage />
           ) : current.path === "/settings" ? (

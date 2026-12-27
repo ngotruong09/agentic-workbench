@@ -3263,3 +3263,209 @@ button.link:hover:not(:disabled) {
   display: block;
   margin-top: 4px;
 }
+
+/* ---------- Báo cáo ---------- */
+
+.report-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.report-nav button.ghost {
+  padding: 6px 10px;
+}
+
+.report-next .icon {
+  transform: scaleX(-1);
+}
+
+.report-period {
+  min-width: 15.5em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Đang tải kỳ khác: giữ nguyên báo cáo đang hiện, chỉ làm mờ. */
+.report-loading {
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+
+.delta-good {
+  color: var(--ok);
+}
+
+.delta-bad {
+  color: var(--error);
+}
+
+.report-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 14px;
+}
+
+.report-details > summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.92rem;
+  padding: 2px 0;
+}
+
+.report-details[open] > summary {
+  margin-bottom: 10px;
+}
+
+.report-message {
+  min-width: 18em;
+  overflow-wrap: anywhere;
+}
+
+.report-task {
+  min-width: 14em;
+}
+
+/* Biểu đồ cột. Hai màu loạt số liệu đã qua kiểm tra phân biệt màu trên cả nền sáng lẫn nền tối; chữ luôn dùng màu chữ
+   của trang, màu chỉ nằm trên cột và ô chú giải. */
+.chart {
+  --series-1: #257de0;
+  --series-2: #f47230;
+  gap: 10px;
+  padding: 16px 18px 12px;
+  min-width: 0;
+}
+
+@media (prefers-color-scheme: dark) {
+  .chart {
+    --series-1: #338ced;
+    --series-2: #e76624;
+  }
+}
+
+.chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 16px;
+}
+
+.chart-head h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.chart-legend {
+  display: flex;
+  gap: 14px;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.chart-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chart-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.chart-line {
+  width: 12px;
+  height: 3px;
+  border-radius: 2px;
+}
+
+.chart-swatch.chart-s1,
+.chart-line.chart-s1 {
+  background: var(--series-1);
+}
+
+.chart-swatch.chart-s2,
+.chart-line.chart-s2 {
+  background: var(--series-2);
+}
+
+.chart-box {
+  position: relative;
+  min-height: 220px;
+}
+
+.chart-box svg {
+  display: block;
+}
+
+.chart-empty {
+  display: grid;
+  place-items: center;
+  height: 220px;
+  margin: 0;
+}
+
+.chart-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart-base {
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.chart-tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+path.chart-s1 {
+  fill: var(--series-1);
+}
+
+path.chart-s2 {
+  fill: var(--series-2);
+}
+
+.chart-hover {
+  fill: var(--sunken);
+}
+
+.chart-hit {
+  fill: transparent;
+}
+
+.chart-tip {
+  position: absolute;
+  top: 4px;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 180px;
+  padding: 8px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  font-size: 0.84rem;
+  pointer-events: none;
+}
+
+.chart-tip-title {
+  color: var(--muted);
+}
+
+.chart-tip-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.chart-tip-row strong {
+  font-variant-numeric: tabular-nums;
+}

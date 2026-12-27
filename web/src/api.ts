@@ -385,6 +385,103 @@ export interface Status {
   dailyTokenCap: number;
 }
 
+
+export type ReportPeriod = "week" | "month" | "year";
+
+/** Một dòng số liệu của báo cáo: cả kỳ, một ngày hoặc tháng trong kỳ, một project, một người nhận hoặc một model. */
+export interface ReportRow {
+  key: string;
+  /** Tên đầy đủ của khoảng thời gian; chỉ có ở các dòng theo thời gian. */
+  name?: string;
+  created: number;
+  done: number;
+  doneOnTime: number;
+  doneLate: number;
+  discarded: number;
+  /** Task còn mở ở cuối kỳ, hoặc lúc lập báo cáo nếu kỳ chưa hết. */
+  open: number;
+  overdue: number;
+  /** Trung bình số giây từ lúc tạo tới lúc xong của các task xong trong kỳ. */
+  leadSeconds: number;
+  runs: number;
+  runsOk: number;
+  runsFailed: number;
+  runsCanceled: number;
+  chatTurns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cachedTokens: number;
+  /** Token mới: vào (không tính cache) cộng ra. */
+  tokens: number;
+  cost: number;
+  runSeconds: number;
+  questions: number;
+  plans: number;
+  stalled: number;
+  looping: number;
+  caps: number;
+}
+
+export interface ReportTask {
+  id: number;
+  title: string;
+  project: string;
+  assignee: string;
+  priority: Priority;
+  status: TaskStatus;
+  waitingFor: Task["waitingFor"];
+  dueDate: string;
+  createdAt: string;
+  doneAt: string | null;
+  leadSeconds: number;
+  /** Xong sau hạn chót. */
+  late: boolean;
+  /** Số ngày đã quá hạn, với task chưa xong. */
+  daysLate: number;
+  tokens: number;
+  cost: number;
+}
+
+export interface ReportProblem {
+  at: string;
+  kind: string;
+  label: string;
+  taskId: number | null;
+  title: string;
+  message: string;
+}
+
+export interface Report {
+  period: {
+    kind: ReportPeriod;
+    label: string;
+    /** Ngày đầu kỳ, YYYY-MM-DD. */
+    date: string;
+    from: string;
+    to: string;
+    /** Ngày đầu của kỳ liền trước và kỳ liền sau. */
+    prev: string;
+    next: string;
+    /** Kỳ đang diễn ra. */
+    current: boolean;
+    prevLabel: string;
+  };
+  projectId: number;
+  projectName: string;
+  generatedAt: string;
+  /** Thời điểm tính "còn mở" và "quá hạn". */
+  asOf: string;
+  summary: ReportRow;
+  previous: ReportRow;
+  buckets: ReportRow[];
+  projects: ReportRow[];
+  assignees: ReportRow[];
+  models: ReportRow[];
+  doneTasks: ReportTask[];
+  overdueTasks: ReportTask[];
+  problems: ReportProblem[];
+}
+
 export interface UsageTotals {
   runs: number;
   inputTokens: number;
@@ -535,6 +632,9 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 
 const get = <T,>(path: string) => request<T>("GET", path);
 
+const reportQuery = (period: ReportPeriod, date: string, project: number) =>
+  new URLSearchParams({ period, ...(date ? { date } : {}), ...(project ? { project: String(project) } : {}) }).toString();
+
 export const api = {
   status: () => get<Status>("/api/status"),
 
@@ -624,6 +724,10 @@ export const api = {
   runSchedule: (id: number) => request<Task>("POST", `/api/schedules/${id}/run`),
 
   usage: (days: number) => get<Usage>(`/api/usage?days=${days}`),
+  /** Báo cáo của một kỳ. date là một ngày bất kỳ trong kỳ (YYYY-MM-DD), rỗng là kỳ đang diễn ra; project 0 là mọi project. */
+  report: (period: ReportPeriod, date: string, project: number) => get<Report>(`/api/reports?${reportQuery(period, date, project)}`),
+  /** Địa chỉ tải báo cáo của kỳ dưới dạng file Excel, mỗi phần một sheet. */
+  exportReportUrl: (period: ReportPeriod, date: string, project: number) => `/api/reports/export?${reportQuery(period, date, project)}`,
   activity: () => get<{ activity: Activity[] }>("/api/activity").then((d) => d.activity),
   telegram: () => get<Telegram>("/api/telegram"),
   /** Token rỗng là giữ token đang lưu. */

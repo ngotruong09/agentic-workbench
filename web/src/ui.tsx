@@ -29,6 +29,7 @@ const ICONS = {
   send: "M4 12l16-8-6 16-3-7z",
   stop: "M7 7h10v10H7z",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  report: "M7 3h7l4 4v14H7zM14 3v4h4M10 17v-3M13 17v-6M16 17v-2",
 } as const;
 
 export type IconName = keyof typeof ICONS;

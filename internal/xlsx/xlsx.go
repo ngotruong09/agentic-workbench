@@ -27,6 +27,7 @@ const (
 	kindDecimal
 	kindTime
 	kindDate
+	kindFixed
 )
 
 // Cell là một ô. Giá trị zero là ô trống.
@@ -49,6 +50,9 @@ func Int(n int64) Cell { return Cell{kind: kindInt, num: float64(n)} }
 
 // Decimal là ô số thập phân, hiện 4 chữ số sau dấu phẩy.
 func Decimal(f float64) Cell { return Cell{kind: kindDecimal, num: f} }
+
+// Fixed là ô số thập phân hiện 1 chữ số sau dấu phẩy, dùng cho số giờ, số ngày, tỷ lệ phần trăm.
+func Fixed(f float64) Cell { return Cell{kind: kindFixed, num: f} }
 
 // Time là ô ngày giờ theo giờ địa phương của t. Con trỏ nil hoặc thời điểm zero cho ô trống.
 func Time(t *time.Time) Cell {
@@ -93,6 +97,7 @@ const (
 	styleDecimal = 4
 	styleDate    = 5
 	styleText    = 6
+	styleFixed   = 7
 )
 
 const header = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n"
@@ -102,14 +107,14 @@ const rootRels = header + `<Relationships xmlns="http://schemas.openxmlformats.o
 	`</Relationships>`
 
 const styles = header + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-	`<numFmts count="3"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/><numFmt numFmtId="165" formatCode="#,##0.0000"/>` +
-	`<numFmt numFmtId="166" formatCode="dd/mm/yyyy"/></numFmts>` +
+	`<numFmts count="4"><numFmt numFmtId="164" formatCode="dd/mm/yyyy hh:mm"/><numFmt numFmtId="165" formatCode="#,##0.0000"/>` +
+	`<numFmt numFmtId="166" formatCode="dd/mm/yyyy"/><numFmt numFmtId="167" formatCode="#,##0.0"/></numFmts>` +
 	`<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>` +
 	`<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>` +
 	`<fill><patternFill patternType="solid"><fgColor rgb="FFE5EBF3"/><bgColor indexed="64"/></patternFill></fill></fills>` +
 	`<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
 	`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-	`<cellXfs count="7">` +
+	`<cellXfs count="8">` +
 	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
 	`<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
 	`<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
@@ -117,6 +122,7 @@ const styles = header + `<styleSheet xmlns="http://schemas.openxmlformats.org/sp
 	`<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+	`<xf numFmtId="167" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`</cellXfs>` +
 	`<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
 	`</styleSheet>`
@@ -278,6 +284,8 @@ func writeSheet(w io.Writer, cols []Column, rows [][]Cell) error {
 				numCell(&sb, ref(i, line), c.num, styleTime)
 			case kindDate:
 				numCell(&sb, ref(i, line), c.num, styleDate)
+			case kindFixed:
+				numCell(&sb, ref(i, line), c.num, styleFixed)
 			}
 		}
 		sb.WriteString(`</row>`)

@@ -21,6 +21,7 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 - [Điều khiển việc chạy](#điều-khiển-việc-chạy)
 - [Theo dõi agent đang chạy](#theo-dõi-agent-đang-chạy)
 - [Kiểm soát token](#kiểm-soát-token)
+- [Báo cáo](#báo-cáo)
 
 **Mở rộng**
 
@@ -162,6 +163,7 @@ Thêm sau `.\workbench.exe` hoặc `.\run.ps1`, hoặc đặt bằng biến môi
 | **Skill** | Thư viện skill của workbench: tạo, sửa, xóa, nhập từ `~/.claude/skills` |
 | **Lịch** | Tạo task định kỳ theo biểu thức cron |
 | **Mức dùng** | Token theo ngày, theo model, theo task và phiên chat |
+| **Báo cáo** | Kết quả theo tuần, tháng hoặc năm, so với kỳ trước: task tạo mới và task xong, lần chạy của agent, token và chi phí, task quá hạn, sự cố; xuất ra Excel |
 | **Nhật ký** | 300 sự kiện gần nhất |
 | **Cài đặt** | Project, provider, MCP server, trần token, ngưỡng cảnh báo agent kẹt, quyền của agent, bot Telegram, thư mục log |
 
@@ -377,6 +379,31 @@ Trần tính trên **token mới**: token vào không lấy từ cache cộng to
 | Số lượt tối đa của một lần chạy | 50 | Lần chạy bị dừng, phần đã làm được giữ lại |
 
 Trong lúc Claude Code đang chạy, số token ra của tin nhắn đang sinh được ước lượng từ độ dài nội dung; con số chính xác được ghi lại khi lần chạy kết thúc bình thường.
+
+## Báo cáo
+
+Trang **Báo cáo** tổng hợp kết quả của một kỳ để bạn xem lại hoặc mang đi báo cáo. Chọn **Tuần**, **Tháng** hoặc **Năm**, bấm mũi tên để lùi về kỳ trước hay tới kỳ sau, và lọc theo project nếu cần. Tuần tính từ thứ hai tới chủ nhật, theo giờ của máy.
+
+| Phần | Nội dung |
+|---|---|
+| **Tổng quan** | Task xong (đúng hạn, trễ hạn, thời gian hoàn thành trung bình), task tạo mới, task bị bỏ, task còn mở và quá hạn, lần chạy của agent và tỷ lệ thành công, token mới, chi phí, thời gian agent chạy, số sự cố, số lần agent cần bạn (hỏi lại, plan chờ duyệt). Mỗi số kèm mức tăng giảm so với kỳ liền trước |
+| **Theo thời gian** | Hai biểu đồ cột (task tạo mới và task xong; token mới) kèm bảng số liệu. Kỳ tuần và tháng chia theo ngày, kỳ năm chia theo tháng |
+| **Theo project** | Mỗi project một dòng: task tạo mới, xong, trễ hạn, còn mở, quá hạn, lần chạy, tỷ lệ thành công, token, chi phí, thời gian agent chạy |
+| **Theo người nhận** | Cùng các cột đó cho từng người nhận: bạn, từng agent (provider và model), từng cụm agent, và một dòng riêng cho trang Chat |
+| **Theo model** | Lần chạy, lượt chat, token vào, ra, từ cache và chi phí của từng model |
+| **Task xong trong kỳ** | Từng task: xong lúc nào, mất bao lâu, đúng hay trễ hạn, token đã dùng |
+| **Task quá hạn chưa xong** | Task còn mở mà đã qua hạn chót, trễ nhiều nhất đứng trước |
+| **Sự cố** | Lần chạy lỗi, lần bị ngắt giữa chừng, cảnh báo agent im lặng hoặc lặp, lần chạm trần token |
+
+**Xuất Excel.** Nút **Xuất Excel** tải file `.xlsx` của kỳ đang xem, mỗi phần ở trên là một sheet (8 sheet), sheet đầu đặt số của kỳ này cạnh kỳ trước và mức chênh lệch. Ngày giờ và con số là ô ngày, ô số thật của Excel nên lọc, sắp xếp và tính tiếp được.
+
+Cần biết khi đọc số:
+
+- Một task tính là **xong** ở thời điểm nó chuyển sang cột Xong (bạn nhận kết quả, hoặc tự đánh dấu xong). Với database tạo từ bản cũ, task đã xong từ trước lấy giờ của dòng nhật ký nhận kết quả, không có thì lấy lần sửa cuối.
+- **Còn mở** và **quá hạn** tính ở cuối kỳ; kỳ đang diễn ra thì tính ở lúc lập báo cáo. Task đã xong rồi được mở lại coi như chưa từng xong.
+- Lần chạy tính vào kỳ theo lúc nó bắt đầu. Tỷ lệ thành công tính trên các lần chạy có kết quả (thành công hoặc lỗi), không tính lần bạn bấm dừng.
+- Token và chi phí gồm cả lượt trả lời trong trang Chat. “Token mới” là token vào không lấy từ cache cộng token ra, như ở trang Mức dùng.
+- Task đã xóa không còn trong báo cáo, kể cả báo cáo của kỳ cũ.
 
 ## Provider và quyền của agent
 
@@ -628,7 +655,7 @@ Test không gọi model thật:
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
 | `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
-| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`) và phục vụ giao diện |
+| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
 
@@ -649,6 +676,8 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
 | GET, PUT | `/settings` | Các giới hạn và quyền của agent; `stallMinutes` (0–1440) và `loopRepeats` (0, hoặc 2–100) là hai ngưỡng cảnh báo agent kẹt, 0 là tắt |
 | GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`) |
+| GET | `/reports?period=week&date=2026-12-27&project=1` | Báo cáo của một kỳ. `period` là `week` (mặc định), `month` hoặc `year`; `date` là một ngày bất kỳ trong kỳ, bỏ trống là kỳ đang diễn ra; `project` bỏ trống là mọi project. Trả `period`, `summary`, `previous` (kỳ liền trước), `buckets`, `projects`, `assignees`, `models`, `doneTasks`, `overdueTasks`, `problems` |
+| GET | `/reports/export` | Cùng tham số, trả file `.xlsx` của báo cáo |
 | GET | `/activity` | 300 sự kiện gần nhất |
 | GET | `/logs` | Log chi tiết: `?date=YYYY-MM-DD&level=info&q=từ khóa&task=12&limit=200`, mọi tham số đều không bắt buộc. Trả `{"dir", "day", "lines", "matched", "days"}` |
 | POST | `/logs/open` | Mở thư mục log trên máy |

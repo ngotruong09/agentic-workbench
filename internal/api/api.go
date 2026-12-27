@@ -154,6 +154,8 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	}
 
 	route("GET /api/usage", s.usage)
+	route("GET /api/reports", s.report)
+	mux.HandleFunc("GET /api/reports/export", s.exportReport)
 	route("GET /api/activity", s.activity)
 	route("GET /api/settings", s.getSettings)
 	route("PUT /api/settings", s.putSettings)

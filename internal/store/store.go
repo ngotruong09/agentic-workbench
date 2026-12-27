@@ -321,6 +321,20 @@ var migrations = []string{
 	`ALTER TABLE providers ADD COLUMN context_limit INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE chats ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE chats ADD COLUMN context_limit  INTEGER NOT NULL DEFAULT 0`,
+	// Báo cáo theo kỳ cần biết task xong (hoặc bị bỏ) lúc nào. tasks.status_at: lúc task vào trạng thái hiện tại; trigger
+	// ghi lại mỗi lần status đổi, ở bất cứ chỗ nào trong mã. Task cũ lấy giờ của dòng nhật ký tương ứng, không có thì lấy
+	// lần sửa cuối.
+	`ALTER TABLE tasks ADD COLUMN status_at INTEGER NOT NULL DEFAULT 0;
+	UPDATE tasks SET status_at = CASE
+		WHEN status = 'done' THEN COALESCE((SELECT MAX(a.created_at) FROM activity a
+			WHERE a.task_id = tasks.id AND a.kind IN ('task.accepted', 'task.moved')), updated_at)
+		WHEN status = 'discarded' THEN COALESCE((SELECT MAX(a.created_at) FROM activity a
+			WHERE a.task_id = tasks.id AND a.kind = 'task.discarded'), updated_at)
+		ELSE updated_at END;
+	CREATE TRIGGER tasks_status_at AFTER UPDATE OF status ON tasks WHEN NEW.status <> OLD.status
+	BEGIN
+		UPDATE tasks SET status_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id;
+	END`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -445,7 +459,11 @@ type Task struct {
 	RunEndedAt   *time.Time `json:"runEndedAt"`   // lần chạy cuối cùng kết thúc; nil khi chưa chạy hoặc còn đang chạy
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`
+	StatusAt     time.Time  `json:"statusAt"` // lúc task vào trạng thái hiện tại; với task đã xong là lúc xong
 }
+
+// Closed cho biết task đã đóng: đã xong hoặc đã bỏ (cột Xong của bảng task).
+func (t Task) Closed() bool { return t.Status == StatusDone || t.Status == StatusDiscarded }
 
 // TaskFields là phần của task mà người dùng nhập. ProjectID, ProviderID và CrewID bằng 0 nghĩa là không có.
 type TaskFields struct {
@@ -539,7 +557,7 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
 	COALESCE((SELECT SUM(r.input_tokens + r.output_tokens) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.task_id = t.id), 0),
-	t.queued_at, t.created_at, t.updated_at
+	t.queued_at, t.created_at, t.updated_at, t.status_at
 	FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN providers pr ON pr.id = t.provider_id
 	LEFT JOIN crews c ON c.id = t.crew_id`
 
@@ -547,12 +565,12 @@ func scanTask(row scanner) (Task, error) {
 	var t Task
 	var projectID, providerID, crewID, scheduleID sql.NullInt64
 	var deps, mcp, skills string
-	var queued, created, updated, startAt, runStart, runEnd int64
+	var queued, created, updated, statusAt, startAt, runStart, runEnd int64
 	var priority int
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &skills, &t.SkillsMust, &runStart, &runEnd,
-		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated)
+		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt)
 	if err != nil {
 		return Task{}, err
 	}
@@ -569,7 +587,7 @@ func scanTask(row scanner) (Task, error) {
 			t.DependsOn = append(t.DependsOn, id)
 		}
 	}
-	t.QueuedAt, t.CreatedAt, t.UpdatedAt = optTime(queued), fromMs(created), fromMs(updated)
+	t.QueuedAt, t.CreatedAt, t.UpdatedAt, t.StatusAt = optTime(queued), fromMs(created), fromMs(updated), fromMs(statusAt)
 	return t, nil
 }
 
@@ -598,10 +616,10 @@ func (s *Store) CreateTasks(ctx context.Context, list []NewTask) ([]int64, error
 		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, schedule_id,
-			 start_at, auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 start_at, auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at, status_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.ScheduleID,
-			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.Skills, n.SkillsMust, now, now)
+			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.Skills, n.SkillsMust, now, now, now)
 		if err != nil {
 			return nil, err
 		}
