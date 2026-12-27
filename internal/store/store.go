@@ -529,38 +529,52 @@ func scanTask(row scanner) (Task, error) {
 }
 
 func (s *Store) CreateTask(ctx context.Context, n NewTask) (Task, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+	ids, err := s.CreateTasks(ctx, []NewTask{n})
 	if err != nil {
 		return Task{}, err
+	}
+	return s.GetTask(ctx, ids[0])
+}
+
+// CreateTasks tạo nhiều task trong một giao dịch: hoặc tạo được tất cả, hoặc không tạo task nào. Trả về id theo đúng
+// thứ tự của list.
+func (s *Store) CreateTasks(ctx context.Context, list []NewTask) ([]int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
 	}
 	defer tx.Rollback()
 	now := nowMs()
-	status := n.Status
-	if status == "" {
-		status = StatusTodo
-	}
-	res, err := tx.ExecContext(ctx,
-		`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, schedule_id,
-		 start_at, auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.ScheduleID,
-		n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.Skills, n.SkillsMust, now, now)
-	if err != nil {
-		return Task{}, err
-	}
-	id, err := res.LastInsertId()
-	if err != nil {
-		return Task{}, err
-	}
-	for _, dep := range n.DependsOn {
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO task_deps (task_id, depends_on) VALUES (?, ?)`, id, dep); err != nil {
-			return Task{}, err
+	ids := make([]int64, 0, len(list))
+	for _, n := range list {
+		status := n.Status
+		if status == "" {
+			status = StatusTodo
 		}
+		res, err := tx.ExecContext(ctx,
+			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, schedule_id,
+			 start_at, auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.ScheduleID,
+			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.Skills, n.SkillsMust, now, now)
+		if err != nil {
+			return nil, err
+		}
+		id, err := res.LastInsertId()
+		if err != nil {
+			return nil, err
+		}
+		for _, dep := range n.DependsOn {
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO task_deps (task_id, depends_on) VALUES (?, ?)`, id, dep); err != nil {
+				return nil, err
+			}
+		}
+		ids = append(ids, id)
 	}
 	if err := tx.Commit(); err != nil {
-		return Task{}, err
+		return nil, err
 	}
-	return s.GetTask(ctx, id)
+	return ids, nil
 }
 
 // ListTasks trả về mọi task, mới nhất trước.

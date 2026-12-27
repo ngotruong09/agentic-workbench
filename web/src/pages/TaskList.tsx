@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, type Priority, type TaskPage, type TaskStatus } from "../api";
+import { api, type ImportResult, type Priority, type TaskPage, type TaskStatus } from "../api";
+import { ImportDialog } from "../ImportDialog";
 import { ErrorText, Icon, PRIORITY_LABELS, STATUS_LABELS, StatusPill, assigneeLabel, dueInfo, num, toggle, usePoll, useStored, when } from "../ui";
 
 /** Các trạng thái theo tiến trình của một task, để chọn lọc. */
@@ -68,6 +69,8 @@ export default function TaskListPage() {
   const projects = usePoll(api.projects, 30000);
   const providers = usePoll(api.providers, 30000);
   const crews = usePoll(api.crews, 30000);
+  const [importing, setImporting] = useState(false);
+  const [imported, setImported] = useState<ImportResult | null>(null);
 
   const filters = filterQuery(view).toString();
   const wanted = `${filters}&page=${view.page}&pageSize=${view.pageSize}`;
@@ -190,9 +193,13 @@ export default function TaskListPage() {
               Xóa bộ lọc
             </button>
           )}
+          <button type="button" className="ghost toolbar-end" title="Tạo nhiều task một lúc từ file .xlsx; có file mẫu để tải về" onClick={() => setImporting(true)}>
+            <Icon name="upload" size={16} />
+            Nhập Excel
+          </button>
           <button
             type="button"
-            className="ghost toolbar-end"
+            className="ghost"
             disabled={total === 0}
             title="Tải file .xlsx gồm mọi task khớp bộ lọc, theo thứ tự đang sắp xếp"
             onClick={() => {
@@ -206,6 +213,16 @@ export default function TaskListPage() {
         </div>
       </div>
 
+      {imported && (
+        <p className="banner banner-info" role="status">
+          Đã tạo {num(imported.created)} task ở cột Cần làm
+          {imported.created > 0 && ` (#${imported.firstId}${imported.lastId !== imported.firstId ? `–#${imported.lastId}` : ""})`}
+          {imported.file && ` từ file ${imported.file}`}.{" "}
+          <button type="button" className="link" onClick={() => setImported(null)}>
+            Ẩn
+          </button>
+        </p>
+      )}
       <ErrorText>{result.error}</ErrorText>
 
       <div className="table-wrap">
@@ -229,7 +246,7 @@ export default function TaskListPage() {
                 <tr key={t.id}>
                   <td className="muted">#{t.id}</td>
                   <td className="grid-title">
-                    <a href={`#/tasks/${t.id}`}>{t.title}</a>
+                    <a href={`#/list/${t.id}`}>{t.title}</a>
                   </td>
                   <td>
                     <StatusPill status={t.status} waitingFor={t.waitingFor} />
@@ -294,6 +311,16 @@ export default function TaskListPage() {
           </button>
         </span>
       </nav>
+
+      {importing && (
+        <ImportDialog
+          onClose={() => setImporting(false)}
+          onImported={(done) => {
+            setImported(done);
+            void result.reload();
+          }}
+        />
+      )}
     </div>
   );
 }

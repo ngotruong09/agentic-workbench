@@ -36,7 +36,8 @@ const CAUSE: Record<string, string> = {
 
 const OPEN_STATUSES = ["todo", "doing", "queued", "running", "review", "waiting"];
 
-export default function TaskDetailPage({ id }: { id: number }) {
+/** from là trang đã mở task này (ví dụ "/list") và fromTitle là tên trang đó: nút quay về và việc xóa task trả về đó. */
+export default function TaskDetailPage({ id, from, fromTitle }: { id: number; from: string; fromTitle: string }) {
   const detail = usePoll(() => api.task(id), 2000, [id]);
   const projects = usePoll(api.projects, 30000);
   const providers = usePoll(api.providers, 30000);
@@ -51,9 +52,9 @@ export default function TaskDetailPage({ id }: { id: number }) {
     return (
       <>
         <p>
-          <a className="back" href="#/tasks">
+          <a className="back" href={`#${from}`}>
             <Icon name="back" size={15} />
-            Bảng task
+            {fromTitle}
           </a>
         </p>
         <ErrorText>{detail.error}</ErrorText>
@@ -78,15 +79,15 @@ export default function TaskDetailPage({ id }: { id: number }) {
   const remove = () =>
     action.run(async () => {
       await api.deleteTask(task.id);
-      window.location.hash = "#/tasks";
+      window.location.hash = `#${from}`;
     });
 
   return (
     <div className="detail">
       <p>
-        <a className="back" href="#/tasks">
+        <a className="back" href={`#${from}`}>
           <Icon name="back" size={15} />
-          Bảng task
+          {fromTitle}
         </a>
       </p>
       <div className="detail-head">
@@ -158,7 +159,7 @@ export default function TaskDetailPage({ id }: { id: number }) {
           {task.dependsOn.map((dep, i) => (
             <span key={dep}>
               {i > 0 && ", "}
-              <a href={`#/tasks/${dep}`}>#{dep}</a>
+              <a href={`#${from}/${dep}`}>#{dep}</a>
             </span>
           ))}
           {task.blockedBy.length > 0 && ` — còn chờ ${task.blockedBy.map((d) => `#${d}`).join(", ")} xong`}

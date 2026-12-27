@@ -93,7 +93,8 @@ export default function App() {
   const route = useRoute();
   const status = usePoll(api.status, 3000);
   const section = "/" + (route.split("/")[1] ?? "");
-  const taskId = route.match(/^\/tasks\/(\d+)$/)?.[1];
+  // Trang chi tiết task nằm dưới trang đã mở nó (#/tasks/12, #/list/12, #/gantt/12, …), để nút quay về trả đúng chỗ.
+  const taskId = route.match(/^\/(?:tasks|list|gantt|usage|activity)\/(\d+)$/)?.[1];
   const current = NAV.find((item) => item.path === section) ?? NAV[0];
   const s = status.data;
   // Bảng task vừa khít chiều cao màn hình (từng cột tự cuộn); bảng, Gantt và danh sách task dùng hết chiều ngang.
@@ -155,7 +156,7 @@ export default function App() {
             </header>
           )}
           {taskId ? (
-            <TaskDetailPage key={taskId} id={Number(taskId)} />
+            <TaskDetailPage key={taskId} id={Number(taskId)} from={current.path} fromTitle={current.title} />
           ) : current.path === "/list" ? (
             <TaskListPage />
           ) : current.path === "/gantt" ? (

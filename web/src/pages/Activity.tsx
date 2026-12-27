@@ -21,7 +21,7 @@ export default function ActivityPage() {
               {activity.data.map((a) => (
                 <tr key={a.id}>
                   <td className="nowrap">{when(a.createdAt)}</td>
-                  <td>{a.taskId ? <a href={`#/tasks/${a.taskId}`}>#{a.taskId}</a> : ""}</td>
+                  <td>{a.taskId ? <a href={`#/activity/${a.taskId}`}>#{a.taskId}</a> : ""}</td>
                   <td>{a.message}</td>
                 </tr>
               ))}

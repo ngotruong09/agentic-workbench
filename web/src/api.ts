@@ -359,6 +359,39 @@ export interface Activity {
   createdAt: string;
 }
 
+/** Một dòng task của file Excel đang nhập: phần đã hiểu được và các lỗi của dòng. */
+export interface ImportRow {
+  /** Số dòng trong Excel. */
+  line: number;
+  title: string;
+  /** Nội dung giao việc, đã cắt ngắn. */
+  prompt: string;
+  /** Nhãn người nhận; rỗng là chưa gán. */
+  assignee: string;
+  project: string;
+  priority: Priority | "";
+  startAt: string | null;
+  dueDate: string;
+  skills: string[];
+  /** Giao cho agent hoặc cụm agent: kèm giờ bắt đầu thì tới giờ task tự chạy. */
+  automated: boolean;
+  errors: string[];
+}
+
+export interface ImportResult {
+  file: string;
+  sheet: string;
+  rows: ImportRow[];
+  valid: number;
+  invalid: number;
+  /** Cột có trong file mà workbench không nhập. */
+  ignoredColumns: string[];
+  /** Số task đã tạo; 0 khi chỉ xem trước. */
+  created: number;
+  firstId: number;
+  lastId: number;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
@@ -388,6 +421,10 @@ export const api = {
   searchTasks: (query: string) => get<TaskPage>(`/api/tasks/search?${query}`),
   /** Địa chỉ tải file Excel gồm mọi task khớp bộ lọc. */
   exportTasksUrl: (query: string) => `/api/tasks/export?${query}`,
+  /** Địa chỉ tải file Excel mẫu để điền task rồi nhập vào. */
+  importTemplateUrl: "/api/tasks/import-template",
+  /** Nhập task từ file Excel; data là nội dung file dạng base64. dryRun là chỉ kiểm tra để xem trước, chưa tạo task. */
+  importTasks: (file: { name: string; data: string }, dryRun: boolean) => request<ImportResult>("POST", "/api/tasks/import", { ...file, dryRun }),
   task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
   /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
   createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus }) => request<Task>("POST", "/api/tasks", input),

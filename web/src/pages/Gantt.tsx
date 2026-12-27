@@ -323,7 +323,7 @@ export default function GanttPage() {
           <ul className="list">
             {unscheduled.map((t) => (
               <li key={t.id} className="row row-inline">
-                <a href={`#/tasks/${t.id}`}>
+                <a href={`#/gantt/${t.id}`}>
                   #{t.id} {t.title}
                 </a>
                 <span className="muted small">
@@ -374,7 +374,7 @@ function GanttRow(props: {
   return (
     <div className="gantt-row" style={{ top: props.y, height: ROW_H }}>
       <div className="gantt-label" style={{ width: LABEL_W }}>
-        <a href={`#/tasks/${task.id}`} title={task.title}>
+        <a href={`#/gantt/${task.id}`} title={task.title}>
           <span className="muted">#{task.id}</span> {task.title}
         </a>
         <span className="gantt-state">
@@ -385,7 +385,7 @@ function GanttRow(props: {
       <div className="gantt-track" style={{ width: props.width, backgroundSize: `${props.cell}px 100%` }}>
         <a
           className={`gantt-item g-${group}`}
-          href={`#/tasks/${task.id}`}
+          href={`#/gantt/${task.id}`}
           style={{ left: itemLeft, width: itemWidth }}
           aria-label={`#${task.id} ${task.title}. ${describe(span).join(". ")}`}
           onMouseEnter={(e) => props.onShow(span, e.currentTarget)}

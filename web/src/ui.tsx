@@ -23,6 +23,7 @@ const ICONS = {
   link: "M9 12h6M10 8H8a4 4 0 0 0 0 8h2M14 8h2a4 4 0 0 1 0 8h-2",
   table: "M4 5h16v14H4zM4 10h16M4 15h16M10 5v14",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14",
+  upload: "M12 16V5M7 9l5-5 5 5M5 20h14",
 } as const;
 
 export type IconName = keyof typeof ICONS;

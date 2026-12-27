@@ -149,7 +149,7 @@ Thêm sau `.\workbench.exe` hoặc `.\run.ps1`, hoặc đặt bằng biến môi
 | Trang | Việc làm được |
 |---|---|
 | **Task** | Bảng bốn cột (Cần làm, Đang làm, Chờ duyệt, Xong); tạo task, giao cho bạn, cho agent hoặc cho cụm agent; xem log, thay đổi và trả lời của agent; bình luận để agent làm tiếp |
-| **Danh sách** | Mọi task dạng lưới có phân trang: lọc, sắp xếp theo cột, xuất báo cáo Excel |
+| **Danh sách** | Mọi task dạng lưới có phân trang: lọc, sắp xếp theo cột, xuất báo cáo Excel, nhập nhiều task từ file Excel |
 | **Gantt** | Các task theo thời gian: kế hoạch, lần agent chạy thực tế, mũi tên phụ thuộc |
 | **Cụm agent** | Dựng nhóm agent làm việc nối tiếp (CrewAI); các cụm giao việc cho nhau qua A2A |
 | **Skill** | Thư viện skill của workbench: tạo, sửa, xóa, nhập từ `~/.claude/skills` |
@@ -198,7 +198,15 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 - Lọc theo từ khóa (tiêu đề, nội dung, `#số`), trạng thái (chọn nhiều), project, người nhận (kể cả từng provider, từng cụm), độ ưu tiên, khoảng ngày tạo và khoảng hạn chót. Lọc theo hạn chót thì task không có hạn bị loại.
 - Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều. Mỗi trang 20, 50, 100 hoặc 200 task.
 - **Xuất Excel** tải về file `.xlsx` gồm mọi task khớp bộ lọc (không chỉ trang đang xem), theo thứ tự đang sắp xếp. File có thêm các cột giờ bắt đầu, lúc agent chạy, chi phí, skill, lỗi và nội dung giao việc; ngày giờ là ô ngày thật của Excel nên lọc và sắp xếp tiếp được.
+- **Nhập Excel** tạo nhiều task một lúc từ file `.xlsx`. Bấm **Tải file mẫu**, điền mỗi dòng một task ở sheet `Task` (sheet `Hướng dẫn` giải thích từng cột và liệt kê các tên project, cụm agent, provider, skill đang có), rồi chọn file. Workbench cho xem trước từng dòng kèm lỗi; bấm **Tạo N task** thì mới tạo.
+  - Các cột: `Tiêu đề` (bắt buộc), `Nội dung giao việc`, `Người nhận` (để trống, `Tôi`, `Cụm <tên cụm>` hoặc `<tên provider> · <model>`), `Project`, `Ưu tiên` (`Cao`, `Thường`, `Thấp`), `Giờ bắt đầu` và `Hạn chót` (dạng `27/12/2027 14:05`, hoặc ô ngày của Excel), `Skill` (cách nhau bằng dấu phẩy).
+  - Cột được nhận theo tên, trùng với tên cột của file Xuất Excel, nên file xuất ra sửa lại rồi nhập vào được; cột khác bị bỏ qua.
+  - Task nhập vào nằm ở **Cần làm** và chưa chạy. Task giao cho agent hoặc cụm agent có giờ bắt đầu thì tới giờ tự chạy; giờ bắt đầu đã qua bị báo lỗi.
+  - File còn dòng lỗi thì không task nào được tạo. Nhập chỉ tạo task mới, không sửa task cũ. Mỗi file tối đa 500 task và 5 MB.
+  - File phải là `.xlsx` không mã hóa. Nếu Excel của bạn tự mã hóa file khi lưu (đặt mật khẩu, hoặc nhãn bảo mật của công ty), workbench báo lỗi và không đọc được file đó.
 - Bộ lọc được giữ khi bạn mở một task rồi quay lại, cho tới khi đóng tab.
+
+Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
 
 **Sửa và xóa.**
 
@@ -441,7 +449,7 @@ Test không gọi model thật:
 | `main.go` | Đọc cấu hình, khởi động engine và server |
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
-| `internal/xlsx` | Ghi file Excel một sheet bằng thư viện chuẩn, dùng cho báo cáo task |
+| `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm |
@@ -476,6 +484,8 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET, POST | `/tasks` | POST: xem các trường bên dưới |
 | GET | `/tasks/search` | Một trang task đã lọc: `{"tasks", "total", "page", "pageSize", "pages"}`. Tham số: `q`, `status` (nhiều giá trị cách nhau bằng dấu phẩy), `project`, `who` (`none`, `me`, `agent`, `crew`, `agent:<id provider>`, `crew:<id cụm>`), `priority`, `createdFrom`, `createdTo`, `dueFrom`, `dueTo` (`YYYY-MM-DD`, giờ của máy), `sort` (`id`, `title`, `status`, `assignee`, `project`, `priority`, `due`, `created`, `updated`, `tokens`), `dir` (`asc`, `desc`), `page`, `pageSize` (tối đa 200) |
 | GET | `/tasks/export` | File `.xlsx` gồm mọi task khớp bộ lọc; nhận các tham số lọc và sắp xếp của `/tasks/search`, bỏ qua `page` và `pageSize` |
+| GET | `/tasks/import-template` | File `.xlsx` mẫu để điền task: sheet `Task` chỉ có dòng tên cột, sheet `Hướng dẫn` giải thích từng cột |
+| POST | `/tasks/import` | Nhập task từ file `.xlsx`. Body: `{"name": "<tên file>", "data": "<nội dung file dạng base64>", "dryRun": true}`. `dryRun` là chỉ kiểm tra: trả về từng dòng kèm lỗi (`rows`, `valid`, `invalid`, `ignoredColumns`) mà chưa tạo gì. Không có `dryRun` thì tạo mọi task ở Cần làm và trả thêm `created`, `firstId`, `lastId`; còn dòng lỗi thì trả 400 và không tạo task nào |
 | GET | `/tasks/{id}` | Task, bình luận và các lần chạy |
 | PATCH | `/tasks/{id}` | Sửa các trường như POST; trường không gửi thì giữ nguyên. `"status"` chỉ cho task không giao cho agent; `"run": true` để giao luôn cho agent |
 | DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |

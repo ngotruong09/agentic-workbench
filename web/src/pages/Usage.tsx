@@ -72,7 +72,7 @@ export default function UsagePage() {
             first="Task"
             rows={u.byTask}
             cell={(g) => (
-              <a href={`#/tasks/${g.taskId}`}>
+              <a href={`#/usage/${g.taskId}`}>
                 #{g.taskId} {g.title}
               </a>
             )}

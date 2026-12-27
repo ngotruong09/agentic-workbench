@@ -1,7 +1,8 @@
-// Package xlsx ghi một bảng dữ liệu ra file Excel (.xlsx) một sheet, chỉ dùng thư viện chuẩn.
+// Package xlsx ghi và đọc bảng dữ liệu trong file Excel (.xlsx), chỉ dùng thư viện chuẩn.
 //
-// File .xlsx là một file zip chứa vài file XML. Gói này chỉ ghi phần tối thiểu mà Excel, LibreOffice và Google Sheets
-// đều đọc được: một sheet có dòng tiêu đề in đậm được ghim, bộ lọc trên dòng tiêu đề, và ba kiểu ô là chữ, số, ngày giờ.
+// File .xlsx là một file zip chứa vài file XML. Phần ghi chỉ viết mức tối thiểu mà Excel, LibreOffice và Google Sheets
+// đều đọc được: mỗi sheet có dòng tiêu đề in đậm được ghim, bộ lọc trên dòng tiêu đề, và ba kiểu ô là chữ, số, ngày giờ.
+// Phần đọc (read.go) lấy giá trị các ô của một sheet, kể cả file do Excel lưu.
 package xlsx
 
 import (
@@ -72,6 +73,16 @@ func Date(t *time.Time) Cell {
 type Column struct {
 	Title string
 	Width float64
+	// AsText đặt cả cột ở định dạng Text, kể cả các ô còn trống: Excel giữ nguyên chữ người dùng gõ thay vì tự đổi
+	// thành ngày hay số theo ngôn ngữ của máy. Dùng cho cột để người dùng điền.
+	AsText bool
+}
+
+// Sheet là một sheet: tên, các cột và các dòng dữ liệu. Dòng ngắn hơn số cột thì các ô còn lại để trống; ô thừa bị bỏ.
+type Sheet struct {
+	Name string
+	Cols []Column
+	Rows [][]Cell
 }
 
 // Số thứ tự kiểu ô trong styles.xml (cellXfs).
@@ -81,25 +92,13 @@ const (
 	styleInt     = 3
 	styleDecimal = 4
 	styleDate    = 5
+	styleText    = 6
 )
 
 const header = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` + "\n"
 
-const contentTypes = header + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
-	`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
-	`<Default Extension="xml" ContentType="application/xml"/>` +
-	`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
-	`<Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` +
-	`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
-	`</Types>`
-
 const rootRels = header + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
 	`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
-	`</Relationships>`
-
-const workbookRels = header + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
-	`<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>` +
-	`<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>` +
 	`</Relationships>`
 
 const styles = header + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
@@ -110,13 +109,14 @@ const styles = header + `<styleSheet xmlns="http://schemas.openxmlformats.org/sp
 	`<fill><patternFill patternType="solid"><fgColor rgb="FFE5EBF3"/><bgColor indexed="64"/></patternFill></fill></fills>` +
 	`<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
 	`<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-	`<cellXfs count="6">` +
+	`<cellXfs count="7">` +
 	`<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
 	`<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/>` +
 	`<xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`<xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`<xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`<xf numFmtId="166" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
+	`<xf numFmtId="49" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/>` +
 	`</cellXfs>` +
 	`<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>` +
 	`</styleSheet>`
@@ -124,15 +124,32 @@ const styles = header + `<styleSheet xmlns="http://schemas.openxmlformats.org/sp
 // Write ghi một file .xlsx có một sheet tên sheet: dòng đầu là tiêu đề các cột, mỗi phần tử của rows là một dòng.
 // Dòng ngắn hơn số cột thì các ô còn lại để trống; ô thừa bị bỏ.
 func Write(w io.Writer, sheet string, cols []Column, rows [][]Cell) error {
-	if len(cols) == 0 {
-		return fmt.Errorf("xlsx: bảng không có cột nào")
+	return WriteBook(w, Sheet{Name: sheet, Cols: cols, Rows: rows})
+}
+
+// WriteBook ghi một file .xlsx gồm các sheet theo thứ tự đã cho; sheet đầu là sheet mở ra khi mở file.
+func WriteBook(w io.Writer, sheets ...Sheet) error {
+	if len(sheets) == 0 {
+		return fmt.Errorf("xlsx: file không có sheet nào")
+	}
+	names := make([]string, len(sheets))
+	for i, sh := range sheets {
+		if len(sh.Cols) == 0 {
+			return fmt.Errorf("xlsx: bảng không có cột nào")
+		}
+		names[i] = sheetName(sh.Name)
+		for _, earlier := range names[:i] {
+			if strings.EqualFold(earlier, names[i]) {
+				return fmt.Errorf("xlsx: hai sheet trùng tên %q", names[i])
+			}
+		}
 	}
 	zw := zip.NewWriter(w)
 	parts := []struct{ name, body string }{
-		{"[Content_Types].xml", contentTypes},
+		{"[Content_Types].xml", contentTypes(len(sheets))},
 		{"_rels/.rels", rootRels},
-		{"xl/workbook.xml", workbook(sheet)},
-		{"xl/_rels/workbook.xml.rels", workbookRels},
+		{"xl/workbook.xml", workbook(names)},
+		{"xl/_rels/workbook.xml.rels", workbookRels(len(sheets))},
 		{"xl/styles.xml", styles},
 	}
 	for _, p := range parts {
@@ -144,20 +161,52 @@ func Write(w io.Writer, sheet string, cols []Column, rows [][]Cell) error {
 			return err
 		}
 	}
-	f, err := zw.Create("xl/worksheets/sheet1.xml")
-	if err != nil {
-		return err
-	}
-	if err := writeSheet(f, cols, rows); err != nil {
-		return err
+	for i, sh := range sheets {
+		f, err := zw.Create(fmt.Sprintf("xl/worksheets/sheet%d.xml", i+1))
+		if err != nil {
+			return err
+		}
+		if err := writeSheet(f, sh.Cols, sh.Rows); err != nil {
+			return err
+		}
 	}
 	return zw.Close()
 }
 
-func workbook(sheet string) string {
-	return header + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
-		`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
-		`<sheets><sheet name="` + escape(sheetName(sheet)) + `" sheetId="1" r:id="rId1"/></sheets></workbook>`
+func contentTypes(sheets int) string {
+	var sb strings.Builder
+	sb.WriteString(header + `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+		`<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+		`<Default Extension="xml" ContentType="application/xml"/>` +
+		`<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>`)
+	for i := 1; i <= sheets; i++ {
+		fmt.Fprintf(&sb, `<Override PartName="/xl/worksheets/sheet%d.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`, i)
+	}
+	sb.WriteString(`<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`)
+	return sb.String()
+}
+
+// workbookRels nối workbook với từng sheet (rId1, rId2, …) và với bảng kiểu ô (rId kế tiếp).
+func workbookRels(sheets int) string {
+	var sb strings.Builder
+	sb.WriteString(header + `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">`)
+	for i := 1; i <= sheets; i++ {
+		fmt.Fprintf(&sb, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet%d.xml"/>`, i, i)
+	}
+	fmt.Fprintf(&sb, `<Relationship Id="rId%d" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`, sheets+1)
+	return sb.String()
+}
+
+// workbook nhận tên sheet đã qua sheetName.
+func workbook(names []string) string {
+	var sb strings.Builder
+	sb.WriteString(header + `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" ` +
+		`xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>`)
+	for i, name := range names {
+		fmt.Fprintf(&sb, `<sheet name="%s" sheetId="%d" r:id="rId%d"/>`, escape(name), i+1, i+1)
+	}
+	sb.WriteString(`</sheets></workbook>`)
+	return sb.String()
 }
 
 // sheetName bỏ các ký tự Excel cấm trong tên sheet và cắt còn 31 ký tự.
@@ -190,7 +239,11 @@ func writeSheet(w io.Writer, cols []Column, rows [][]Cell) error {
 		if width <= 0 {
 			width = 12
 		}
-		fmt.Fprintf(&sb, `<col min="%d" max="%d" width="%s" customWidth="1"/>`, i+1, i+1, strconv.FormatFloat(width, 'f', -1, 64))
+		style := ""
+		if c.AsText {
+			style = fmt.Sprintf(` style="%d"`, styleText)
+		}
+		fmt.Fprintf(&sb, `<col min="%d" max="%d" width="%s"%s customWidth="1"/>`, i+1, i+1, strconv.FormatFloat(width, 'f', -1, 64), style)
 	}
 	sb.WriteString(`</cols><sheetData>`)
 	if _, err := io.WriteString(w, sb.String()); err != nil {
@@ -212,7 +265,11 @@ func writeSheet(w io.Writer, cols []Column, rows [][]Cell) error {
 			}
 			switch c.kind {
 			case kindText:
-				textCell(&sb, ref(i, line), c.text, 0)
+				style := 0
+				if cols[i].AsText {
+					style = styleText
+				}
+				textCell(&sb, ref(i, line), c.text, style)
 			case kindInt:
 				numCell(&sb, ref(i, line), c.num, styleInt)
 			case kindDecimal:
