@@ -14,6 +14,7 @@ import {
   message,
   money,
   num,
+  RunProgress,
   useAction,
   usePoll,
   when,
@@ -166,6 +167,18 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
         </p>
       )}
       {task.error && <p className="banner banner-error">{task.error}</p>}
+      {task.progress && (
+        <p className={`banner ${task.progress.stalled || task.progress.looping ? "banner-warn" : "banner-info"}`}>
+          <RunProgress progress={task.progress} />
+          {(task.progress.stalled || task.progress.looping) && (
+            <span className="small run-progress-hint">
+              {task.progress.stalled
+                ? "Workbench không tự dừng agent: một lệnh dài như build hay test cũng im lặng như vậy. Xem log bên dưới rồi bấm Dừng nếu cần."
+                : "Workbench không tự dừng agent. Xem log bên dưới rồi bấm Dừng nếu cần."}
+            </span>
+          )}
+        </p>
+      )}
       {task.status === "waiting" && task.waitingFor === "plan" && (
         <p className="banner banner-info">
           Agent đã lập plan và đang chờ bạn, chưa sửa gì. Plan nằm ở tin nhắn cuối của phần Trao đổi. Bấm “Duyệt plan” để agent bắt đầu làm,

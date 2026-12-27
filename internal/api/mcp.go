@@ -18,6 +18,7 @@ import (
 	"time"
 	"unicode"
 
+	"workbench/internal/applog"
 	"workbench/internal/engine"
 	"workbench/internal/runner"
 	"workbench/internal/store"
@@ -379,6 +380,18 @@ var mcpTools = []mcpTool{
 		},
 	},
 	{
+		name: "get_logs", group: store.MCPGroupView, title: "Log chi tiết",
+		desc: "Log chi tiết của workbench để tìm lỗi, mỗi dòng một sự việc: lần chạy bắt đầu và kết thúc, từng bước và từng lời gọi tool của agent, lượt chat, Telegram, lời gọi qua cổng MCP, request API, và lỗi nội bộ. Chi tiết hơn list_activity. Trả các dòng mới nhất khớp điều kiện, cũ trước mới sau. API key và token đã được che.",
+		props: map[string]any{
+			"date":  pStr("Ngày cần xem, dạng YYYY-MM-DD. Mặc định hôm nay. Các ngày còn giữ log nằm ở trường days của kết quả."),
+			"level": pStr("Mức thấp nhất cần lấy: error (chỉ lỗi), warn, info (mặc định), debug (cả từng lời gọi tool của agent và request API)."),
+			"q":     pStr("Từ khóa, không phân biệt hoa thường. Nhiều từ cách nhau bằng dấu cách thì dòng phải có đủ các từ."),
+			"task":  pInt("Chỉ lấy dòng của task có số này."),
+			"limit": pInt("Số dòng tối đa, mặc định 200, tối đa 500."),
+		},
+		run: (*server).mcpLogs,
+	},
+	{
 		name: "create_task", group: store.MCPGroupTask, title: "Tạo task",
 		desc: "Tạo một task mới ở cột Cần làm. Mặc định task chưa chạy; đặt run là true để đưa ngay vào hàng chờ cho agent hoặc cụm agent làm (agent sẽ sửa file thật trong project).",
 		props: with(taskProps(), map[string]any{
@@ -545,10 +558,30 @@ func (s *server) mcpTaskDetail(ctx context.Context, id int64) (any, error) {
 		"task": summary, "prompt": t.Prompt, "waitingFor": t.WaitingFor, "planFirst": t.PlanFirst, "autoAccept": t.AutoAccept,
 		"cost": t.Cost, "comments": commentList, "runs": runList,
 	}
+	if p := s.engine.Progress(id); p != nil {
+		out["progress"] = mcpProgress(p)
+	}
 	if skipped > 0 {
 		out["olderCommentsOmitted"] = skipped
 	}
 	return out, nil
+}
+
+// mcpProgress viết tiến độ của lần chạy đang diễn ra cho agent đọc: thời lượng tính sẵn bằng giây.
+func mcpProgress(p *engine.Progress) map[string]any {
+	now := time.Now()
+	out := map[string]any{
+		"runId": p.RunID, "startedAt": p.StartedAt.Local().Format(mcpTimeLayout), "runningSeconds": int(now.Sub(p.StartedAt).Seconds()),
+		"secondsSinceLastActivity": int(now.Sub(p.LastEventAt).Seconds()), "doing": p.Doing, "turns": p.Turns, "tokens": p.Tokens,
+		"stalled": p.Stalled, "looping": p.Looping,
+	}
+	if p.Steps > 0 {
+		out["step"], out["steps"], out["role"] = p.Step, p.Steps, p.Role
+	}
+	if p.Looping {
+		out["repeats"] = p.Repeats
+	}
+	return out
 }
 
 func (s *server) mcpOverview(ctx context.Context, _ mcpArgs) (any, int64, error) {
@@ -643,6 +676,74 @@ func (s *server) mcpSchedules(ctx context.Context, _ mcpArgs) (any, int64, error
 		out = append(out, mcpScheduleView(sc))
 	}
 	return map[string]any{"schedules": out}, 0, nil
+}
+
+const (
+	logPageSize    = 200
+	logMaxPageSize = 500
+)
+
+// readLogs đọc file log theo điều kiện lọc; level rỗng là từ info trở lên.
+func readLogs(day, level, text string, task int64, limit int) (applog.Result, error) {
+	lowest := applog.Info
+	if level != "" {
+		var ok bool
+		if lowest, ok = applog.ParseLevel(level); !ok {
+			return applog.Result{}, badRequest("level phải là error, warn, info hoặc debug.")
+		}
+	}
+	if limit < 1 {
+		limit = logPageSize
+	}
+	res, err := applog.Read(applog.Query{Day: day, Min: lowest, Text: text, Task: task, Limit: min(limit, logMaxPageSize)})
+	if err != nil {
+		return res, badRequest(strings.ToUpper(err.Error()[:1]) + err.Error()[1:] + ".")
+	}
+	return res, nil
+}
+
+func (s *server) mcpLogs(_ context.Context, a mcpArgs) (any, int64, error) {
+	task, _, err := a.number("task")
+	if err != nil {
+		return nil, 0, err
+	}
+	limit, _, err := a.number("limit")
+	if err != nil {
+		return nil, 0, err
+	}
+	res, err := readLogs(a.text("date"), a.text("level"), a.text("q"), task, int(limit))
+	if err != nil {
+		return nil, 0, err
+	}
+	out := map[string]any{"day": res.Day, "lines": res.Lines, "matched": res.Matched, "days": res.Days}
+	switch {
+	case applog.Dir() == "":
+		out["note"] = "Bản workbench này không ghi log ra file."
+	case res.Matched > len(res.Lines):
+		out["note"] = fmt.Sprintf("Có %d dòng khớp, chỉ trả %d dòng mới nhất. Thu hẹp bằng q, task hoặc level để xem phần còn lại.", res.Matched, len(res.Lines))
+	}
+	return out, 0, nil
+}
+
+// getLogs trả log cho giao diện, cùng điều kiện lọc như tool get_logs.
+func (s *server) getLogs(r *http.Request) (any, error) {
+	q := r.URL.Query()
+	task, _ := strconv.ParseInt(q.Get("task"), 10, 64)
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	res, err := readLogs(q.Get("date"), q.Get("level"), q.Get("q"), task, limit)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"dir": applog.Dir(), "day": res.Day, "lines": res.Lines, "matched": res.Matched, "days": res.Days}, nil
+}
+
+// openLogs mở thư mục chứa file log bằng trình quản lý file của máy.
+func (s *server) openLogs(*http.Request) (any, error) {
+	dir := applog.Dir()
+	if dir == "" {
+		return nil, badRequest("Bản workbench này không ghi log ra file.")
+	}
+	return map[string]string{"path": dir}, s.engine.OpenFolder(dir)
 }
 
 func (s *server) mcpListTasks(ctx context.Context, a mcpArgs) (any, int64, error) {
@@ -838,6 +939,16 @@ func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, erro
 // mcpCall chạy một tool và trả về chữ đưa lại cho agent. Lỗi do cách gọi hoặc do tình trạng của workbench được viết
 // thành chữ (failed là true) để agent tự sửa cách gọi. source là ai đang gọi, ghi vào nhật ký khi tool thay đổi dữ liệu.
 func (s *server) mcpCall(ctx context.Context, tool mcpTool, rawArgs json.RawMessage, source string) (text string, failed bool) {
+	start := time.Now()
+	defer func() {
+		// Log ghi ai gọi tool nào và kết quả; tham số không ghi, vì có thể là nội dung giao việc dài.
+		took := time.Since(start).Round(time.Millisecond)
+		if failed {
+			applog.Warnf("mcp", "%s gọi %s: lỗi sau %s: %s", source, tool.name, took, applog.Clip(text, 300))
+		} else {
+			applog.Infof("mcp", "%s gọi %s: được, sau %s", source, tool.name, took)
+		}
+	}()
 	args := mcpArgs{}
 	if trimmed := bytes.TrimSpace(rawArgs); len(trimmed) > 0 && string(trimmed) != "null" {
 		if err := json.Unmarshal(trimmed, &args); err != nil {

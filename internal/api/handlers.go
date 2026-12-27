@@ -238,11 +238,13 @@ func (s *server) testProvider(r *http.Request) (any, error) {
 type taskView struct {
 	store.Task
 	BlockedBy []int64 `json:"blockedBy"` // task phụ thuộc chưa hoàn tất
+	// Tiến độ của lần chạy đang diễn ra: bước, việc đang làm, lần cuối có động tĩnh; nil khi task không chạy.
+	Progress *engine.Progress `json:"progress"`
 }
 
 func (s *server) view(ctx context.Context, t store.Task) (taskView, error) {
 	blocked, err := s.engine.Blocked(ctx, t)
-	return taskView{Task: t, BlockedBy: blocked}, err
+	return taskView{Task: t, BlockedBy: blocked, Progress: s.engine.Progress(t.ID)}, err
 }
 
 func (s *server) listTasks(r *http.Request) (any, error) {
@@ -1032,6 +1034,10 @@ func (s *server) saveSettings(ctx context.Context, old, set store.Settings, lead
 		return set, badRequest("Số lượt tối đa phải từ 1 đến 500.")
 	case len(set.ClaudeExtraTools) > 4000 || len(set.ClaudeDeniedTools) > 4000:
 		return set, badRequest("Danh sách tool quá dài.")
+	case set.StallMinutes < 0 || set.StallMinutes > 1440:
+		return set, badRequest("Số phút im lặng trước khi cảnh báo phải từ 0 đến 1440 (0 là không cảnh báo).")
+	case set.LoopRepeats < 0 || set.LoopRepeats == 1 || set.LoopRepeats > 100:
+		return set, badRequest("Số lần lặp trước khi cảnh báo phải là 0 (không cảnh báo) hoặc từ 2 đến 100.")
 	}
 	set.ClaudeExtraTools = strings.Join(runner.SplitTools(set.ClaudeExtraTools), ", ")
 	set.ClaudeDeniedTools = strings.Join(runner.SplitTools(set.ClaudeDeniedTools), ", ")
@@ -1040,8 +1046,9 @@ func (s *server) saveSettings(ctx context.Context, old, set store.Settings, lead
 	}
 	if set != old {
 		s.note(ctx, "settings.changed", nil, fmt.Sprintf(
-			"%s: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t.",
-			lead, set.DailyTokenCap, set.TaskTokenCap, set.MaxConcurrency, set.MaxTurns, set.ClaudeAllTools, set.ClaudeChrome, set.ClaudeExtraTools, set.ClaudeDeniedTools, set.AllowCommands))
+			"%s: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t, cảnh báo khi im lặng %d phút, cảnh báo khi lặp %d lần.",
+			lead, set.DailyTokenCap, set.TaskTokenCap, set.MaxConcurrency, set.MaxTurns, set.ClaudeAllTools, set.ClaudeChrome, set.ClaudeExtraTools, set.ClaudeDeniedTools, set.AllowCommands,
+			set.StallMinutes, set.LoopRepeats))
 	}
 	s.engine.Wake()
 	return set, nil

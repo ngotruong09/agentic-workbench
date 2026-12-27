@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
+
+	"workbench/internal/applog"
 )
 
 // ---------- Bình luận ----------
@@ -285,6 +288,18 @@ type Activity struct {
 }
 
 func (s *Store) AddActivity(ctx context.Context, kind string, taskID *int64, message string) error {
+	// Mọi dòng nhật ký cũng đi vào file log, để một chỗ đọc được cả việc người dùng thấy lẫn chi tiết bên trong.
+	level, task := applog.Info, ""
+	switch {
+	case strings.HasSuffix(kind, ".failed") || kind == "run.interrupted":
+		level = applog.Error
+	case kind == "run.stalled" || kind == "run.looping" || strings.HasPrefix(kind, "cap."):
+		level = applog.Warn
+	}
+	if taskID != nil {
+		task = fmt.Sprintf(" task #%d", *taskID)
+	}
+	applog.Logf(level, "nhật ký", "%s%s: %s", kind, task, message)
 	_, err := s.db.ExecContext(ctx, `INSERT INTO activity (kind, task_id, message, created_at) VALUES (?, ?, ?, ?)`, kind, taskID, message, nowMs())
 	return err
 }
@@ -461,6 +476,10 @@ type Settings struct {
 	// Các nhóm tool của cổng MCP đang bật, cách nhau bằng dấu phẩy (xem MCPGroups). Nhóm không có trong danh sách thì
 	// agent không thấy và không gọi được tool của nhóm đó, dù là agent ngoài hay agent trong trang Chat.
 	MCPGroups string `json:"mcpGroups"`
+	// Cảnh báo khi một lần chạy có vẻ kẹt: không có động tĩnh nào trong StallMinutes phút, hoặc agent gọi y hệt một thao
+	// tác LoopRepeats lần liên tiếp. 0 = không cảnh báo loại đó. Workbench chỉ báo, không tự dừng agent.
+	StallMinutes int `json:"stallMinutes"`
+	LoopRepeats  int `json:"loopRepeats"`
 }
 
 // Nhóm tool của cổng MCP. Người dùng bật tắt từng nhóm ở Cài đặt.
@@ -514,7 +533,8 @@ func (s Settings) MCPGroupOn(group string) bool {
 func DefaultSettings() Settings {
 	return Settings{
 		DailyTokenCap: 5_000_000, TaskTokenCap: 1_000_000, MaxConcurrency: 2, MaxTurns: 50, ClaudeAllTools: true,
-		MCPGroups: JoinMCPGroups(defaultMCPGroups),
+		MCPGroups:    JoinMCPGroups(defaultMCPGroups),
+		StallMinutes: 10, LoopRepeats: 5,
 	}
 }
 

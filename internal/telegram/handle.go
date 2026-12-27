@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"workbench/internal/applog"
 	"workbench/internal/engine"
 	"workbench/internal/store"
 )
@@ -60,8 +61,15 @@ func (b *Bot) takePending() *pendingInput {
 func (s *session) handle(ctx context.Context, u tgUpdate) {
 	switch {
 	case u.Message != nil:
+		// Log chỉ ghi tên lệnh: nội dung tin nhắn (kể cả mã ghép đôi) không đi vào file log.
+		what := fmt.Sprintf("tin nhắn %d ký tự", len([]rune(u.Message.Text)))
+		if word := strings.Fields(u.Message.Text); len(word) > 0 && strings.HasPrefix(word[0], "/") {
+			what = "lệnh " + applog.Clip(word[0], 40)
+		}
+		applog.Debugf("telegram", "nhận %s", what)
 		s.onMessage(ctx, u.Message)
 	case u.Callback != nil:
+		applog.Debugf("telegram", "nhận bấm nút %s", applog.Clip(u.Callback.Data, 60))
 		s.onCallback(ctx, u.Callback)
 	}
 }

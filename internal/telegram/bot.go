@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"workbench/internal/applog"
 	"workbench/internal/engine"
 	"workbench/internal/store"
 )
@@ -96,7 +97,10 @@ func New(st *store.Store, eng *engine.Engine, create CreateFunc, opt Options) *B
 	}
 }
 
-func (b *Bot) client(token string) *client { return &client{base: b.base, token: token, http: b.http} }
+func (b *Bot) client(token string) *client {
+	applog.Secret(token) // token nằm trong URL gọi Telegram, và URL đó xuất hiện trong lỗi mạng
+	return &client{base: b.base, token: token, http: b.http}
+}
 
 func (b *Bot) config() store.Telegram {
 	b.mu.Lock()

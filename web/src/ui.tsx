@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import type { Assignee, Priority, Task, TaskStatus } from "./api";
+import type { Assignee, Priority, Task, TaskProgress, TaskStatus } from "./api";
 
 const ICONS = {
   board: "M4 5h4v14H4zM10 5h4v8h-4zM16 5h4v11h-4z",
@@ -166,6 +166,60 @@ export const message = (err: unknown) => (err instanceof Error ? err.message : S
 
 export function StatusPill({ status, waitingFor = "" }: { status: TaskStatus; waitingFor?: Task["waitingFor"] }) {
   return <span className={`pill pill-${status}`}>{statusLabel({ status, waitingFor })}</span>;
+}
+
+/** Khoảng thời gian viết gọn: 45 giây, 4 phút, 1 giờ 5 phút. */
+export function span(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  if (s < 60) return `${s} giây`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} phút`;
+  const h = Math.floor(m / 60);
+  return m % 60 === 0 ? `${h} giờ` : `${h} giờ ${m % 60} phút`;
+}
+
+/** Giờ hiện tại, tự cập nhật mỗi giây, để các dòng "x giây trước" tự chạy. */
+function useNow(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now;
+}
+
+/**
+ * Tình trạng của lần chạy đang diễn ra: bước, đã chạy bao lâu, lần cuối có động tĩnh, đang làm gì. compact là bản gọn
+ * cho thẻ task trên bảng.
+ */
+export function RunProgress({ progress, compact = false }: { progress: TaskProgress; compact?: boolean }) {
+  const now = useNow();
+  const running = span(now - Date.parse(progress.startedAt));
+  const quiet = span(now - Date.parse(progress.lastEventAt));
+  const step =
+    progress.steps === 0
+      ? ""
+      : progress.step === 0
+        ? `Chưa vào bước nào (${progress.steps} bước)`
+        : `Bước ${progress.step}/${progress.steps}${progress.role ? ` · ${progress.role}` : ""}`;
+  const warning = progress.looping
+    ? `Có thể đang lặp: cùng một thao tác ${progress.repeats} lần liên tiếp`
+    : progress.stalled
+      ? `Có thể đang kẹt: im lặng ${quiet}`
+      : "";
+  return (
+    <span className={`run-progress${compact ? " run-progress-compact" : ""}${warning ? " run-progress-warn" : ""}`}>
+      {warning && <span className="run-progress-alert">{warning}</span>}
+      {step && <span className="run-progress-step">{step}</span>}
+      <span>
+        Chạy {running} · động tĩnh cuối {quiet} trước
+        {!compact && ` · ${num(progress.turns)} lượt · ${num(progress.tokens)} token`}
+      </span>
+      <span className="run-progress-doing" title={progress.doing}>
+        Đang: {progress.doing}
+      </span>
+    </span>
+  );
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {

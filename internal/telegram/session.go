@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"workbench/internal/applog"
 	"workbench/internal/engine"
 	"workbench/internal/store"
 )
@@ -302,6 +303,7 @@ var notable = map[string]bool{
 	"run.plan": true, "run.question": true, "run.succeeded": true, "run.failed": true, "cap.task": true,
 	"accept.failed": true, "task.accepted": true, "task.start": true,
 	"cap.daily": true, "run.interrupted": true, "start.failed": true,
+	"run.stalled": true, "run.looping": true,
 }
 
 // expects là trạng thái task phải đang có thì sự kiện mới còn đáng báo: nếu bạn đã xử lý trên web thì thôi.
@@ -309,6 +311,7 @@ var expects = map[string]string{
 	"run.plan": store.StatusWaiting, "run.question": store.StatusWaiting,
 	"run.succeeded": store.StatusReview, "accept.failed": store.StatusReview,
 	"run.failed": store.StatusFailed, "cap.task": store.StatusFailed,
+	"run.stalled": store.StatusRunning, "run.looping": store.StatusRunning,
 }
 
 func (s *session) notify(ctx context.Context, ev engine.Event) {
@@ -327,7 +330,12 @@ func (s *session) notify(ctx context.Context, ev engine.Event) {
 	if want, ok := expects[ev.Kind]; ok && t.Status != want {
 		return
 	}
+	applog.Infof("telegram", "gửi thông báo %s của task #%d", ev.Kind, t.ID)
 	switch ev.Kind {
+	case "run.stalled", "run.looping":
+		// Thẻ của task đang chạy có nút Dừng; lời cảnh báo nói rõ đây chỉ là nghi ngờ.
+		s.sendCard(ctx, t, "⚠️ "+ev.Message)
+		return
 	case "run.succeeded":
 		if t.AutoAccept {
 			return // sẽ có sự kiện nhận kết quả (hoặc không nhận được) ngay sau

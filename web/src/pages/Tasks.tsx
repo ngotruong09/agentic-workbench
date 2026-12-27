@@ -14,6 +14,7 @@ import {
   dueInfo,
   message,
   num,
+  RunProgress,
   usePoll,
   useStored,
   when,
@@ -451,6 +452,7 @@ function TaskCardLink(props: { task: Task; onDragStart: () => void; onDragEnd: (
         </span>
       )}
       {waitsFor && <span className="muted small">Chạy sau task {task.blockedBy.map((id) => `#${id}`).join(", ")}</span>}
+      {task.progress && <RunProgress progress={task.progress} compact />}
       {task.error && <span className="error small tcard-error">{task.error}</span>}
     </a>
   );

@@ -14,7 +14,9 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 
+	"workbench/internal/applog"
 	"workbench/internal/engine"
 	"workbench/internal/runner"
 	"workbench/internal/store"
@@ -68,6 +70,8 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	}
 
 	route("GET /api/health", func(*http.Request) (any, error) { return map[string]string{"status": "ok"}, nil })
+	route("GET /api/logs", s.getLogs)
+	route("POST /api/logs/open", s.openLogs)
 	route("GET /api/status", s.status)
 
 	route("GET /api/projects", s.listProjects)
@@ -170,7 +174,40 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	mux.HandleFunc("/api/", notFound)
 	mux.HandleFunc("/a2a/", notFound)
 	mux.Handle("/", spa(dist))
-	return guard(mux)
+	return accessLog(guard(mux))
+}
+
+// statusWriter nhớ mã HTTP của phản hồi để ghi vào log.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(status int) {
+	w.status = status
+	w.ResponseWriter.WriteHeader(status)
+}
+
+// accessLog ghi vào file log mọi request thay đổi dữ liệu: đường dẫn, mã trả về, thời gian. Request GET (giao diện hỏi
+// lại liên tục, luồng log SSE) không ghi; lời gọi tới cổng MCP đã có dòng log riêng nói rõ tool nào.
+func accessLog(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodOptions || r.URL.Path == MCPPath {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(sw, r)
+		level := applog.Debug
+		switch {
+		case sw.status >= 500:
+			level = applog.Error
+		case sw.status >= 400:
+			level = applog.Warn
+		}
+		applog.Logf(level, "api", "%s %s → %d sau %s", r.Method, r.URL.Path, sw.status, time.Since(start).Round(time.Millisecond))
+	})
 }
 
 // guard chặn request từ trang web khác: workbench chạy agent có quyền sửa file trên máy,

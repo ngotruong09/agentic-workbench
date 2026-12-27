@@ -19,6 +19,7 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 - [Agent làm việc ở đâu](#agent-làm-việc-ở-đâu)
 - [Phiên làm việc và lịch sử](#phiên-làm-việc-và-lịch-sử)
 - [Điều khiển việc chạy](#điều-khiển-việc-chạy)
+- [Theo dõi agent đang chạy](#theo-dõi-agent-đang-chạy)
 - [Kiểm soát token](#kiểm-soát-token)
 
 **Mở rộng**
@@ -31,6 +32,7 @@ Backend Go, dữ liệu SQLite, giao diện React; build ra một file chạy du
 
 **Tham khảo**
 
+- [Log chi tiết](#log-chi-tiết)
 - [Bảo mật](#bảo-mật)
 - [Phát triển](#phát-triển)
 - [API](#api)
@@ -161,7 +163,7 @@ Thêm sau `.\workbench.exe` hoặc `.\run.ps1`, hoặc đặt bằng biến môi
 | **Lịch** | Tạo task định kỳ theo biểu thức cron |
 | **Mức dùng** | Token theo ngày, theo model, theo task và phiên chat |
 | **Nhật ký** | 300 sự kiện gần nhất |
-| **Cài đặt** | Project, provider, MCP server, trần token, quyền của agent, bot Telegram |
+| **Cài đặt** | Project, provider, MCP server, trần token, ngưỡng cảnh báo agent kẹt, quyền của agent, bot Telegram, thư mục log |
 
 ## Bắt đầu dùng
 
@@ -341,6 +343,28 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Mở thư mục.** Nút mở thư mục của project có ở Cài đặt và ở trang của task; thư mục mở bằng trình quản lý file của máy.
 
+## Theo dõi agent đang chạy
+
+Một lần chạy lâu có thể là agent đang làm thật, cũng có thể là đang kẹt. Trong lúc task chạy, thẻ của task trên bảng và trang của task hiện một dòng tình trạng, tự cập nhật:
+
+> Bước 2/3 · Người review · Chạy 4 phút · động tĩnh cuối 20 giây trước · 12 lượt · 35.000 token · Đang: gọi Bash {"command":"go test ./..."}
+
+- **Bước** và vai trò chỉ có ở task giao cho cụm agent; task giao cho một agent thì dòng bắt đầu từ thời gian chạy.
+- **Động tĩnh cuối** là lúc gần nhất agent có một sự kiện: gọi tool, nhận kết quả, viết trả lời, hoặc dùng thêm token.
+
+Workbench cảnh báo trong hai trường hợp:
+
+| Cảnh báo | Mặc định | Khi nào |
+|---|---|---|
+| Im lặng | 10 phút | Lần chạy không có động tĩnh nào trong ngần ấy phút |
+| Lặp | 5 lần | Agent gọi cùng một thao tác (cùng tool, cùng tham số) ngần ấy lần liên tiếp |
+
+Cảnh báo hiện ngay trên dòng tình trạng (đổi sang màu vàng), thành một dòng ở **Nhật ký** (`run.stalled`, `run.looping`), và gửi qua Telegram nếu đã ghép đôi, kèm nút **Dừng agent**. Mỗi loại chỉ báo một lần cho một lần chạy.
+
+- **Workbench chỉ báo, không tự dừng agent.** Một lệnh build hay test dài cũng im lặng như một agent bị treo, nên lời cảnh báo nói “có thể đang kẹt”. Bạn xem log của lần chạy rồi quyết định bấm **Dừng agent** hay để chạy tiếp.
+- Hai ngưỡng đổi được ở **Cài đặt**, mục **Giới hạn**, phần “Cảnh báo khi agent có vẻ kẹt”; đặt 0 là tắt cảnh báo đó. Số mới áp dụng từ lần chạy sau.
+- Agent nối qua MCP đọc được tình trạng này bằng `get_task` (trường `progress`).
+
 ## Kiểm soát token
 
 Trần tính trên **token mới**: token vào không lấy từ cache cộng token ra. Token đọc từ cache được ghi riêng và không tính vào trần. Cách tính này áp dụng cho cả Claude Code chạy bằng gói subscription, nơi không có hóa đơn theo token.
@@ -468,6 +492,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
 | | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
 | | | `get_usage`, `list_activity`, `get_permissions` | Mức dùng token; nhật ký; quyền agent chạy task đang có |
+| | | `get_logs` | Log chi tiết của workbench để tìm lỗi: lọc theo ngày, mức, từ khóa, số task (xem [Log chi tiết](#log-chi-tiết)) |
 | **Task** | Bật | `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
 | | | `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
 | **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |
@@ -506,7 +531,7 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 3. Bấm **Tạo mã ghép đôi**, rồi gửi mã đó cho bot từ tài khoản Telegram của bạn (hoặc bấm link “Mở Telegram và gửi mã”). Mã dùng một lần, hết hạn sau 10 phút, và bị hủy sau 5 lần gửi sai.
 4. Bấm **Gửi thử** để kiểm tra.
 
-**Bot báo khi nào.** Agent lập xong plan, agent hỏi lại, agent chạy xong (chờ duyệt, hoặc đã tự nhận kết quả), lần chạy lỗi hoặc chạm trần token, hàng chờ tạm dừng vì trần ngày, và khi tới giờ bắt đầu một task bạn tự làm. Việc bạn đã xử lý trên web thì bot không báo lại. Không gửi được (mất mạng) thì bot thử lại trong 15 phút rồi bỏ.
+**Bot báo khi nào.** Agent lập xong plan, agent hỏi lại, agent chạy xong (chờ duyệt, hoặc đã tự nhận kết quả), lần chạy lỗi hoặc chạm trần token, lần chạy có vẻ kẹt (im lặng quá lâu hoặc lặp một thao tác, xem [Theo dõi agent đang chạy](#theo-dõi-agent-đang-chạy)), hàng chờ tạm dừng vì trần ngày, và khi tới giờ bắt đầu một task bạn tự làm. Việc bạn đã xử lý trên web thì bot không báo lại. Không gửi được (mất mạng) thì bot thử lại trong 15 phút rồi bỏ.
 
 **Thao tác.** Mỗi thông báo kèm các nút hợp với tình trạng của task: Duyệt plan, Nhận kết quả, Xem diff, Chạy tiếp, Dừng agent, Bỏ task. Muốn trả lời agent, góp ý cho plan hoặc yêu cầu sửa thì **reply vào tin nhắn của task**: nội dung thành bình luận và agent chạy tiếp.
 
@@ -536,12 +561,32 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 - Token của bot lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện hay ghi vào log. Lộ token thì gửi `/revoke` cho BotFather.
 - Bot chỉ hoạt động khi workbench đang chạy và máy gọi được `api.telegram.org`. Mỗi bot chỉ nối được với một workbench.
 
+## Log chi tiết
+
+Workbench ghi lại chi tiết những gì nó làm vào file chữ, để khi có lỗi thì bạn, hoặc một agent, lần lại được chuyện gì đã xảy ra.
+
+- **Nơi lưu.** Thư mục `logs\` cạnh file database (mặc định `data\logs\`), mỗi ngày một file `workbench-NĂM-THÁNG-NGÀY.log`. File quá 14 ngày tự bị xóa. **Cài đặt** có nút **Mở thư mục log**.
+- **Ghi những gì.** Workbench bật và tắt; mỗi lần chạy của task (bắt đầu, từng sự kiện của agent, kết thúc, thời gian, token, lỗi); từng bước của cụm agent; lịch tới giờ; lượt trả lời trong Chat; tin bot Telegram gửi đi và lệnh nhận về; từng lời gọi qua cổng MCP (ai gọi, tool nào, được hay lỗi); request thay đổi dữ liệu tới API; mọi dòng của Nhật ký; và lỗi nội bộ.
+- **Không ghi.** API key, token của bot, biến và header của MCP server được che thành `***` trước khi ghi. Nội dung file đính kèm, nội dung tin nhắn Telegram bạn gửi và tham số của lời gọi MCP không được ghi.
+- **Có trong log.** Đường dẫn trên máy, nội dung giao việc, lệnh agent chạy và phần đầu kết quả của lệnh. Hãy xem qua trước khi gửi file log cho người khác.
+
+Mỗi dòng có dạng `ngày giờ MỨC [mảng] nội dung`, với bốn mức `DEBUG`, `INFO`, `WARN`, `ERROR`:
+
+```text
+2026-12-27 14:38:29 INFO  [nhật ký] run.started task #15: Bắt đầu lần chạy #3 bằng Claude Code (CLI) · haiku.
+2026-12-27 14:38:51 DEBUG [lần chạy] task #15 lần chạy #3 tool: PowerShell {"command":"git status"}
+2026-12-27 14:40:01 WARN  [nhật ký] run.stalled task #15: Lần chạy #3 không có động tĩnh nào trong 1 phút …
+```
+
+**Đọc log qua MCP.** Tool `get_logs` thuộc nhóm **Xem** (bật sẵn), nên agent trong Chat và agent ngoài đã nối đều đọc được. Tham số, đều không bắt buộc: `date` (ngày `YYYY-MM-DD`, mặc định hôm nay), `level` (mức thấp nhất: `error`, `warn`, `info`, `debug`; mặc định `info`), `q` (từ khóa), `task` (số task), `limit` (số dòng mới nhất, mặc định 200, tối đa 500). Ví dụ hỏi agent: “task 15 chạy lâu thế, xem log giúp tôi nó đang làm gì”.
+
 ## Bảo mật
 
 - API chỉ nhận request tới localhost và từ origin localhost; request thay đổi dữ liệu phải có `Content-Type: application/json`. Địa chỉ A2A của các cụm (`/a2a/...`) chịu cùng giới hạn này.
 - Workbench không có đăng nhập, nên đừng đổi `-addr` sang địa chỉ mà máy khác truy cập được.
 - Kênh duy nhất nhận lệnh từ ngoài máy là bot Telegram, nếu bạn bật.
 - Cổng MCP (`/mcp`) chịu cùng giới hạn localhost như API và cũng không có đăng nhập: chương trình nào chạy trên máy bạn cũng nối vào được, và làm được mọi việc thuộc các nhóm tool đang bật (mặc định: xem, quản lý task, cụm agent, skill, lịch, project; xem [Chọn agent được làm gì](#chọn-agent-được-làm-gì)). Cho task chạy là cho một agent sửa file trong project. Chỉ bật các nhóm tắt sẵn (duyệt và xóa task, provider, MCP server, quyền của agent) khi bạn thật sự cần. Agent trong Chat đọc file và (nếu bật “dùng mọi tool”) đọc trang web, là nội dung có thể chứa chỉ dẫn gài sẵn; hãy xem Nhật ký nếu thấy task lạ.
+- Log chi tiết nằm trong `data\logs\`, không mã hóa, có đường dẫn trên máy và nội dung giao việc; agent nối qua MCP đọc được khi nhóm **Xem** đang bật.
 - File đính kèm của các phiên chat nằm trong `data\chats\`, không mã hóa, và được gửi tới provider của phiên đó.
 - API key của provider, biến của MCP server và token của bot Telegram nằm trong file database, không mã hóa. Thư mục `data\` đã nằm trong `.gitignore`; đừng đưa nó vào nơi đồng bộ hoặc chia sẻ chung.
 
@@ -580,8 +625,9 @@ Test không gọi model thật:
 | `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
-| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`) |
+| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
+| `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
@@ -601,9 +647,11 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "priceIn", "priceOut", "contextLimit"}`. `contextLimit` là giới hạn ngữ cảnh tính bằng token: 0 là mặc định 100.000, nhỏ nhất 8.000 |
 | PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
-| GET, PUT | `/settings` | Các giới hạn và quyền của agent |
+| GET, PUT | `/settings` | Các giới hạn và quyền của agent; `stallMinutes` (0–1440) và `loopRepeats` (0, hoặc 2–100) là hai ngưỡng cảnh báo agent kẹt, 0 là tắt |
 | GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`) |
 | GET | `/activity` | 300 sự kiện gần nhất |
+| GET | `/logs` | Log chi tiết: `?date=YYYY-MM-DD&level=info&q=từ khóa&task=12&limit=200`, mọi tham số đều không bắt buộc. Trả `{"dir", "day", "lines", "matched", "days"}` |
+| POST | `/logs/open` | Mở thư mục log trên máy |
 
 **Task và lần chạy**
 
@@ -614,7 +662,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET | `/tasks/export` | File `.xlsx` gồm mọi task khớp bộ lọc; nhận các tham số lọc và sắp xếp của `/tasks/search`, bỏ qua `page` và `pageSize` |
 | GET | `/tasks/import-template` | File `.xlsx` mẫu để điền task: sheet `Task` chỉ có dòng tên cột, sheet `Hướng dẫn` giải thích từng cột |
 | POST | `/tasks/import` | Nhập task từ file `.xlsx`. Body: `{"name": "<tên file>", "data": "<nội dung file dạng base64>", "dryRun": true}`. `dryRun` là chỉ kiểm tra: trả về từng dòng kèm lỗi (`rows`, `valid`, `invalid`, `ignoredColumns`) mà chưa tạo gì. Không có `dryRun` thì tạo mọi task ở Cần làm và trả thêm `created`, `firstId`, `lastId`; còn dòng lỗi thì trả 400 và không tạo task nào |
-| GET | `/tasks/{id}` | Task, bình luận và các lần chạy |
+| GET | `/tasks/{id}` | Task, bình luận và các lần chạy. Task đang chạy có thêm `progress`: bước, việc đang làm, lúc có động tĩnh cuối, `stalled`, `looping` |
 | PATCH | `/tasks/{id}` | Sửa các trường như POST; trường không gửi thì giữ nguyên. `"status"` chỉ cho task không giao cho agent; `"run": true` để giao luôn cho agent |
 | DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |
 | POST | `/tasks/delete` | Xóa nhiều task một lần: `{"ids": [..]}`, tối đa 500. Trả `{"deleted": [id], "failed": [{"id", "title", "reason"}]}`; task không xóa được thì để nguyên |

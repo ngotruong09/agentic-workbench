@@ -101,7 +101,7 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 	// Chỉ để nhóm xem: mọi tool thay đổi dữ liệu biến mất, kể cả tool task có từ trước.
 	info = e.allowGroups("view", "nhom-la")
 	names = c.toolNames()
-	if len(names) != 12 || slices.Contains(names, "create_task") || !slices.Contains(names, "list_tasks") || len(info.Tools) != 12 {
+	if len(names) != 13 || slices.Contains(names, "create_task") || !slices.Contains(names, "list_tasks") || len(info.Tools) != 13 {
 		t.Errorf("chỉ nhóm xem: %v", names)
 	}
 	if text, failed = c.tool("create_task", map[string]any{"title": "Không được tạo"}, nil); !failed || !strings.Contains(text, "đang tắt") || e.taskCount() != 1 {
@@ -112,8 +112,8 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 	}
 	// Agent trong trang Chat (provider chuẩn OpenAI) nhận đúng các tool đó.
 	srv := &server{store: e.st, engine: e.eng}
-	if tools := srv.chatTools(1); len(tools) != 12 {
-		t.Errorf("phiên chat có %d tool, muốn 12", len(tools))
+	if tools := srv.chatTools(1); len(tools) != 13 {
+		t.Errorf("phiên chat có %d tool, muốn 13", len(tools))
 	}
 
 	// Form cài đặt chung không đổi được lựa chọn nhóm, và không tool nào đổi được nó.
@@ -141,7 +141,7 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 
 	// Bật hết: đủ mọi tool, và việc bật tắt được ghi nhật ký.
 	e.allowGroups(store.MCPGroups...)
-	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 30 {
+	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 31 {
 		t.Errorf("bật hết nhóm: %d tool, muốn %d", len(names), len(mcpTools))
 	}
 	activity, _ := e.st.ListActivity(context.Background(), 1)

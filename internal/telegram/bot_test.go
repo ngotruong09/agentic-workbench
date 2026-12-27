@@ -719,3 +719,34 @@ func TestSaveRejectsBadTokens(t *testing.T) {
 		t.Errorf("cấu hình sai không được lưu: %+v", v)
 	}
 }
+
+// Cảnh báo "có thể đang kẹt" chỉ gửi khi task còn đang chạy, kèm nút Dừng để bạn tự quyết định.
+func TestStuckWarningIsSentWhileRunning(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	task := e.task(store.TaskFields{Title: "Việc chạy lâu"})
+	if err := e.st.SetTaskStatus(e.ctx, task.ID, store.StatusRunning, ""); err != nil {
+		t.Fatal(err)
+	}
+	before := e.tg.sentTo(me)
+	warn := engine.Event{Kind: "run.stalled", TaskID: &task.ID, Message: "Lần chạy #1 không có động tĩnh nào trong 10 phút. Agent có thể đang kẹt."}
+	e.bot.Notify(warn)
+	msg := e.tg.expect("⚠️ Lần chạy #1 không có động tĩnh nào trong 10 phút")
+	if !strings.Contains(msg.Text, "Việc chạy lâu") || msg.button(t, "Dừng agent") == "" {
+		t.Errorf("tin cảnh báo: %+v", msg)
+	}
+	e.bot.Notify(engine.Event{Kind: "run.looping", TaskID: &task.ID, Message: "Lần chạy #1 có thể đang lặp: agent gọi y hệt một thao tác 5 lần liên tiếp."})
+	e.tg.expect("⚠️ Lần chạy #1 có thể đang lặp")
+
+	// Task đã dừng (bạn xử lý rồi, hoặc nó vừa xong): cảnh báo tới muộn không được gửi nữa. Các thông báo được gửi lần
+	// lượt, nên khi tin mốc tới nơi thì cảnh báo trước nó đã được xét xong.
+	if err := e.st.SetTaskStatus(e.ctx, task.ID, store.StatusCanceled, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.bot.Notify(warn)
+	e.bot.Notify(engine.Event{Kind: "cap.daily", Message: "tin mốc"})
+	e.tg.expect("tin mốc")
+	if got := e.tg.sentTo(me) - before; got != 3 {
+		t.Errorf("gửi %d tin, muốn 3 (hai cảnh báo và tin mốc)", got)
+	}
+}

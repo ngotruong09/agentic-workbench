@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"workbench/internal/applog"
 	"workbench/internal/runner"
 	"workbench/internal/store"
 )
@@ -250,6 +251,12 @@ func (e *Engine) chatTurn(ctx context.Context, chatID int64, in *ChatInput) (sto
 	if err != nil {
 		return abort(err)
 	}
+	applog.Secret(provider.APIKey)
+	what := "trả lời tin nhắn"
+	if in == nil {
+		what = "tóm gọn ngữ cảnh"
+	}
+	applog.Infof("chat", "phiên chat #%d bắt đầu lượt #%d (%s) bằng %s · %s", chatID, turnID, what, provider.Name, chat.Model)
 
 	req := runner.Request{
 		Workdir: workdir, Prompt: prompt, Model: chat.Model, Compact: in == nil,
@@ -291,7 +298,7 @@ func (e *Engine) chatTurn(ctx context.Context, chatID int64, in *ChatInput) (sto
 	runCtx, cancel := context.WithCancelCause(root)
 	e.chats[chatID] = cancel
 	e.mu.Unlock()
-	job := &chatJob{e: e, bg: context.WithoutCancel(root), cancel: cancel, chatID: chatID, turnID: turnID, set: set, dayStart: dayStart}
+	job := &chatJob{e: e, bg: context.WithoutCancel(root), cancel: cancel, chatID: chatID, turnID: turnID, set: set, dayStart: dayStart, started: e.now()}
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -343,6 +350,7 @@ type chatJob struct {
 	turnID   int64
 	set      store.Settings
 	dayStart time.Time
+	started  time.Time
 	mu       sync.Mutex
 	// Mức đầy ngữ cảnh đã ghi vào phiên, để không ghi lại con số không đổi.
 	contextTokens, contextLimit int64
@@ -357,6 +365,11 @@ func (j *chatJob) Event(kind, content string) {
 	if _, err := j.e.st.AddChatMessage(j.bg, j.chatID, kind, content, nil); err != nil {
 		log.Printf("ghi tin nhắn của phiên chat #%d: %v", j.chatID, err)
 	}
+	level := applog.Debug
+	if kind == runner.EventError {
+		level = applog.Error
+	}
+	applog.Logf(level, "chat", "phiên chat #%d lượt #%d %s: %s", j.chatID, j.turnID, kind, applog.Clip(content, 300))
 }
 
 func (j *chatJob) Usage(u runner.Usage) {
@@ -413,6 +426,12 @@ func (j *chatJob) run(ctx context.Context, run runner.Runner, req runner.Request
 	if err := st.FinishChatTurn(j.bg, j.turnID); err != nil {
 		log.Printf("kết thúc lượt của phiên chat #%d: %v", j.chatID, err)
 	}
+	outcome := "xong"
+	if msg != "" {
+		outcome = "lỗi"
+	}
+	applog.Infof("chat", "phiên chat #%d lượt #%d %s sau %s · %d lượt · %d token vào (%d từ cache) · %d token ra",
+		j.chatID, j.turnID, outcome, e.now().Sub(j.started).Round(time.Second), res.Usage.Turns, res.Usage.Input, res.Usage.Cached, res.Usage.Output)
 	// Gỡ hàm dừng trước khi trả phiên về rảnh: ngay khi phiên rảnh, bạn có thể gửi tin mới, và lượt mới phải đăng ký
 	// được hàm dừng của riêng nó mà không bị lượt cũ xóa mất.
 	e.mu.Lock()

@@ -43,10 +43,34 @@ export interface Task {
   scheduleId: number | null;
   dependsOn: number[];
   blockedBy: number[];
+  /** Tiến độ của lần chạy đang diễn ra; null khi task không chạy. */
+  progress: TaskProgress | null;
   tokens: number;
   cost: number;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Tiến độ của một lần chạy đang diễn ra: để biết agent đang làm thật hay có vẻ kẹt. */
+export interface TaskProgress {
+  runId: number;
+  startedAt: string;
+  /** Lần cuối lần chạy có động tĩnh (một sự kiện trong log, hoặc runner báo mức dùng). */
+  lastEventAt: string;
+  /** Bước đang chạy của cụm agent; 0 nếu chưa vào bước nào hoặc task giao cho một agent. */
+  step: number;
+  /** Tổng số bước của cụm; 0 nếu task giao cho một agent. */
+  steps: number;
+  role: string;
+  doing: string;
+  turns: number;
+  tokens: number;
+  /** Đang im lặng quá ngưỡng trong Cài đặt. */
+  stalled: boolean;
+  /** Đang gọi y hệt một thao tác quá số lần trong Cài đặt. */
+  looping: boolean;
+  repeats: number;
+  stallMinutes: number;
 }
 
 /** Kết quả xóa nhiều task một lần: task đã xóa, và task không xóa được kèm lý do. */
@@ -331,6 +355,10 @@ export interface Settings {
   claudeChrome: boolean;
   claudeExtraTools: string;
   claudeDeniedTools: string;
+  /** Cảnh báo khi một lần chạy im lặng quá số phút này; 0 = không cảnh báo. */
+  stallMinutes: number;
+  /** Cảnh báo khi agent gọi y hệt một thao tác quá số lần liên tiếp này; 0 = không cảnh báo. */
+  loopRepeats: number;
 }
 
 /** Kết nối tới bot Telegram. Token không bao giờ được backend trả về. */
@@ -558,6 +586,7 @@ export const api = {
   createProject: (input: { name: string; repoPath: string }) => request<Project>("POST", "/api/projects", input),
   deleteProject: (id: number) => request<unknown>("DELETE", `/api/projects/${id}`),
   openProjectFolder: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open`),
+  openLogFolder: () => request<{ path: string }>("POST", "/api/logs/open"),
 
   mcpInfo: () => get<McpInfo>("/api/mcp-info"),
   setMcpGroups: (groups: string[]) => request<McpInfo>("PUT", "/api/mcp-groups", { groups }),

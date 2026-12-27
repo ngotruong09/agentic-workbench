@@ -11,6 +11,7 @@ export default function SettingsPage() {
       <ConnectSection />
       <TelegramSection />
       <LimitsSection />
+      <LogSection />
     </div>
   );
 }
@@ -676,6 +677,34 @@ function TelegramSection() {
   );
 }
 
+/** Log chi tiết của workbench nằm trong file trên máy; mục này chỉ chỗ và mở thư mục đó. */
+function LogSection() {
+  const action = useAction();
+  const [path, setPath] = useState("");
+  return (
+    <section className="card" aria-labelledby="log-heading">
+      <h3 id="log-heading">Log chi tiết</h3>
+      <p className="muted small">
+        Workbench ghi lại chi tiết những gì nó làm để tìm lỗi: lần chạy của task và từng bước của agent, lượt chat, Telegram, lời gọi qua cổng
+        MCP, và lỗi nội bộ. Mỗi ngày một file chữ trong thư mục <code>logs</code> cạnh database, giữ 14 ngày. API key và token được che. Agent
+        nối qua MCP đọc được log này bằng tool <code>get_logs</code> (nhóm Xem).
+      </p>
+      <div className="actions">
+        <button
+          type="button"
+          className="ghost"
+          disabled={action.busy}
+          onClick={() => void action.run(async () => setPath((await api.openLogFolder()).path))}
+        >
+          Mở thư mục log
+        </button>
+        {path && <span className="muted small">{path}</span>}
+      </div>
+      <ErrorText>{action.error}</ErrorText>
+    </section>
+  );
+}
+
 function LimitsSection() {
   const action = useAction();
   const [form, setForm] = useState<Settings | null>(null);
@@ -695,7 +724,7 @@ function LimitsSection() {
     );
   }
 
-  const number = (key: "dailyTokenCap" | "taskTokenCap" | "maxConcurrency" | "maxTurns") => ({
+  const number = (key: "dailyTokenCap" | "taskTokenCap" | "maxConcurrency" | "maxTurns" | "stallMinutes" | "loopRepeats") => ({
     type: "number" as const,
     min: 0,
     value: form[key],
@@ -816,6 +845,24 @@ function LimitsSection() {
         <p className="muted small">
           Đang tắt: agent chỉ có tool đọc, ghi, sửa và tìm kiếm file trong thư mục dự án. Bật lên thì có thêm tool run_command, chạy lệnh với quyền
           của bạn trên máy này mà không hỏi lại. Cài đặt này không ảnh hưởng tới Claude Code.
+        </p>
+        <h4>Cảnh báo khi agent có vẻ kẹt</h4>
+        <div className="pair">
+          <label>
+            Im lặng quá (phút)
+            <input {...number("stallMinutes")} max={1440} />
+            <span className="small">Lần chạy không có động tĩnh nào trong ngần ấy phút thì cảnh báo. 0 là không cảnh báo.</span>
+          </label>
+          <label>
+            Lặp một thao tác quá (lần)
+            <input {...number("loopRepeats")} max={100} />
+            <span className="small">Agent gọi y hệt một thao tác ngần ấy lần liên tiếp thì cảnh báo. 0 là không cảnh báo.</span>
+          </label>
+        </div>
+        <p className="muted small">
+          Áp dụng cho task giao cho một agent lẫn cụm agent, từ lần chạy kế tiếp. Cảnh báo hiện trên thẻ task, ở Nhật ký và gửi qua Telegram
+          (nếu bật), mỗi lần chạy một lần cho mỗi loại. Workbench chỉ báo, không tự dừng: agent chạy một lệnh dài như build hay test cũng im
+          lặng như khi bị treo.
         </p>
         <ErrorText>{action.error}</ErrorText>
         <div className="actions">

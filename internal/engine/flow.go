@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"workbench/internal/applog"
 	"workbench/internal/runner"
 	"workbench/internal/skills"
 	"workbench/internal/store"
@@ -277,6 +278,9 @@ func (e *Engine) mcpServers(ctx context.Context, ids []int64, sink runner.Sink) 
 			sink.Event(runner.EventSystem, fmt.Sprintf("MCP server #%d mà task chọn không còn nữa, bỏ qua.", id))
 			continue
 		}
+		for _, value := range m.Vars {
+			applog.Secret(value) // biến của MCP server thường là token: không để lọt vào file log
+		}
 		config := map[string]any{}
 		if m.Kind == store.MCPStdio {
 			config["command"], config["args"] = m.Command, m.Args
@@ -366,6 +370,9 @@ func (e *Engine) openDir(path string) error {
 	}
 	return nil
 }
+
+// OpenFolder mở một thư mục của workbench (ví dụ thư mục log) bằng trình quản lý file của máy.
+func (e *Engine) OpenFolder(path string) error { return e.openDir(path) }
 
 // openFolder mở một thư mục bằng trình quản lý file mặc định của hệ điều hành.
 func openFolder(path string) error {

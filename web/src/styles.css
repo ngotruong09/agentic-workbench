@@ -3222,3 +3222,44 @@ button.link:hover:not(:disabled) {
   font-size: 11px;
   opacity: 0.8;
 }
+
+/* Tình trạng của lần chạy đang diễn ra, trên thẻ task và trang task */
+.run-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.run-progress-compact {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.run-progress-step {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.run-progress-doing {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-progress-alert {
+  font-weight: 600;
+  color: var(--warn-text);
+}
+
+.run-progress-compact .run-progress-alert {
+  align-self: flex-start;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+}
+
+.run-progress-hint {
+  display: block;
+  margin-top: 4px;
+}

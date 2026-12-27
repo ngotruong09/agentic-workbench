@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 
 	crewsrc "workbench/crew"
 	"workbench/internal/api"
+	"workbench/internal/applog"
 	"workbench/internal/engine"
 	"workbench/internal/runner"
 	"workbench/internal/store"
@@ -33,6 +35,17 @@ func main() {
 	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", "crew"), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI); chưa có thì workbench tự bung mã nguồn ra đó")
 	uvBin := flag.String("uv", envOr("WORKBENCH_UV", "uv"), "lệnh chạy uv, dùng khi bấm Cài môi trường ở trang Cụm agent")
 	flag.Parse()
+
+	// Log chi tiết nằm cạnh database, mỗi ngày một file. Các dòng log.Printf vẫn in ra console và cũng vào file.
+	logDir := filepath.Join(filepath.Dir(*dbPath), "logs")
+	if err := applog.Open(logDir, logKeepDays); err != nil {
+		log.Printf("không mở được thư mục log %s, workbench chạy tiếp mà không ghi log ra file: %v", logDir, err)
+	} else {
+		log.SetFlags(0)
+		log.SetOutput(applog.Writer(os.Stderr))
+		defer applog.Close()
+	}
+	applog.Infof("workbench", "khởi động (db=%s, addr=%s)", *dbPath, *addr)
 
 	st, err := store.Open(*dbPath)
 	if err != nil {
@@ -94,7 +107,9 @@ func main() {
 		srv.Shutdown(shutdownCtx)
 	}()
 
-	log.Printf("workbench nghe ở http://%s (db=%s)", *addr, *dbPath)
+	// Dòng báo đã sẵn sàng không phải lỗi: in thẳng ra console, vào file ở mức INFO thay vì đi qua log.Printf (WARN).
+	fmt.Fprintf(os.Stderr, "%s workbench nghe ở http://%s (db=%s)\n", time.Now().Format("2006/01/02 15:04:05"), *addr, *dbPath)
+	applog.Infof("workbench", "nghe ở http://%s", *addr)
 	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatalf("server: %v", err)
 	}
@@ -102,7 +117,11 @@ func main() {
 	eng.Wait()
 	bot.Wait()
 	crewEnv.Wait()
+	applog.Infof("workbench", "đã tắt")
 }
+
+// logKeepDays là số ngày giữ file log; file cũ hơn tự bị xóa.
+const logKeepDays = 14
 
 // mcpBridge chạy cầu nối stdio: đọc tin MCP từ stdin, chuyển tới workbench đang chạy ở -addr, ghi phản hồi ra stdout.
 func mcpBridge(args []string) int {

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"workbench/internal/applog"
 	"workbench/internal/gitx"
 	"workbench/internal/runner"
 	"workbench/internal/skills"
@@ -52,6 +53,7 @@ type Engine struct {
 
 	mu     sync.Mutex
 	active map[int64]context.CancelCauseFunc // task đang chạy → hàm dừng
+	jobs   map[int64]*job                    // task đang chạy → lần chạy của nó, để xem tiến độ và canh lúc nó im lặng
 	causes map[int64]string                  // lý do xếp hàng của task, dùng khi tạo lần chạy
 	direct map[int64]int64                   // project đang có task chạy ngay trong thư mục của nó → task đó
 	paused string
@@ -80,6 +82,7 @@ func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*En
 		now: time.Now, tick: 2 * time.Second,
 		wake:   make(chan struct{}, 1),
 		active: map[int64]context.CancelCauseFunc{},
+		jobs:   map[int64]*job{},
 		causes: map[int64]string{},
 		direct: map[int64]int64{},
 		scopes: map[string]*callScope{},
@@ -134,6 +137,7 @@ func (e *Engine) Tick(ctx context.Context) {
 	e.fireSchedules(ctx)
 	e.startDue(ctx)
 	e.dispatch(ctx)
+	e.watch(ctx)
 }
 
 func (e *Engine) Wake() {
@@ -320,6 +324,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	if model == "" && len(provider.Models) > 0 {
 		model = provider.Models[0]
 	}
+	applog.Secret(provider.APIKey)
 	comments, err := e.st.ListComments(ctx, t.ID, 0, store.AuthorUser)
 	if err != nil {
 		e.fail(ctx, t, err.Error())
@@ -366,8 +371,16 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	}
 
 	runCtx, cancel := context.WithCancelCause(ctx)
+	job := &job{
+		e: e, bg: context.WithoutCancel(ctx), cancel: cancel,
+		task: t, project: project, provider: provider, crew: crew, run: rec, set: set, runner: run, model: model,
+		dayStart: e.dayStart(), planning: opts.planning,
+	}
+	job.prog.started = e.now()
+	job.prog.lastEvent = job.prog.started
 	e.mu.Lock()
 	e.active[t.ID] = cancel
+	e.jobs[t.ID] = job
 	if t.Worktree == "" {
 		e.direct[*t.ProjectID] = t.ID
 	}
@@ -380,11 +393,6 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 			cancel(nil)
 			e.Wake()
 		}()
-		job := &job{
-			e: e, bg: context.WithoutCancel(ctx), cancel: cancel,
-			task: t, project: project, provider: provider, crew: crew, run: rec, set: set, runner: run, model: model,
-			dayStart: e.dayStart(), planning: opts.planning,
-		}
 		job.execute(runCtx, composePrompt(t, comments, lastSeen, opts))
 	}()
 }
@@ -393,6 +401,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 func (e *Engine) release(taskID int64) {
 	e.mu.Lock()
 	delete(e.active, taskID)
+	delete(e.jobs, taskID)
 	for project, id := range e.direct {
 		if id == taskID {
 			delete(e.direct, project)
@@ -426,7 +435,8 @@ type job struct {
 	skillTool   bool                 // task có skill: phiên Claude Code được dùng tool Skill
 	parts       map[int]runner.Usage // mức dùng cộng dồn của runner chính (khóa 0), của từng bước chạy bằng Claude Code và từng cụm được giao việc
 	lastPart    int
-	delegations int // số lần đã giao việc sang cụm khác trong lần chạy này
+	delegations int      // số lần đã giao việc sang cụm khác trong lần chạy này
+	prog        progress // tiến độ của lần chạy, xem progress.go
 }
 
 // newPart cấp khóa cho một phần mức dùng mới của lần chạy.
@@ -440,6 +450,14 @@ func (j *job) newPart() int {
 func (j *job) Event(kind, content string) {
 	if err := j.e.st.AddRunEvent(j.bg, j.run.ID, kind, content); err != nil {
 		log.Printf("ghi log lần chạy #%d: %v", j.run.ID, err)
+	}
+	level := applog.Debug
+	if kind == runner.EventError {
+		level = applog.Error
+	}
+	applog.Logf(level, "lần chạy", "task #%d lần chạy #%d %s: %s", j.task.ID, j.run.ID, kind, applog.Clip(content, 300))
+	if warning := j.track(kind, content); warning != "" {
+		j.e.log(j.bg, "run.looping", &j.task.ID, warning)
 	}
 }
 
@@ -472,6 +490,7 @@ func (j *job) setUsage(part int, pu runner.Usage) {
 		j.parts = map[int]runner.Usage{}
 	}
 	j.parts[part] = pu
+	j.prog.lastEvent = j.e.now() // runner báo mức dùng cũng là một dấu hiệu nó còn chạy
 	u := j.totalLocked()
 	err := j.e.st.UpdateRunUsage(j.bg, j.run.ID, u.Input, u.Cached, u.Output, u.Cost, u.Turns)
 	j.mu.Unlock()
@@ -521,6 +540,8 @@ func (j *job) execute(ctx context.Context, p prompts) {
 	if err := st.FinishRun(j.bg, j.run.ID, status, msg); err != nil {
 		log.Printf("kết thúc lần chạy #%d: %v", j.run.ID, err)
 	}
+	applog.Infof("lần chạy", "task #%d lần chạy #%d kết thúc: %s sau %s · %d lượt · %d token vào (%d từ cache) · %d token ra",
+		j.task.ID, j.run.ID, status, e.now().Sub(j.prog.started).Round(time.Second), res.Usage.Turns, res.Usage.Input, res.Usage.Cached, res.Usage.Output)
 	// Gỡ khỏi danh sách đang chạy trước khi đổi trạng thái task: ngay khi task rời trạng thái running, người dùng có thể
 	// bấm chạy lại, và lần chạy mới phải đăng ký được hàm dừng của riêng nó mà không bị lần chạy cũ xóa mất.
 	e.release(j.task.ID)
