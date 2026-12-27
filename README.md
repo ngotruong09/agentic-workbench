@@ -446,11 +446,45 @@ Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy
 - Claude Code: skill được chép vào `.claude/skills` của thư mục dự án trong lúc chạy và gỡ ra ngay khi chạy xong. Repo đã có skill cùng tên thì dùng bản của repo.
 - Provider chuẩn OpenAI: nội dung hướng dẫn được ghép vào đề bài; các file đi kèm skill không dùng được.
 
-**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Chỉ dùng được khi task hoặc phiên chat chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
+**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Workbench kèm sẵn một server cho MantisBT, xem [bên dưới](#mcp-server-có-sẵn-cho-mantisbt). Chỉ dùng được khi task hoặc phiên chat chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
 
 - Lúc chạy, workbench ghi các server của task vào một file cấu hình tạm và truyền cho `claude -p` bằng `--mcp-config`. File bị xóa khi phiên kết thúc.
 - Agent chỉ thấy các server mà task (hoặc phiên chat) chọn, và được dùng **mọi tool** của chúng mà không hỏi lại. Hãy cân nhắc quyền của tài khoản mà server dùng, nhất là với database.
 - Biến môi trường và header lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện.
+
+### MCP server có sẵn cho MantisBT
+
+`workbench.exe` kèm sẵn một MCP server cho [MantisBT](https://www.mantisbt.org/): agent xem project và ticket, và khi bạn cho phép thì tạo ticket và thêm ghi chú. Không cần cài thêm gì. Nó gọi REST API của Mantis (bản 2.x) bằng API token của bạn, nên agent chỉ thấy và làm được những gì tài khoản đó được phép.
+
+**Khai báo.** Trên Mantis, vào **My Account → API Tokens** và tạo một token. Rồi ở **Cài đặt** của workbench, mục MCP server, thêm một server loại “Lệnh trên máy”:
+
+| Ô | Điền |
+|---|---|
+| Tên | Ví dụ `mantis` |
+| Lệnh | Đường dẫn đầy đủ tới `workbench.exe`, ví dụ `D:\GITHUB\workbench\bin\workbench.exe` |
+| Tham số | `mantis-mcp` |
+| Biến môi trường | `MANTIS_URL=https://địa-chỉ-trang-mantis` và `MANTIS_TOKEN=<token vừa tạo>`, mỗi dòng một cặp |
+
+Sau đó tick server này cho task hoặc phiên chat cần dùng. Token chỉ điền ở đây: đừng dán vào chat, và nó không đi qua dòng lệnh.
+
+**Mặc định chỉ xem.** Muốn agent tạo được ticket và thêm ghi chú, thêm dòng `MANTIS_WRITE=1` vào biến môi trường. Workbench cho agent dùng mọi tool của server đã tick, nên đây là khóa thật: không có dòng đó thì hai tool ghi không tồn tại. Nên khai báo hai server, ví dụ `mantis` (chỉ xem) để tick thoải mái và `mantis-ghi` (có `MANTIS_WRITE=1`) chỉ tick khi cần tạo ticket.
+
+| Tool | Làm gì |
+|---|---|
+| `whoami` | Token thuộc tài khoản nào, quyền gì, server có được ghi không. Dùng để kiểm tra kết nối |
+| `list_projects`, `get_project` | Project xem được; category, phiên bản và trường tùy chỉnh (trường nào bắt buộc) của một project |
+| `list_filters` | Các bộ lọc đã lưu trên Mantis |
+| `list_issues` | Một trang ticket theo project và bộ lọc (`assigned`, `reported`, `monitored`, `unassigned`, hoặc id bộ lọc đã lưu) |
+| `search_issues` | Tìm ticket theo cụm chữ, không phân biệt hoa thường và dấu tiếng Việt |
+| `get_issue` | Toàn bộ một ticket: mô tả, trường tùy chỉnh, ghi chú, tên file đính kèm, ticket liên quan, link |
+| `create_issue` | Tạo ticket (chỉ khi có `MANTIS_WRITE=1`) |
+| `add_note` | Thêm ghi chú công khai hoặc riêng tư vào ticket (chỉ khi có `MANTIS_WRITE=1`) |
+
+- **Tìm theo chữ là đọc rồi lọc.** REST API của Mantis không tìm theo từ khóa, nên `search_issues` đọc lần lượt từng trang 50 ticket (mặc định 5 trang, nhiều nhất 20) và lọc ở máy bạn. Kết quả ghi rõ đã đọc bao nhiêu ticket và còn ticket chưa đọc hay không; thu hẹp bằng project hoặc bộ lọc thì nhanh và đủ hơn.
+- **Tạo ticket là việc người khác nhìn thấy**, và Mantis có thể gửi email cho người liên quan. Tool không xóa, không đổi trạng thái, không giao lại người xử lý và không tải file lên. Trường bắt buộc do trang Mantis của bạn quy định; Mantis từ chối thì lời báo của nó được trả nguyên cho agent.
+- Nội dung file đính kèm và lịch sử thay đổi của ticket không được trả về; mô tả và ghi chú quá dài bị cắt bớt, ticket nhiều hơn 60 ghi chú thì chỉ hiện 60 ghi chú mới nhất.
+- Nội dung ticket là dữ liệu của tổ chức bạn và được gửi tới model mà agent đang dùng. Hãy hỏi người phụ trách hệ thống trước khi nối, và ưu tiên token của tài khoản chỉ xem khi chỉ cần tra cứu.
+- Chạy tay để thử: đặt ba biến trên rồi chạy `workbench.exe mantis-mcp`; nó nói MCP qua stdin và stdout. Agent ngoài như Claude Code hay Codex cũng khai báo được nó theo cùng cách.
 
 ## Cụm agent
 
@@ -655,7 +689,7 @@ Test không gọi model thật:
 
 | Đường dẫn | Nội dung |
 |---|---|
-| `main.go` | Đọc cấu hình, khởi động engine và server; lệnh con `mcp` chạy cầu nối stdio tới MCP server |
+| `main.go` | Đọc cấu hình, khởi động engine và server; lệnh con `mcp` chạy cầu nối stdio tới MCP server, lệnh con `mantis-mcp` chạy MCP server cho MantisBT |
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
 | `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
@@ -663,6 +697,7 @@ Test không gọi model thật:
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
+| `internal/mantis` | MCP server (stdio) cho MantisBT, chạy bằng `workbench.exe mantis-mcp`: gọi REST API của Mantis, tool xem và tool ghi |
 | `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |

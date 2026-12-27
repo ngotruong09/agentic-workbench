@@ -12,12 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"time"
 
 	crewsrc "workbench/crew"
 	"workbench/internal/api"
 	"workbench/internal/applog"
 	"workbench/internal/engine"
+	"workbench/internal/mantis"
 	"workbench/internal/runner"
 	"workbench/internal/store"
 	"workbench/internal/telegram"
@@ -28,6 +30,10 @@ func main() {
 	// `workbench mcp`: cầu nối stdio tới MCP server của một workbench đang chạy, cho agent ngoài chỉ biết chạy một lệnh.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		os.Exit(mcpBridge(os.Args[2:]))
+	}
+	// `workbench mantis-mcp`: MCP server (stdio) cho một trang MantisBT, để khai báo ở Cài đặt và cấp cho task hay phiên chat.
+	if len(os.Args) > 1 && os.Args[1] == "mantis-mcp" {
+		os.Exit(mantisMCP(os.Args[2:]))
 	}
 	addr := flag.String("addr", envOr("WORKBENCH_ADDR", api.DefaultAddr), "địa chỉ nghe (API chỉ nhận request tới localhost)")
 	dbPath := flag.String("db", envOr("WORKBENCH_DB", filepath.Join("data", "workbench.db")), "đường dẫn file SQLite; thư viện skill nằm cạnh file này")
@@ -136,6 +142,33 @@ func mcpBridge(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// mantisMCP chạy MCP server cho MantisBT trên stdio. Địa chỉ trang, API token và quyền ghi đến từ biến môi trường
+// MANTIS_URL, MANTIS_TOKEN, MANTIS_WRITE. Token không nhận qua tham số dòng lệnh, vì dòng lệnh của một tiến trình thì
+// chương trình khác trên máy đọc được.
+func mantisMCP(args []string) int {
+	fs := flag.NewFlagSet("workbench mantis-mcp", flag.ExitOnError)
+	site := fs.String("url", os.Getenv("MANTIS_URL"), "địa chỉ trang MantisBT, ví dụ https://mantis.example.com")
+	write := fs.Bool("write", truthy(os.Getenv("MANTIS_WRITE")), "cho phép tạo ticket và thêm ghi chú; mặc định chỉ xem")
+	fs.Parse(args)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	log.SetOutput(os.Stderr) // stdout chỉ dành cho tin MCP
+	if err := mantis.Serve(ctx, os.Stdin, os.Stdout, mantis.Config{URL: *site, Token: os.Getenv("MANTIS_TOKEN"), Write: *write}); err != nil {
+		log.Printf("MCP server cho Mantis: %v", err)
+		return 1
+	}
+	return 0
+}
+
+// truthy đọc một biến môi trường kiểu bật/tắt: 1, true, yes, on (không phân biệt hoa thường) là bật.
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
 }
 
 // localURL là địa chỉ để tiến trình trên cùng máy gọi vào server đang nghe ở addr.
