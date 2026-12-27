@@ -1,0 +1,90 @@
+# Provider, skill, MCP server và cụm agent
+
+[← Về trang giới thiệu Workbench](../README.md)
+
+**Trong trang này:** [Provider và quyền của agent](#provider-và-quyền-của-agent) · [Skill và MCP server](#skill-và-mcp-server) · [Cụm agent](#cụm-agent)
+
+## Provider và quyền của agent
+
+**Claude Code** gọi `claude -p --output-format stream-json` trong thư mục dự án, dùng phiên đăng nhập sẵn có. Workbench luôn thêm `--strict-mcp-config`, nên agent không dùng các MCP server cá nhân của bạn; muốn cấp server nào thì khai báo riêng (xem [Skill và MCP server](#skill-và-mcp-server)).
+
+**Chuẩn OpenAI** là bất kỳ endpoint nào có `POST <base URL>/chat/completions` và model hỗ trợ gọi tool (function calling). Workbench tự chạy vòng lặp agent với bộ tool `list_files`, `read_file`, `write_file`, `edit_file`, `search`. Mọi đường dẫn bị giới hạn trong thư mục dự án, và thư mục `.git` bị chặn. API key lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện. Mỗi provider có ô **Giới hạn ngữ cảnh (token)**, dùng để [tóm gọn phiên dài](su-dung.md#khi-phiên-quá-dài-tóm-gọn-ngữ-cảnh).
+
+Các quyền chỉnh trong **Cài đặt**:
+
+| Cài đặt | Mặc định | Tác dụng |
+|---|---|---|
+| Cho agent Claude Code dùng mọi tool | Bật | Chạy `--permission-mode acceptEdits` kèm `--allowedTools` liệt kê mọi tool, nên agent không bị từ chối giữa chừng. Tắt thì agent chỉ đọc và sửa file |
+| Tool được cấp thêm | Trống | Ví dụ `Bash(git log *), Bash(npm test)`: cho phép vài lệnh khi đã tắt “dùng mọi tool”. Không áp dụng cho các bước của cụm |
+| Tool bị cấm | Trống | Ví dụ `WebSearch, Bash(rm *)`: luôn bị từ chối, kể cả khi bật “dùng mọi tool”. Áp dụng cho cả các bước của cụm |
+| Cho agent Claude Code điều khiển Chrome | Tắt | Thêm cờ `--chrome` và cấp các tool `mcp__claude-in-chrome` |
+| Cho agent của provider chuẩn OpenAI chạy lệnh shell | Tắt | Thêm tool `run_command` |
+
+Hai ô tool viết theo cú pháp quyền của Claude Code, cách nhau bằng dấu phẩy.
+
+**Khi bật “dùng mọi tool”.** Danh sách tool là `claudeTools` trong `internal/runner/claude.go`. Nó gồm lệnh shell (`Bash`, `PowerShell`), web (`WebSearch`, `WebFetch`), agent con, hẹn giờ, và các tool đưa nội dung ra dịch vụ bên ngoài bằng tài khoản Claude của bạn. Lệnh shell chạy với quyền của bạn và không bị giới hạn trong thư mục dự án. Nội dung trang web là dữ liệu bên ngoài, có thể chứa chỉ dẫn gài sẵn. Nếu sau khi nâng cấp Claude Code mà log báo “requested permissions to use X”, thêm `X` vào `claudeTools`.
+
+**Khi bật điều khiển Chrome.** Agent mở tab, bấm, gõ và đọc trang trong Chrome của bạn qua extension Claude in Chrome, bằng các phiên bạn đang đăng nhập. Cần Chrome đang mở, extension đã cài và đăng nhập cùng tài khoản Claude; trang nào extension chưa được phép vào thì bạn cho phép trong Chrome. Nội dung trang và tin nhắn là dữ liệu bên ngoài, nên chỉ bật khi task cần trình duyệt.
+
+**Lệnh shell của provider chuẩn OpenAI.** `run_command` chạy với quyền của bạn và không bị giới hạn trong thư mục dự án. Provider chuẩn OpenAI chưa có tool web.
+
+## Skill và MCP server
+
+Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](su-dung.md#chat-với-agent); task tạo bằng `/new` trên Telegram thì không kèm skill hay MCP server nào. Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
+
+**Skill** là bản hướng dẫn cách làm một loại việc: một thư mục có file `SKILL.md`, đúng dạng skill của Claude Code. Trang **Skill** quản lý thư viện: tạo mới, sửa, xóa, hoặc nhập từ `~/.claude/skills` (bản nhập là bản sao, thay bản trùng tên trong thư viện). Mặc định agent tự chọn skill phù hợp trong các skill của task; tích “Bắt buộc dùng skill đã chọn” thì đề bài yêu cầu agent phải dùng.
+
+- Claude Code: skill được chép vào `.claude/skills` của thư mục dự án trong lúc chạy và gỡ ra ngay khi chạy xong. Repo đã có skill cùng tên thì dùng bản của repo.
+- Provider chuẩn OpenAI: nội dung hướng dẫn được ghép vào đề bài; các file đi kèm skill không dùng được.
+
+**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Workbench kèm sẵn một server cho [MantisBT](mcp-mantis-redmine.md#mcp-server-có-sẵn-cho-mantisbt) và một cho [Redmine](mcp-mantis-redmine.md#mcp-server-có-sẵn-cho-redmine). Chỉ dùng được khi task hoặc phiên chat chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
+
+- Lúc chạy, workbench ghi các server của task vào một file cấu hình tạm và truyền cho `claude -p` bằng `--mcp-config`. File bị xóa khi phiên kết thúc.
+- Agent chỉ thấy các server mà task (hoặc phiên chat) chọn, và được dùng **mọi tool** của chúng mà không hỏi lại. Hãy cân nhắc quyền của tài khoản mà server dùng, nhất là với database.
+- Biến môi trường và header lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện.
+
+## Cụm agent
+
+Trước khi dùng, cài môi trường cho cụm một lần: xem bước 3 của [Cài đặt](cai-dat.md#cài-đặt).
+
+Một **cụm** là một nhóm agent có tên riêng, cùng làm một task theo các bước nối tiếp, ví dụ lập trình viên → người review → người bàn giao. [CrewAI](https://docs.crewai.com) điều phối thứ tự các bước và chuyển kết quả bước trước cho bước sau.
+
+| Provider của cụm | Mỗi bước chạy thế nào | Tool của agent |
+|---|---|---|
+| **Claude Code** | Một phiên `claude -p` riêng trong thư mục dự án, dùng gói đăng nhập sẵn có | Tool của chính Claude Code, giới hạn theo quyền của agent |
+| **Chuẩn OpenAI** | CrewAI gọi thẳng endpoint; model phải hỗ trợ gọi tool | Bộ tool file của workbench, giới hạn trong thư mục dự án |
+
+**Dựng cụm** ở trang **Cụm agent**:
+
+- **Agent**: vai trò, mục tiêu, bối cảnh, model (trống thì dùng model mặc định của cụm) và quyền: đọc file, ghi file, chạy lệnh. Quyền chạy lệnh chỉ có hiệu lực khi cài đặt tương ứng của provider đang bật: “Cho agent Claude Code dùng mọi tool” hoặc “Cho agent của provider chuẩn OpenAI chạy lệnh shell”.
+- **Bước**: mỗi bước giao cho một agent, chạy theo thứ tự từ trên xuống; bước sau nhận kết quả của bước trước. Viết `{yeu_cau}` trong mô tả bước để chèn đề bài của task vào đó; nếu không bước nào có `{yeu_cau}` thì đề bài được gắn vào bước đầu.
+- Nút **Điền mẫu** tạo sẵn cụm code → review → bàn giao để sửa lại.
+
+**Giao task cho cụm.** Ở Task mới, chọn người nhận **Cụm: tên cụm** và project. Task của cụm đi đúng vòng đời của task giao cho agent. Log của lần chạy chia theo từng bước, kèm số token của bước; kết quả ghi vào task là phần trả lời của từng bước.
+
+**Các cụm gọi nhau (A2A).** Trong phần “Cụm được giao việc sang” của một cụm, chọn các cụm mà nó được phép giao việc. Agent của cụm đó có thêm tool `call_crew`; khi agent gọi, workbench chạy cụm kia theo giao thức [A2A](https://a2a-protocol.org) (JSON-RPC `message/send`) rồi trả kết quả về cho agent đã gọi. Hãy viết trong mô tả bước khi nào cần giao việc và giao cho cụm nào.
+
+- Cụm được giao làm việc trong cùng thư mục dự án với cụm gọi nó. Log của nó hiện trong cùng lần chạy, mang tên cụm; token của nó cộng vào lần chạy, nên các trần token vẫn có hiệu lực.
+- Mỗi cụm chạy bằng provider và model của chính nó.
+- Một chuỗi giao việc dài tối đa 3 cụm, một cụm không nhận việc từ chuỗi đang chờ chính nó, và mỗi lần chạy giao việc tối đa 10 lần.
+- Mỗi cụm có thẻ A2A ở `/a2a/crews/{id}/.well-known/agent-card.json`. Chỉ cụm đang chạy một task mới giao việc được: workbench cấp cho nó một token dùng riêng cho lần chạy đó. Chương trình bên ngoài không khởi động được cụm qua A2A.
+
+**Cụm chạy bằng Claude Code.** Với mỗi bước, tiến trình của cụm gửi đề bài của bước (vai trò, mục tiêu, việc cần làm, kết quả các bước trước) về workbench; workbench chạy một phiên `claude -p` và trả câu trả lời cuối về cho CrewAI. Không cần dịch vụ trung gian nào khác. Log, token và trần token của phiên được tính như một task Claude Code thường.
+
+| Quyền của agent | Tool Claude Code có trong phiên |
+|---|---|
+| Đọc file | `Read`, `Glob`, `Grep` |
+| Sửa file | `Edit`, `Write`, `NotebookEdit` |
+| Chạy lệnh (cần bật “dùng mọi tool”) | `Bash`, `PowerShell`, `Monitor` |
+| Bật “dùng mọi tool” | Thêm `WebSearch`, `WebFetch` cho mọi agent; agent có đủ ba quyền được mọi tool như một task Claude Code thường |
+
+- Tool nằm ngoài danh sách thì không tồn tại trong phiên (cờ `--tools`), nên agent chỉ có quyền đọc không sửa được file.
+- Cụm được giao việc sang cụm khác thì phiên có thêm tool `mcp__workbench__call_crew`, do một server MCP nhỏ của workbench cung cấp (`crew/call_crew_mcp.py`). Cấu hình MCP của phiên, có chứa token của lần chạy, nằm trong một file tạm và bị xóa khi phiên kết thúc.
+- Mỗi bước là một phiên mới phải nạp lại ngữ cảnh, nên cụm tốn token hơn một agent đơn làm cùng việc.
+
+**Cách chạy.** Mỗi lần chạy cụm là một tiến trình Python riêng (`crew/run_crew.py`), khởi động mất khoảng 10 giây. Với provider chuẩn OpenAI, API key được truyền cho tiến trình qua stdin, không ghi ra file. Telemetry và trace của CrewAI bị tắt.
+
+**Môi trường Python của cụm.** Cần cho mọi cụm, kể cả cụm chạy bằng Claude Code; chưa cài thì các phần khác của workbench vẫn chạy bình thường. Nút **Cài môi trường** chạy `uv sync --frozen` trong thư mục `crew`, tức là cài đúng các phiên bản ghi trong `crew/uv.lock`; tự chạy `uv sync` trong thư mục đó cũng được.
+
+- Mã Python của cụm nằm sẵn trong `workbench.exe`. Khi thư mục `crew` chưa có, workbench bung mã ra đó và đặt file `.workbench-embedded` để đánh dấu. Thư mục có dấu này được ghi đè mỗi lần khởi động cho khớp với bản exe; `.venv` thì được giữ.
+- Thư mục `crew` của mã nguồn không có dấu đó nên workbench không đụng vào: sửa file Python ở đây có hiệu lực ngay.

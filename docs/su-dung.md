@@ -1,0 +1,251 @@
+# Hướng dẫn sử dụng
+
+[← Về trang giới thiệu Workbench](../README.md)
+
+**Trong trang này:** [Bắt đầu dùng](#bắt-đầu-dùng) · [Bảng task](#bảng-task) · [Chat với agent](#chat-với-agent) · [Agent làm việc ở đâu](#agent-làm-việc-ở-đâu) · [Phiên làm việc và lịch sử](#phiên-làm-việc-và-lịch-sử) · [Điều khiển việc chạy](#điều-khiển-việc-chạy) · [Theo dõi agent đang chạy](#theo-dõi-agent-đang-chạy) · [Kiểm soát token](#kiểm-soát-token) · [Báo cáo](#báo-cáo)
+
+## Bắt đầu dùng
+
+1. Vào **Cài đặt**, thêm một **project**: đường dẫn tới một repo git trên máy. Agent sẽ làm việc ngay trong thư mục này.
+2. Provider **Claude Code** có sẵn. Muốn dùng endpoint chuẩn OpenAI thì thêm **provider** (base URL, API key, tên model, đơn giá) rồi bấm **Thử kết nối**.
+3. Ở trang **Task**, bấm **Task mới**, viết việc cần làm và chọn **người nhận**:
+   - **Chưa gán** hoặc **Tôi**: task chỉ nằm trong danh mục, bạn tự chuyển trạng thái.
+   - **Agent: tên provider**: chọn thêm model và project.
+   - **Cụm: tên cụm**: giao cho một cụm đã dựng ở trang Cụm agent.
+4. Chọn phase ban đầu. Để **Đang làm** rồi bấm **Tạo và chạy ngay** thì agent vào hàng chờ luôn. Để **Cần làm** thì agent chưa chạy cho tới giờ bắt đầu của task, hoặc khi bạn bấm chạy.
+5. Khi task sang cột **Chờ duyệt**, mở task để đọc trả lời của agent và xem phần **Thay đổi**. Sau đó:
+   - **Nhận kết quả**: đánh dấu task xong.
+   - **Gửi và chạy tiếp**: viết bình luận để agent sửa thêm.
+   - **Bỏ task**: đóng task lại.
+
+Workbench không commit. Khi thấy ổn, bạn tự commit trong thư mục dự án.
+
+## Bảng task
+
+Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và số token đã dùng. Lọc được theo project, người nhận, độ ưu tiên, và tìm theo tiêu đề, nội dung hoặc `#số`. Bảng vừa khít chiều cao màn hình: cột nào nhiều thẻ thì cột đó tự cuộn.
+
+| Cột | Task bạn tự làm | Task giao cho agent hoặc cụm |
+|---|---|---|
+| Cần làm | `Cần làm` | `Cần làm`, `Lỗi`, `Đã hủy` |
+| Đang làm | `Đang làm` | `Trong hàng chờ`, `Agent đang chạy` |
+| Chờ duyệt | `Chờ duyệt` | `Chờ duyệt`, hoặc agent đang chờ bạn duyệt plan hay trả lời câu hỏi |
+| Xong | `Xong` | `Xong` (đã nhận kết quả), `Đã bỏ` (ẩn, trừ khi tích “Hiện task đã bỏ”) |
+
+**Vòng đời của task giao cho agent.** `Cần làm` → `Trong hàng chờ` → `Agent đang chạy` → `Chờ duyệt` → `Xong` hoặc `Đã bỏ`. Lần chạy lỗi hoặc bị dừng đưa task về `Lỗi` hoặc `Đã hủy`; từ đó chạy tiếp được, phần đã làm vẫn còn. Hàng chờ chạy task ưu tiên cao trước; cùng độ ưu tiên thì task vào hàng trước chạy trước.
+
+**Kéo thẻ giữa các cột.**
+
+- Task bạn tự làm: thả vào cột nào thì nhận trạng thái của cột đó. Thả một task chưa gán vào “Đang làm” thì workbench hỏi ai làm.
+- Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ.
+- Dừng agent đang chạy, nhận kết quả, bỏ task, duyệt plan và trả lời câu hỏi của agent thì làm trong trang của task.
+
+**Tìm trong từng cột.** Dưới tên mỗi cột có ô **Tìm trong cột**, chỉ lọc các thẻ của cột đó. Ô này dò trong số task, tiêu đề, nội dung giao việc, người nhận, project, trạng thái, độ ưu tiên và skill; gõ nhiều từ thì thẻ phải có đủ các từ đó. Không phân biệt hoa thường và dấu: gõ `nghien cuu` vẫn ra “Nghiên cứu”. Khi đang lọc, số ở góc cột hiện dạng `3 / 11`. Chữ đã gõ được giữ khi bạn mở một task rồi quay lại.
+
+**Chọn nhiều task và xóa một lần.** Mỗi thẻ có một ô tick ở góc trên phải; ô tick cạnh ô tìm của cột chọn mọi thẻ đang hiện trong cột đó (sau khi lọc). Khi có task được chọn, phía trên bảng hiện thanh **Đã chọn N task** với nút **Xóa N task** (bấm thêm một lần để xác nhận) và **Bỏ chọn**.
+
+- Quy tắc xóa giống xóa từng task ở trang chi tiết: không xóa được task đang chạy hoặc trong hàng chờ, task đã từng chạy, và task đang có task khác chờ nó xong.
+- Task xóa được thì bị xóa; task không xóa được thì ở lại và được liệt kê kèm lý do. Hai task chờ nhau mà cùng được chọn thì xóa được cả hai.
+- Thẻ đã tick mà bị bộ lọc ẩn đi vẫn được tính là đã chọn.
+- Trang Danh sách cũng có cột tick để chọn nhiều và xóa; task đã tick được giữ khi lật trang.
+
+**Trang Danh sách.** Cùng các task đó ở dạng lưới, hợp cho việc tra cứu và làm báo cáo.
+
+- Lọc theo từ khóa (tiêu đề, nội dung, `#số`), trạng thái (chọn nhiều), project, người nhận (kể cả từng provider, từng cụm), độ ưu tiên, khoảng ngày tạo và khoảng hạn chót. Lọc theo hạn chót thì task không có hạn bị loại.
+- Bấm tiêu đề cột để sắp xếp, bấm lần nữa để đảo chiều. Mỗi trang 20, 50, 100 hoặc 200 task.
+- **Xuất Excel** tải về file `.xlsx` gồm mọi task khớp bộ lọc (không chỉ trang đang xem), theo thứ tự đang sắp xếp. File có thêm các cột giờ bắt đầu, lúc agent chạy, chi phí, skill, lỗi và nội dung giao việc; ngày giờ là ô ngày thật của Excel nên lọc và sắp xếp tiếp được.
+- **Nhập Excel** tạo nhiều task một lúc từ file `.xlsx`. Bấm **Tải file mẫu**, điền mỗi dòng một task ở sheet `Task` (sheet `Hướng dẫn` giải thích từng cột và liệt kê các tên project, cụm agent, provider, skill đang có), rồi chọn file. Workbench cho xem trước từng dòng kèm lỗi; bấm **Tạo N task** thì mới tạo.
+  - Các cột: `Tiêu đề` (bắt buộc), `Nội dung giao việc`, `Người nhận` (để trống, `Tôi`, `Cụm <tên cụm>` hoặc `<tên provider> · <model>`), `Project`, `Ưu tiên` (`Cao`, `Thường`, `Thấp`), `Giờ bắt đầu` và `Hạn chót` (dạng `27/12/2027 14:05`, hoặc ô ngày của Excel), `Skill` (cách nhau bằng dấu phẩy).
+  - Cột được nhận theo tên, trùng với tên cột của file Xuất Excel, nên file xuất ra sửa lại rồi nhập vào được; cột khác bị bỏ qua.
+  - Task nhập vào nằm ở **Cần làm** và chưa chạy. Task giao cho agent hoặc cụm agent có giờ bắt đầu thì tới giờ tự chạy; giờ bắt đầu đã qua bị báo lỗi.
+  - File còn dòng lỗi thì không task nào được tạo. Nhập chỉ tạo task mới, không sửa task cũ. Mỗi file tối đa 500 task và 5 MB.
+  - File phải là `.xlsx` không mã hóa. Nếu Excel của bạn tự mã hóa file khi lưu (đặt mật khẩu, hoặc nhãn bảo mật của công ty), workbench báo lỗi và không đọc được file đó.
+- Bộ lọc được giữ khi bạn mở một task rồi quay lại, cho tới khi đóng tab.
+
+Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
+
+**Sửa và xóa.**
+
+- Task đang trong hàng chờ hoặc đang chạy thì không sửa được.
+- Khi agent đã bắt đầu làm, hoặc task đã đóng, không đổi được nội dung, người nhận, model và project. Agent nối tiếp phiên cũ nên không đọc lại đề bài; muốn đổi yêu cầu thì viết bình luận.
+- Đổi người nhận đưa task về `Cần làm`.
+- Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
+
+## Chat với agent
+
+Trang **Chat** dùng để trao đổi với agent trước khi giao việc: làm rõ yêu cầu, đưa tài liệu, rồi để agent soạn danh sách task cho bạn duyệt.
+
+**Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model và MCP server đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
+
+**Agent trong phiên chat không sửa file.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
+
+**Agent biết workbench đang có gì.** Phiên chat được nối sẵn vào [cổng MCP của workbench](mcp-workbench.md#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”; tạo và sửa cụm agent, skill, tạo lịch, thêm project cũng được. Agent được làm những gì là do bạn tick ở **Cài đặt**, xem [Chọn agent được làm gì](mcp-workbench.md#chọn-agent-được-làm-gì).
+
+- Agent làm các việc đó ngay, không hỏi lại. Mỗi việc nó làm đều được ghi ở **Nhật ký**, kèm số của phiên chat.
+- Cho task chạy nghĩa là một agent khác sẽ sửa file thật trong project của task.
+- Phiên chat mở từ bản workbench cũ cũng có các tool này từ tin nhắn kế tiếp.
+
+**Nối thêm MCP server.** Phiên chạy bằng Claude Code dùng được các [MCP server bạn đã khai báo](agent.md#skill-và-mcp-server) ở **Cài đặt**, ví dụ một MCP server của Kubernetes để hỏi “có pod nào đang lỗi không”. Tick server lúc mở phiên, hoặc bấm **MCP: …** trên đầu phiên để tick và bỏ giữa chừng; thay đổi có hiệu lực từ tin nhắn sau. Phiên nào không tick thì không có server nào, và phiên mới không tự lấy lại lựa chọn của phiên trước.
+
+- Agent được dùng **mọi tool** của server đã tick mà không hỏi lại, kể cả tool làm thay đổi hệ thống thật. Workbench không biết tool nào chỉ xem, tool nào thay đổi, nên việc “agent trong phiên chat không sửa file” không che được phần này. Nếu chỉ cần tra cứu, hãy cấp cho server tài khoản chỉ xem.
+- Mỗi tin nhắn gửi đi kèm một lời dặn agent: chỉ gọi tool làm thay đổi khi bạn yêu cầu rõ, việc không làm lại được thì chờ bạn đồng ý. Đây là lời dặn, không phải khóa cứng.
+- Server bị xóa ở **Cài đặt** thì các phiên đang tick nó tự bỏ qua. Phiên chạy bằng provider chuẩn OpenAI không nối được MCP server.
+
+**Đính kèm.** Bấm **Đính kèm**, kéo thả file vào ô nhập, hoặc dán ảnh. Mỗi tin nhắn tối đa 10 file, mỗi file tối đa 10 MB.
+
+- Claude Code nhận file chữ, ảnh, PDF và Excel.
+- Provider chuẩn OpenAI chỉ nhận file chữ và Excel, mỗi file tối đa 200 KB chữ.
+- File Excel phải không mã hóa, giống như ở Nhập Excel.
+- File nằm trong `data\chats\<số phiên>\` và bị xóa cùng phiên. Nội dung tin nhắn và file được gửi tới provider của phiên, nên đừng đính kèm mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
+
+**Chốt thành task.**
+
+1. Khi đã trao đổi xong, bấm **Chốt danh sách task**. Agent tổng hợp cuộc trò chuyện thành một bảng task: tiêu đề, nội dung giao việc, người nhận, project, độ ưu tiên, giờ bắt đầu, hạn chót, skill.
+2. Workbench kiểm tra từng task theo đúng quy tắc của Nhập Excel và ghi lỗi ngay trên dòng. Muốn sửa thì nhắn agent rồi chốt lại; bảng mới nhất nằm ở cuối.
+3. Bỏ tick những task chưa muốn tạo, rồi bấm **Tạo N task**. Chưa bấm thì chưa có task nào được tạo.
+4. Task vào cột **Cần làm** và chưa chạy; khung chat ghi lại số của từng task kèm đường dẫn. Task giao cho agent hoặc cụm agent có giờ bắt đầu thì tới giờ tự chạy.
+
+Mỗi task trong một bảng chỉ tạo được một lần. Một bảng tối đa 100 task. File đính kèm trong phiên chat không tự đi theo task: điều gì task cần biết thì phải nằm trong nội dung giao việc.
+
+**Phiên dài.** Cạnh tên model có dòng **Ngữ cảnh N%**: agent đang mang theo bao nhiêu phần sức chứa của nó; rê chuột để xem số token. Gần đầy thì phần trò chuyện cũ được tự tóm gọn, và khung chat hiện một dòng báo tại đúng chỗ đó. Bạn cũng bấm **Tóm gọn** được bất cứ lúc nào, ví dụ trước khi chuyển sang chủ đề khác. Tin nhắn trên trang vẫn còn đủ để đọc lại; chỉ thứ agent mang theo là gọn đi. Chi tiết ở mục [Khi phiên quá dài](#khi-phiên-quá-dài-tóm-gọn-ngữ-cảnh).
+
+**Token.** Chat chạy ngay, không xếp vào hàng chờ của task. Token của chat tính vào trần token mỗi ngày và hiện ở **Mức dùng**; chạm trần thì lượt trả lời đang chạy bị dừng và không gửi thêm được cho tới ngày hôm sau hoặc tới khi nâng trần.
+
+## Agent làm việc ở đâu
+
+Mọi task, kể cả task của cụm, chạy thẳng trong thư mục repo của project, trên nhánh đang checkout. Workbench không tạo worktree hay nhánh riêng và **không commit**: thay đổi của agent nằm đó ở dạng chưa commit, lẫn với phần bạn đang sửa dở, để bạn tự xem và commit.
+
+Hệ quả cần biết:
+
+- **Mỗi project chỉ chạy một task một lúc.** Task khác của cùng project nằm chờ trong hàng cho tới khi task đang chạy dừng. Task của project khác vẫn chạy song song.
+- **Không có lớp cách ly.** Agent sửa file thật của bạn ngay khi chạy, trước khi bạn duyệt. Muốn an toàn thì commit việc của bạn trước khi cho agent chạy, hoặc bật “Duyệt plan trước”.
+- **Phần “Thay đổi” của task** là mọi thay đổi trong thư mục dự án kể từ lần chạy đầu của task: phần đã commit sau mốc đó, phần chưa commit và file mới. Nó gồm cả phần bạn hoặc task khác sửa trong thời gian đó.
+- **Nhận kết quả** chỉ đánh dấu task `Xong`, để task phụ thuộc chạy được. Không merge, không commit.
+- **Bỏ task** chỉ đóng task lại. Workbench không hoàn tác phần agent đã sửa, vì nó nằm lẫn với việc của bạn; muốn bỏ phần đó thì bạn tự làm bằng git.
+
+Task tạo từ bản workbench cũ, đã có worktree riêng trong `data\worktrees\`, vẫn theo cách cũ: làm tiếp trong worktree đó, tự commit sau mỗi lần chạy, merge khi nhận kết quả, xóa worktree và nhánh khi bỏ.
+
+## Phiên làm việc và lịch sử
+
+Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lần bạn mở một chat mới trong Claude Code.
+
+| Việc trong workbench | Tương đương khi dùng Claude Code trực tiếp |
+|---|---|
+| Tạo task mới | Mở một chat mới |
+| Bình luận rồi **Gửi và chạy tiếp**, hoặc chạy lại task | Mở lại chat cũ để nói tiếp |
+| Task b chạy sau task a trên cùng project | Chat mới: không nhớ chat cũ, chỉ thấy file trong thư mục |
+
+**Task của Claude Code.**
+
+- Claude Code tự lưu phiên, tại `~/.claude/projects/<đường dẫn thư mục dự án>/<id phiên>.jsonl`. Trong tên thư mục, các ký tự không phải chữ và số của đường dẫn được thay bằng `-`, ví dụ `D:\GITHUB\hana` thành `D--GITHUB-hana`. Đây cũng là nơi lưu các phiên bạn mở bằng Claude Code (terminal hoặc VS Code) ở thư mục đó.
+- Workbench chỉ giữ id phiên của từng task. Lần chạy sau của task, workbench gọi `claude -p --resume <id phiên>` và chỉ gửi thêm các bình luận agent chưa đọc; Claude Code tự nạp lại cuộc trò chuyện cũ.
+- Task càng nhiều lượt thì mỗi lượt sau càng tốn token, vì lịch sử cũ được nạp lại. Việc mới không liên quan thì nên tạo task mới.
+- Muốn task b biết việc task a đã làm: bình luận tiếp vào task a, hoặc ghi rõ trong đề bài của task b.
+- Nối tiếp một phiên của workbench từ terminal: chạy `claude --resume <id phiên>` trong thư mục dự án. Giao diện chưa hiện id phiên; id là tên file `.jsonl` trong thư mục nói trên. Chưa kiểm chứng việc các phiên này có hiện trong danh sách lịch sử của plugin VS Code hay không.
+
+**Task của provider chuẩn OpenAI.** Workbench tự lưu cuộc trò chuyện của task trong file database và gửi lại cả cuộc trò chuyện ở mỗi lần gọi model.
+
+**Task của cụm agent.** Cụm không nối phiên: mỗi lần chạy lại, cụm nhận lại cả đề bài kèm mọi bình luận của bạn.
+
+**Phiên chat** lưu và nối phiên theo đúng cách của task: Claude Code giữ phiên của nó và workbench chỉ giữ id phiên; với provider chuẩn OpenAI thì workbench giữ cả cuộc trò chuyện.
+
+### Khi phiên quá dài: tóm gọn ngữ cảnh
+
+Mỗi model chỉ nhận được một lượng chữ nhất định trong một lần gọi (ngữ cảnh). Phiên càng dài thì càng gần giới hạn đó. Tóm gọn là thay phần trò chuyện cũ bằng một bản tóm tắt, phần gần nhất giữ nguyên văn, để phiên đi tiếp được. Việc này áp dụng cho cả phiên chat và task.
+
+| | Claude Code | Provider chuẩn OpenAI |
+|---|---|---|
+| Ai tóm gọn | Claude Code tự làm khi gần đầy | Workbench làm, vì provider không tự làm |
+| Khi nào | Do Claude Code quyết định | Khi cuộc trò chuyện chiếm quá khoảng 70% chỗ dành cho nó trong giới hạn ngữ cảnh của provider |
+| Cách làm | Tóm tắt phần cũ | Nấc 1: thay kết quả tool cũ bằng một dòng ghi chú, không tốn lần gọi model nào. Nấc 2, nếu vẫn dài: nhờ chính model đó tóm tắt phần cũ |
+| Nút **Tóm gọn** ở Chat | Gửi lệnh `/compact` vào phiên | Tóm tắt ngay phần cũ |
+
+Điều cần biết:
+
+- **Trang Chat và log của task vẫn giữ đủ.** Chỉ thứ agent mang theo là gọn đi. Tại chỗ tóm gọn có một dòng báo kèm số token trước và sau; ở Chat, bấm **Xem bản tóm tắt agent đang giữ** để đọc đúng thứ agent còn nhớ.
+- **Sau khi tóm gọn, agent chỉ còn nhớ bản tóm tắt của phần cũ.** Bản tóm tắt được dặn giữ yêu cầu của bạn, các quyết định đã chốt, danh sách task đang bàn, tên file và việc đang làm dở; chi tiết từng câu chữ có thể không còn. Điều gì quan trọng mà bạn thấy thiếu trong bản tóm tắt thì nhắn lại cho agent.
+- **Tóm gọn tốn token.** Mỗi lần tóm tắt là một lần gọi model, tính vào mức dùng của phiên hoặc task và vào trần ngày.
+- **Giới hạn ngữ cảnh của provider chuẩn OpenAI** đặt ở **Cài đặt**, mục provider, ô **Giới hạn ngữ cảnh (token)**. Để trống là 100.000. Model có ngữ cảnh nhỏ hơn thì nhập đúng con số của nó, nếu không endpoint sẽ từ chối trước khi workbench kịp tóm gọn. Trong trường hợp đó workbench tóm gọn rồi gửi lại một lần.
+- **Workbench đếm token của provider chuẩn OpenAI bằng số endpoint báo về**, phần chưa có số thì ước lượng khoảng 3 byte một token. Con số ở dòng **Ngữ cảnh N%** vì thế là gần đúng.
+- **Cụm agent** không nối phiên nên không có gì để tóm gọn.
+
+## Điều khiển việc chạy
+
+Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp, duyệt plan (trên web hoặc qua Telegram), hoặc khi tới giờ bắt đầu của task hay giờ của lịch. Workbench không có nhịp tự chạy nền.
+
+**Giờ bắt đầu.** Task ở cột “Cần làm” có thể hẹn giờ bắt đầu, mịn tới phút. Tới giờ, task giao cho agent hoặc cụm tự vào hàng chờ; task bạn tự làm chuyển sang “Đang làm”. Giờ đã lỡ lúc workbench tắt được chạy bù khi mở lại. Task còn phải chờ task khác thì vẫn chờ, dù đã tới giờ.
+
+**Phụ thuộc.** Task có thể khai báo phải chờ task khác. Nó nằm trong hàng chờ cho tới khi mọi task nó phụ thuộc đã xong: task của agent thì kết quả đã được nhận, task bạn tự làm thì bạn đã đánh dấu xong. Workbench không cho tạo vòng chờ lẫn nhau.
+
+**Duyệt plan trước khi làm.** Tùy chọn cho task giao cho một agent; cụm không có. Cho tới khi bạn duyệt, mỗi lần chạy agent chỉ có tool đọc và tìm kiếm (thêm tra cứu web nếu đang bật “dùng mọi tool”), không được cấp MCP server hay Chrome, và kết thúc bằng một bản plan. Bấm **Duyệt plan** để agent làm thật, hoặc viết bình luận rồi **Gửi và chạy tiếp** để agent sửa plan.
+
+**Agent hỏi lại.** Agent được dặn không đoán khi thiếu thông tin mà dừng lại, kết thúc câu trả lời bằng một dòng `CẦN HỎI:`. Workbench thấy dòng đó thì đưa task sang cột “Chờ duyệt” để bạn trả lời bằng bình luận và **Gửi và chạy tiếp**.
+
+**Tự nhận kết quả.** Tùy chọn cho task của agent hoặc cụm: chạy xong thì task chuyển luôn sang `Xong`, không chờ bạn duyệt. Hợp với chuỗi task phụ thuộc nhau. Task đang chờ duyệt plan hoặc chờ trả lời thì chưa được nhận.
+
+**Lịch định kỳ.** Mỗi lịch có một biểu thức cron (5 trường, hoặc `@every 2h`, `@daily`), tính theo giờ của máy. Tới giờ, lịch tạo một task mới giao cho **người nhận** của lịch, là một agent (provider và model) hoặc một cụm agent, rồi đưa vào hàng chờ. Lịch cũng chọn được skill cho task của nó, giống hộp thoại task; skill bị xóa khỏi thư viện sau đó thì được bỏ qua. Lịch không chạy bù các lần bị lỡ khi workbench tắt, và bỏ lượt nếu task của lần trước chưa chạy xong.
+
+**Biểu đồ Gantt.** Vẽ kế hoạch (giờ bắt đầu tới hạn chót), lần agent chạy thực tế và mũi tên phụ thuộc. Xem theo giờ, ngày hoặc tuần, lọc theo project. Task chưa có mốc thời gian nào được liệt kê riêng bên dưới.
+
+**Mở thư mục.** Nút mở thư mục của project có ở Cài đặt và ở trang của task; thư mục mở bằng trình quản lý file của máy.
+
+## Theo dõi agent đang chạy
+
+Một lần chạy lâu có thể là agent đang làm thật, cũng có thể là đang kẹt. Trong lúc task chạy, thẻ của task trên bảng và trang của task hiện một dòng tình trạng, tự cập nhật:
+
+> Bước 2/3 · Người review · Chạy 4 phút · động tĩnh cuối 20 giây trước · 12 lượt · 35.000 token · Đang: gọi Bash {"command":"go test ./..."}
+
+- **Bước** và vai trò chỉ có ở task giao cho cụm agent; task giao cho một agent thì dòng bắt đầu từ thời gian chạy.
+- **Động tĩnh cuối** là lúc gần nhất agent có một sự kiện: gọi tool, nhận kết quả, viết trả lời, hoặc dùng thêm token.
+
+Workbench cảnh báo trong hai trường hợp:
+
+| Cảnh báo | Mặc định | Khi nào |
+|---|---|---|
+| Im lặng | 10 phút | Lần chạy không có động tĩnh nào trong ngần ấy phút |
+| Lặp | 5 lần | Agent gọi cùng một thao tác (cùng tool, cùng tham số) ngần ấy lần liên tiếp |
+
+Cảnh báo hiện ngay trên dòng tình trạng (đổi sang màu vàng), thành một dòng ở **Nhật ký** (`run.stalled`, `run.looping`), và gửi qua Telegram nếu đã ghép đôi, kèm nút **Dừng agent**. Mỗi loại chỉ báo một lần cho một lần chạy.
+
+- **Workbench chỉ báo, không tự dừng agent.** Một lệnh build hay test dài cũng im lặng như một agent bị treo, nên lời cảnh báo nói “có thể đang kẹt”. Bạn xem log của lần chạy rồi quyết định bấm **Dừng agent** hay để chạy tiếp.
+- Hai ngưỡng đổi được ở **Cài đặt**, mục **Giới hạn**, phần “Cảnh báo khi agent có vẻ kẹt”; đặt 0 là tắt cảnh báo đó. Số mới áp dụng từ lần chạy sau.
+- Agent nối qua MCP đọc được tình trạng này bằng `get_task` (trường `progress`).
+
+## Kiểm soát token
+
+Trần tính trên **token mới**: token vào không lấy từ cache cộng token ra. Token đọc từ cache được ghi riêng và không tính vào trần. Cách tính này áp dụng cho cả Claude Code chạy bằng gói subscription, nơi không có hóa đơn theo token.
+
+| Giới hạn | Mặc định | Khi chạm |
+|---|---|---|
+| Trần token mỗi ngày | 5.000.000 | Agent đang chạy bị dừng (kể cả lượt trả lời trong Chat), hàng chờ tạm nghỉ tới ngày hôm sau hoặc tới khi nâng trần |
+| Trần token cho một task | 1.000.000 | Lần chạy bị dừng, task chuyển sang `Lỗi`; nâng trần mới chạy tiếp được |
+| Số agent chạy cùng lúc | 2 | Task còn lại nằm chờ |
+| Số lượt tối đa của một lần chạy | 50 | Lần chạy bị dừng, phần đã làm được giữ lại |
+
+Trong lúc Claude Code đang chạy, số token ra của tin nhắn đang sinh được ước lượng từ độ dài nội dung; con số chính xác được ghi lại khi lần chạy kết thúc bình thường.
+
+## Báo cáo
+
+Trang **Báo cáo** tổng hợp kết quả của một kỳ để bạn xem lại hoặc mang đi báo cáo. Chọn **Tuần**, **Tháng** hoặc **Năm**, bấm mũi tên để lùi về kỳ trước hay tới kỳ sau, và lọc theo project nếu cần. Tuần tính từ thứ hai tới chủ nhật, theo giờ của máy.
+
+| Phần | Nội dung |
+|---|---|
+| **Tổng quan** | Task xong (đúng hạn, trễ hạn, thời gian hoàn thành trung bình), task tạo mới, task bị bỏ, task còn mở và quá hạn, lần chạy của agent và tỷ lệ thành công, token mới, chi phí, thời gian agent chạy, số sự cố, số lần agent cần bạn (hỏi lại, plan chờ duyệt). Mỗi số kèm mức tăng giảm so với kỳ liền trước |
+| **Theo thời gian** | Hai biểu đồ cột (task tạo mới và task xong; token mới) kèm bảng số liệu. Kỳ tuần và tháng chia theo ngày, kỳ năm chia theo tháng |
+| **Theo project** | Mỗi project một dòng: task tạo mới, xong, trễ hạn, còn mở, quá hạn, lần chạy, tỷ lệ thành công, token, chi phí, thời gian agent chạy |
+| **Theo người nhận** | Cùng các cột đó cho từng người nhận: bạn, từng agent (provider và model), từng cụm agent, và một dòng riêng cho trang Chat |
+| **Theo model** | Lần chạy, lượt chat, token vào, ra, từ cache và chi phí của từng model |
+| **Task xong trong kỳ** | Từng task: xong lúc nào, mất bao lâu, đúng hay trễ hạn, token đã dùng |
+| **Task quá hạn chưa xong** | Task còn mở mà đã qua hạn chót, trễ nhiều nhất đứng trước |
+| **Sự cố** | Lần chạy lỗi, lần bị ngắt giữa chừng, cảnh báo agent im lặng hoặc lặp, lần chạm trần token |
+
+**Xuất Excel.** Nút **Xuất Excel** tải file `.xlsx` của kỳ đang xem, mỗi phần ở trên là một sheet (8 sheet), sheet đầu đặt số của kỳ này cạnh kỳ trước và mức chênh lệch. Ngày giờ và con số là ô ngày, ô số thật của Excel nên lọc, sắp xếp và tính tiếp được.
+
+**Nhờ agent viết báo cáo.** Agent trong trang Chat và agent ngoài đã nối đọc được báo cáo bằng tool `get_report` (nhóm **Xem**, bật sẵn), với tham số `period` (`week`, `month`, `year`), `date` (một ngày trong kỳ) và `project` (tên project). Ví dụ hỏi trong Chat: “tổng kết tuần này giúp tôi, so với tuần trước” hay “viết báo cáo tháng 11 của project Demo”. Tool trả cùng số liệu với trang Báo cáo; danh sách task xong, task quá hạn và sự cố mỗi loại tối đa 50 dòng.
+
+Cần biết khi đọc số:
+
+- Một task tính là **xong** ở thời điểm nó chuyển sang cột Xong (bạn nhận kết quả, hoặc tự đánh dấu xong). Với database tạo từ bản cũ, task đã xong từ trước lấy giờ của dòng nhật ký nhận kết quả, không có thì lấy lần sửa cuối.
+- **Còn mở** và **quá hạn** tính ở cuối kỳ; kỳ đang diễn ra thì tính ở lúc lập báo cáo. Task đã xong rồi được mở lại coi như chưa từng xong.
+- Lần chạy tính vào kỳ theo lúc nó bắt đầu. Tỷ lệ thành công tính trên các lần chạy có kết quả (thành công hoặc lỗi), không tính lần bạn bấm dừng.
+- Token và chi phí gồm cả lượt trả lời trong trang Chat. “Token mới” là token vào không lấy từ cache cộng token ra, như ở trang Mức dùng.
+- Task đã xóa không còn trong báo cáo, kể cả báo cáo của kỳ cũ.

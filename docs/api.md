@@ -1,0 +1,105 @@
+# API
+
+[← Về trang giới thiệu Workbench](../README.md)
+
+Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gửi body JSON (dùng `{}` nếu không có tham số). Lỗi do trạng thái hiện tại không cho phép thao tác trả về 409.
+
+**Project, provider, cài đặt**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET | `/health`, `/status` | `status`: số task đang chạy, đang chờ, chờ duyệt; token hôm nay; lý do hàng chờ tạm dừng |
+| GET, POST | `/projects` | POST `{"repoPath", "name"}` |
+| DELETE | `/projects/{id}` | 409 nếu còn task hoặc lịch dùng |
+| POST | `/projects/{id}/open` | Mở thư mục repo trên máy |
+| GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "priceIn", "priceOut", "contextLimit"}`. `contextLimit` là giới hạn ngữ cảnh tính bằng token: 0 là mặc định 100.000, nhỏ nhất 8.000 |
+| PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
+| POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
+| GET, PUT | `/settings` | Các giới hạn và quyền của agent; `stallMinutes` (0–1440) và `loopRepeats` (0, hoặc 2–100) là hai ngưỡng cảnh báo agent kẹt, 0 là tắt |
+| GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`) |
+| GET | `/reports?period=week&date=2026-12-27&project=1` | Báo cáo của một kỳ. `period` là `week` (mặc định), `month` hoặc `year`; `date` là một ngày bất kỳ trong kỳ, bỏ trống là kỳ đang diễn ra; `project` bỏ trống là mọi project. Trả `period`, `summary`, `previous` (kỳ liền trước), `buckets`, `projects`, `assignees`, `models`, `doneTasks`, `overdueTasks`, `problems` |
+| GET | `/reports/export` | Cùng tham số, trả file `.xlsx` của báo cáo |
+| GET | `/activity?page=1&pageSize=50` | Một trang nhật ký, mới nhất trước. `pageSize` từ 1 đến 200. Trả `{"activity", "total", "page", "pageSize", "pages"}` |
+| GET | `/logs` | Log chi tiết: `?date=YYYY-MM-DD&level=info&q=từ khóa&task=12&limit=200`, mọi tham số đều không bắt buộc. Trả `{"dir", "day", "lines", "matched", "days"}` |
+| POST | `/logs/open` | Mở thư mục log trên máy |
+
+**Task và lần chạy**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET, POST | `/tasks` | POST: xem các trường bên dưới |
+| GET | `/tasks/search` | Một trang task đã lọc: `{"tasks", "total", "page", "pageSize", "pages"}`. Tham số: `q`, `status` (nhiều giá trị cách nhau bằng dấu phẩy), `project`, `who` (`none`, `me`, `agent`, `crew`, `agent:<id provider>`, `crew:<id cụm>`), `priority`, `createdFrom`, `createdTo`, `dueFrom`, `dueTo` (`YYYY-MM-DD`, giờ của máy), `sort` (`id`, `title`, `status`, `assignee`, `project`, `priority`, `due`, `created`, `updated`, `tokens`), `dir` (`asc`, `desc`), `page`, `pageSize` (tối đa 200) |
+| GET | `/tasks/export` | File `.xlsx` gồm mọi task khớp bộ lọc; nhận các tham số lọc và sắp xếp của `/tasks/search`, bỏ qua `page` và `pageSize` |
+| GET | `/tasks/import-template` | File `.xlsx` mẫu để điền task: sheet `Task` chỉ có dòng tên cột, sheet `Hướng dẫn` giải thích từng cột |
+| POST | `/tasks/import` | Nhập task từ file `.xlsx`. Body: `{"name": "<tên file>", "data": "<nội dung file dạng base64>", "dryRun": true}`. `dryRun` là chỉ kiểm tra: trả về từng dòng kèm lỗi (`rows`, `valid`, `invalid`, `ignoredColumns`) mà chưa tạo gì. Không có `dryRun` thì tạo mọi task ở Cần làm và trả thêm `created`, `firstId`, `lastId`; còn dòng lỗi thì trả 400 và không tạo task nào |
+| GET | `/tasks/{id}` | Task, bình luận và các lần chạy. Task đang chạy có thêm `progress`: bước, việc đang làm, lúc có động tĩnh cuối, `stalled`, `looping` |
+| PATCH | `/tasks/{id}` | Sửa các trường như POST; trường không gửi thì giữ nguyên. `"status"` chỉ cho task không giao cho agent; `"run": true` để giao luôn cho agent |
+| DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |
+| POST | `/tasks/delete` | Xóa nhiều task một lần: `{"ids": [..]}`, tối đa 500. Trả `{"deleted": [id], "failed": [{"id", "title", "reason"}]}`; task không xóa được thì để nguyên |
+| POST | `/tasks/{id}/run`, `/cancel`, `/accept`, `/discard` | |
+| POST | `/tasks/{id}/approve-plan` | Duyệt plan và cho agent làm; lỗi nếu không có plan nào đang chờ |
+| POST | `/tasks/{id}/comments` | `{"body", "run"}` |
+| GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án |
+| POST | `/tasks/{id}/open` | `{"worktree"}`: `false` mở thư mục dự án của task; `true` mở worktree riêng, chỉ task tạo từ bản cũ mới có |
+| GET | `/runs/{id}/events?after=` | Log của lần chạy |
+| GET | `/runs/{id}/stream` | Log trực tiếp qua SSE, kết thúc bằng sự kiện `done` |
+
+Các trường của `POST /tasks`:
+
+| Trường | Giá trị |
+|---|---|
+| `title`, `prompt` | Tiêu đề và đề bài |
+| `assignee` | `""`, `"me"`, `"agent"` (cần `projectId`, `providerId`) hoặc `"crew"` (cần `projectId`, `crewId`) |
+| `model` | Tên model của provider |
+| `priority` | `low`, `normal`, `high` |
+| `dueDate` | `YYYY-MM-DD` hoặc `YYYY-MM-DDTHH:MM` |
+| `startAt` | RFC 3339; rỗng là không hẹn |
+| `dependsOn` | Id các task phải xong trước |
+| `planFirst`, `autoAccept` | Duyệt plan trước; tự nhận kết quả |
+| `mcpIds`, `skills`, `skillsRequired` | Id MCP server; tên skill; bắt buộc dùng skill |
+| `status` | Phase ban đầu: `todo`, `doing`, `review`, `done`. Task của agent chỉ nhận `todo`, hoặc `doing` để chạy ngay |
+| `run` | `true`: đưa vào hàng chờ ngay |
+
+**Cụm agent, lịch, skill, MCP server, Telegram**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET, POST | `/crews` | GET trả `{"crews", "runtime"}`, với `runtime` như ở `/crews/runtime`. POST `{"name", "description", "providerId", "model", "agents": [{"key", "role", "goal", "backstory", "model", "tools"}], "steps": [{"agent", "description", "expectedOutput"}], "calls"}`. `tools`: `read`, `write`, `commands`; `calls`: id các cụm được giao việc sang |
+| PUT, DELETE | `/crews/{id}` | 409 nếu còn task hoặc lịch dùng cụm |
+| GET | `/crews/runtime` | Tình trạng môi trường chạy cụm: `{"ready", "message", "installing", "canInstall", "uvMissing", "failed", "log"}`. `log` là phần cuối những gì uv in ra ở lần cài gần nhất |
+| POST | `/crews/runtime/install` | Bắt đầu cài môi trường ở nền (`uv sync --frozen`) rồi trả tình trạng. 400 nếu đang cài dở, máy chưa có uv, hoặc thư mục crew không có mã nguồn |
+| GET, POST | `/schedules` | POST `{"name", "cron", "prompt", "projectId", "providerId", "model", "crewId", "skills", "skillsRequired", "enabled"}`. Có `crewId` thì lịch giao cho cụm đó, bỏ qua `providerId` và `model`. `skills`: tên các skill trong thư viện |
+| PUT, DELETE | `/schedules/{id}` | |
+| POST | `/schedules/{id}/run` | Chạy ngay một lần |
+| GET, POST | `/skills` | POST `{"name", "description", "body"}` |
+| GET, PUT, DELETE | `/skills/{name}` | PUT `{"description", "body"}`; các file đi kèm được giữ nguyên |
+| GET, POST | `/skill-imports` | GET: skill có thể nhập từ Claude Code. POST `{"names"}` để nhập |
+| GET, POST | `/mcp-servers` | POST `{"name", "kind", "command", "args", "url", "vars"}`. `kind`: `stdio` (dùng `command`, `args`), `http` hoặc `sse` (dùng `url`); `vars`: biến môi trường hoặc header. GET chỉ trả tên biến (`varKeys`) |
+| PUT, DELETE | `/mcp-servers/{id}` | PUT: biến có giá trị rỗng thì giữ giá trị cũ, biến không gửi thì bị xóa |
+| GET, PUT, DELETE | `/telegram` | GET: trạng thái kết nối, không bao giờ có token. PUT `{"token", "enabled", "details"}`; token rỗng thì giữ token cũ, đổi token thì phải ghép đôi lại. DELETE: xóa token và ghép đôi |
+| POST | `/telegram/pair`, `/telegram/unpair`, `/telegram/test` | Tạo mã ghép đôi; bỏ ghép đôi; gửi một tin thử |
+
+**Chat**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET, POST | `/chats` | GET trả `{"chats", "total"}`, phiên vừa hoạt động đứng trước; thêm `?limit=30` thì chỉ trả chừng đó phiên đầu, `total` vẫn là tổng số phiên. POST `{"title", "providerId", "model", "projectId", "mcpIds"}`; `title`, `projectId` và `mcpIds` bỏ trống được. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
+| GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `chat` có `contextTokens`, `contextLimit` (mức đầy ngữ cảnh, 0 là chưa biết) và `hasSession`. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`, `compact` (ngữ cảnh vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt). Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
+| PATCH | `/chats/{id}` | `{"title", "model", "mcpIds"}`; trường không gửi thì giữ nguyên. `mcpIds` thay cả danh sách và có hiệu lực từ tin nhắn sau |
+| DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
+| POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
+| POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |
+| POST | `/chats/{id}/compact` | Nhờ agent tóm gọn ngữ cảnh của phiên; chạy ở nền như một lượt trả lời và trả về phiên. 409 nếu agent đang trả lời, phiên chưa có gì để tóm gọn, hoặc đã chạm trần token ngày |
+| POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào |
+| GET | `/chats/{id}/files/{name}` | Một file đính kèm của phiên |
+
+**Ngoài `/api`**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET | `/a2a/crews/{id}/.well-known/agent-card.json` | Thẻ của cụm: tên, mô tả, địa chỉ nhận việc |
+| POST | `/mcp` | MCP server của workbench (Streamable HTTP): mỗi request một tin JSON-RPC 2.0, trả lời bằng JSON, không có luồng SSE. Hỗ trợ `initialize`, `ping`, `tools/list`, `tools/call`. Thêm `?from=chat-<id>` để nhật ký ghi là phiên chat đó gọi |
+| GET | `/api/mcp-info` | Cách nối agent ngoài vào MCP server và các nhóm tool: `{"name", "url", "command", "args", "tools", "groups"}`. `tools` là tên các tool đang bật; mỗi nhóm có `key`, `label`, `description`, `risky`, `enabled`, `tools` |
+| PUT | `/api/mcp-groups` | Đặt các nhóm tool đang bật: `{"groups": ["view", "task", …]}`. Các nhóm: `view`, `task`, `decide`, `crew`, `skill`, `schedule`, `project`, `provider`, `mcp`, `permission`. Trả về như `/api/mcp-info`. `PUT /api/settings` không đổi được lựa chọn này |
+| POST | `/a2a/crews/{id}` | JSON-RPC 2.0, chỉ có `message/send`; cần `Authorization: Bearer <token của lần chạy>`. Trả lời một lần khi cụm làm xong, không streaming |
+| POST | `/api/crew-runs/claude` | Nội bộ: tiến trình của một cụm chạy bằng Claude Code gọi để chạy một bước, `{"agent", "prompt"}`; cần token của lần chạy |

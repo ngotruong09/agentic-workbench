@@ -1,0 +1,48 @@
+# Phát triển
+
+[← Về trang giới thiệu Workbench](../README.md)
+
+Chạy hai tiến trình, giao diện tự nạp lại khi sửa code:
+
+```powershell
+go run .                # backend ở 127.0.0.1:7900
+pnpm --dir web dev      # giao diện ở http://localhost:5173, chuyển /api sang backend
+```
+
+Kiểm tra:
+
+```powershell
+go test ./...           # mất khoảng 5 đến 7 phút trên Windows
+pnpm --dir web build    # gồm cả kiểm tra kiểu TypeScript
+cd crew; .venv\Scripts\python.exe -X utf8 -m unittest discover -s tests
+```
+
+Test không gọi model thật:
+
+- Runner Claude Code: một lệnh `claude` giả phát lại các sự kiện stream-json.
+- Runner chuẩn OpenAI: một server HTTP giả.
+- Engine: một runner giả trên repo git tạm.
+- Bot Telegram: một máy chủ Telegram giả.
+- Cụm agent: CrewAI thật với một LLM giả (`crew/tests/fake_llm.py`) trả lời theo chỉ thị trong prompt; cụm chạy bằng Claude Code dùng một runner Claude Code giả. Các bài này tự bỏ qua khi chưa có `crew\.venv`.
+
+**Cấu trúc mã nguồn.**
+
+| Đường dẫn | Nội dung |
+|---|---|
+| `main.go` | Đọc cấu hình, khởi động engine và server; lệnh con `mcp` chạy cầu nối stdio tới MCP server, lệnh con `mantis-mcp` chạy MCP server cho MantisBT |
+| `internal/store` | SQLite: migration và truy vấn |
+| `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
+| `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
+| `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
+| `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
+| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
+| `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
+| `internal/mcpkit` | Phần chung của các MCP server chạy riêng: giao thức MCP trên stdio, đọc file cấu hình và biến môi trường, `-init`, `-check`, `-write` |
+| `internal/mantis` | MCP server cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi |
+| `internal/redmine` | MCP server cho Redmine: gọi REST API của Redmine, tool xem và tool ghi |
+| `cmd/mantis-mcp`, `cmd/redmine-mcp` | Chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe` |
+| `internal/applog` | Log chi tiết ra file (`log/slog`, ghi bất đồng bộ): mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
+| `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
+| `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
+| `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
+| `docs/` | Tài liệu chi tiết; `docs/images` là hình chụp dùng trong `README.md`, chụp từ dữ liệu mẫu |
