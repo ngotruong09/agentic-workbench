@@ -2792,6 +2792,11 @@ button.link:hover:not(:disabled) {
   color: var(--text);
 }
 
+.chat-mcp-end .chat-mcp-panel {
+  left: auto;
+  right: 0;
+}
+
 .chat-mcp-panel p {
   margin: 0;
 }

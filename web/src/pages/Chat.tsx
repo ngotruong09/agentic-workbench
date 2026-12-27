@@ -259,6 +259,8 @@ function group(messages: ChatMessage[]): Item[] {
 function ChatMcp(props: { chat: Chat; servers: McpServer[]; busy: boolean; onChange: (ids: number[]) => void }) {
   const { chat, servers } = props;
   const box = useRef<HTMLDetailsElement>(null);
+  /** Nút nằm sát mép phải thì bảng chọn mở về bên trái, để không tràn khỏi cửa sổ. */
+  const [end, setEnd] = useState(false);
   // Bấm ra ngoài hoặc nhấn Esc thì đóng bảng chọn.
   useEffect(() => {
     const close = (e: Event) => {
@@ -275,10 +277,21 @@ function ChatMcp(props: { chat: Chat; servers: McpServer[]; busy: boolean; onCha
   }, []);
   // Server đã bị xóa ở Cài đặt thì không còn được nối, nên không tính.
   const chosen = servers.filter((m) => chat.mcpIds.includes(m.id));
+  // Tick nhiều server thì nút chỉ hiện hai tên đầu và số còn lại, để đầu phiên không dài ra; rê chuột vào thấy đủ tên.
+  const names = chosen.map((m) => m.name);
+  const label = names.length === 0 ? "chưa chọn" : names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
   return (
-    <details className="chat-mcp" ref={box}>
-      <summary title="MCP server của phiên này, dùng bên cạnh tool của workbench. Bấm để chọn.">
-        MCP: {chosen.length > 0 ? chosen.map((m) => m.name).join(", ") : "chưa chọn"}
+    <details
+      className={end ? "chat-mcp chat-mcp-end" : "chat-mcp"}
+      ref={box}
+      onToggle={(e) => {
+        const el = e.currentTarget;
+        const page = document.documentElement.clientWidth;
+        if (el.open) setEnd(el.getBoundingClientRect().left + Math.min(380, page * 0.8) > page - 12);
+      }}
+    >
+      <summary title={(names.length > 2 ? `Đang nối: ${names.join(", ")}. ` : "") + "MCP server của phiên này, dùng bên cạnh tool của workbench. Bấm để chọn."}>
+        MCP: {label}
       </summary>
       <div className="chat-mcp-panel">
         <McpPicker servers={servers} value={chosen.map((m) => m.id)} disabled={props.busy} onChange={props.onChange} />
