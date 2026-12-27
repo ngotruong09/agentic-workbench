@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -496,9 +497,18 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	if p, err = st.UpdateProvider(ctx, p); err != nil || p.ContextLimit != 0 {
 		t.Fatalf("UpdateProvider: %+v %v", p, err)
 	}
-	chat, err := st.CreateChat(ctx, "", p, "m", nil)
-	if err != nil || chat.HasSession || chat.ContextTokens != 0 {
+	chat, err := st.CreateChat(ctx, "", p, "m", nil, []int64{7, 3, 7})
+	if err != nil || chat.HasSession || chat.ContextTokens != 0 || !slices.Equal(chat.MCPIDs, []int64{3, 7}) {
 		t.Fatalf("CreateChat: %+v %v", chat, err)
+	}
+	if err := st.SetChatMCP(ctx, chat.ID, nil); err != nil {
+		t.Fatal(err)
+	}
+	if chat, _ = st.GetChat(ctx, chat.ID); chat.MCPIDs == nil || len(chat.MCPIDs) != 0 {
+		t.Fatalf("bỏ hết MCP server: %+v", chat.MCPIDs)
+	}
+	if err := st.SetChatMCP(ctx, chat.ID+100, []int64{1}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("phiên không tồn tại: %v", err)
 	}
 	st.SetChatSession(ctx, chat.ID, "", `{"messages":[]}`)
 	st.SetChatContext(ctx, chat.ID, 9000, 32000)

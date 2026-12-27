@@ -237,7 +237,7 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết 
 
 Trang **Chat** dùng để trao đổi với agent trước khi giao việc: làm rõ yêu cầu, đưa tài liệu, rồi để agent soạn danh sách task cho bạn duyệt.
 
-**Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
+**Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model và MCP server đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
 
 **Agent trong phiên chat không sửa file.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
 
@@ -246,6 +246,12 @@ Trang **Chat** dùng để trao đổi với agent trước khi giao việc: là
 - Agent làm các việc đó ngay, không hỏi lại. Mỗi việc nó làm đều được ghi ở **Nhật ký**, kèm số của phiên chat.
 - Cho task chạy nghĩa là một agent khác sẽ sửa file thật trong project của task.
 - Phiên chat mở từ bản workbench cũ cũng có các tool này từ tin nhắn kế tiếp.
+
+**Nối thêm MCP server.** Phiên chạy bằng Claude Code dùng được các [MCP server bạn đã khai báo](#skill-và-mcp-server) ở **Cài đặt**, ví dụ một MCP server của Kubernetes để hỏi “có pod nào đang lỗi không”. Tick server lúc mở phiên, hoặc bấm **MCP: …** trên đầu phiên để tick và bỏ giữa chừng; thay đổi có hiệu lực từ tin nhắn sau. Phiên nào không tick thì không có server nào, và phiên mới không tự lấy lại lựa chọn của phiên trước.
+
+- Agent được dùng **mọi tool** của server đã tick mà không hỏi lại, kể cả tool làm thay đổi hệ thống thật. Workbench không biết tool nào chỉ xem, tool nào thay đổi, nên việc “agent trong phiên chat không sửa file” không che được phần này. Nếu chỉ cần tra cứu, hãy cấp cho server tài khoản chỉ xem.
+- Mỗi tin nhắn gửi đi kèm một lời dặn agent: chỉ gọi tool làm thay đổi khi bạn yêu cầu rõ, việc không làm lại được thì chờ bạn đồng ý. Đây là lời dặn, không phải khóa cứng.
+- Server bị xóa ở **Cài đặt** thì các phiên đang tick nó tự bỏ qua. Phiên chạy bằng provider chuẩn OpenAI không nối được MCP server.
 
 **Đính kèm.** Bấm **Đính kèm**, kéo thả file vào ô nhập, hoặc dán ảnh. Mỗi tin nhắn tối đa 10 file, mỗi file tối đa 10 MB.
 
@@ -433,17 +439,17 @@ Hai ô tool viết theo cú pháp quyền của Claude Code, cách nhau bằng d
 
 ## Skill và MCP server
 
-Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Skill còn chọn được cho từng lịch ở trang **Lịch**; task tạo bằng `/new` trên Telegram thì không kèm skill hay MCP server nào. Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
+Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](#chat-với-agent); task tạo bằng `/new` trên Telegram thì không kèm skill hay MCP server nào. Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
 
 **Skill** là bản hướng dẫn cách làm một loại việc: một thư mục có file `SKILL.md`, đúng dạng skill của Claude Code. Trang **Skill** quản lý thư viện: tạo mới, sửa, xóa, hoặc nhập từ `~/.claude/skills` (bản nhập là bản sao, thay bản trùng tên trong thư viện). Mặc định agent tự chọn skill phù hợp trong các skill của task; tích “Bắt buộc dùng skill đã chọn” thì đề bài yêu cầu agent phải dùng.
 
 - Claude Code: skill được chép vào `.claude/skills` của thư mục dự án trong lúc chạy và gỡ ra ngay khi chạy xong. Repo đã có skill cùng tên thì dùng bản của repo.
 - Provider chuẩn OpenAI: nội dung hướng dẫn được ghép vào đề bài; các file đi kèm skill không dùng được.
 
-**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Chỉ dùng được khi task chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
+**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Chỉ dùng được khi task hoặc phiên chat chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
 
 - Lúc chạy, workbench ghi các server của task vào một file cấu hình tạm và truyền cho `claude -p` bằng `--mcp-config`. File bị xóa khi phiên kết thúc.
-- Agent chỉ thấy các server mà task chọn, và được dùng **mọi tool** của chúng mà không hỏi lại. Hãy cân nhắc quyền của tài khoản mà server dùng, nhất là với database.
+- Agent chỉ thấy các server mà task (hoặc phiên chat) chọn, và được dùng **mọi tool** của chúng mà không hỏi lại. Hãy cân nhắc quyền của tài khoản mà server dùng, nhất là với database.
 - Biến môi trường và header lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện.
 
 ## Cụm agent
@@ -745,9 +751,9 @@ Các trường của `POST /tasks`:
 
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET, POST | `/chats` | POST `{"title", "providerId", "model", "projectId"}`; `title` và `projectId` bỏ trống được |
+| GET, POST | `/chats` | POST `{"title", "providerId", "model", "projectId", "mcpIds"}`; `title`, `projectId` và `mcpIds` bỏ trống được. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
 | GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `chat` có `contextTokens`, `contextLimit` (mức đầy ngữ cảnh, 0 là chưa biết) và `hasSession`. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`, `compact` (ngữ cảnh vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt). Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
-| PATCH | `/chats/{id}` | `{"title", "model"}`; trường không gửi thì giữ nguyên |
+| PATCH | `/chats/{id}` | `{"title", "model", "mcpIds"}`; trường không gửi thì giữ nguyên. `mcpIds` thay cả danh sách và có hiệu lực từ tin nhắn sau |
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
 | POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |

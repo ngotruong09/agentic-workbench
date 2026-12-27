@@ -2769,6 +2769,41 @@ button.link:hover:not(:disabled) {
   margin-left: auto;
 }
 
+/* MCP server của phiên: nút trên đầu phiên, bấm thì mở bảng tick ngay bên dưới. */
+.chat-mcp {
+  position: relative;
+}
+
+.chat-mcp > summary {
+  font-size: inherit;
+}
+
+.chat-mcp-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 6px);
+  left: 0;
+  width: min(380px, 80vw);
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  color: var(--text);
+}
+
+.chat-mcp-panel p {
+  margin: 0;
+}
+
+.chat-mcp-panel .checks {
+  margin-top: 0;
+}
+
+.chat-mcp-warn {
+  margin: 0 0 8px;
+}
+
 .chat-scroll {
   flex: 1;
   display: flex;

@@ -59,13 +59,14 @@ func TestStatusAtFollowsStatusChanges(t *testing.T) {
 }
 
 // Database của bản trước khi có status_at: task đã xong lấy giờ của dòng nhật ký nhận kết quả, không có thì lấy lần sửa cuối.
+// Phiên chat có từ trước thì chưa chọn MCP server nào.
 func TestUpgradeFillsStatusAt(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "workbench.db")
 	db, err := sql.Open("sqlite", dsn(path))
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := len(migrations) - 1
+	const old = 8 // schema ngay trước khi có tasks.status_at
 	for _, q := range migrations[:old] {
 		if _, err := db.Exec(q); err != nil {
 			t.Fatalf("%.40s: %v", q, err)
@@ -79,6 +80,7 @@ func TestUpgradeFillsStatusAt(t *testing.T) {
 		`INSERT INTO activity (kind, task_id, message, created_at) VALUES ('task.accepted', 1, 'x', 400)`,
 		`INSERT INTO activity (kind, task_id, message, created_at) VALUES ('task.edited', 1, 'x', 850)`,
 		`INSERT INTO activity (kind, task_id, message, created_at) VALUES ('task.discarded', 3, 'x', 500)`,
+		`INSERT INTO chats (id, title, created_at, updated_at) VALUES (1, 'phiên cũ', 100, 100)`,
 		fmt.Sprintf(`PRAGMA user_version = %d`, old),
 	} {
 		if _, err := db.Exec(q); err != nil {
@@ -97,6 +99,9 @@ func TestUpgradeFillsStatusAt(t *testing.T) {
 		if err != nil || got.StatusAt.UnixMilli() != want {
 			t.Errorf("task %d: status_at %d, muốn %d (%v)", id, got.StatusAt.UnixMilli(), want, err)
 		}
+	}
+	if chat, err := st.GetChat(context.Background(), 1); err != nil || chat.Title != "phiên cũ" || chat.MCPIDs == nil || len(chat.MCPIDs) != 0 {
+		t.Errorf("phiên chat cũ: %+v (%v)", chat, err)
 	}
 }
 
@@ -126,7 +131,7 @@ func TestBetweenQueries(t *testing.T) {
 
 	provider, _ := st.GetProvider(ctx, providerID)
 	project, _ := st.GetProject(ctx, projectID)
-	chat, err := st.CreateChat(ctx, "hỏi đáp", provider, "haiku", &project)
+	chat, err := st.CreateChat(ctx, "hỏi đáp", provider, "haiku", &project, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

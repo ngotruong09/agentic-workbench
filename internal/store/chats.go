@@ -36,8 +36,11 @@ type Chat struct {
 	Model        string `json:"model"`
 	ProjectID    *int64 `json:"projectId"`
 	ProjectName  string `json:"projectName"` // khác rỗng mà ProjectID nil: project của phiên đã bị xóa
-	Status       string `json:"status"`
-	Error        string `json:"error"`
+	// MCPIDs là các MCP server bạn chọn cho phiên, dùng bên cạnh tool của chính workbench. Id của server đã bị xóa có
+	// thể còn nằm lại; lượt trả lời bỏ qua chúng.
+	MCPIDs []int64 `json:"mcpIds"`
+	Status string  `json:"status"`
+	Error  string  `json:"error"`
 	// Mức dùng cộng dồn của mọi lượt trả lời trong phiên.
 	Tokens int64   `json:"tokens"`
 	Cost   float64 `json:"cost"`
@@ -60,7 +63,7 @@ type ChatMessage struct {
 }
 
 const chatSelect = `SELECT c.id, c.title, c.provider_id, COALESCE(p.name, c.provider_name), COALESCE(p.kind, ''), c.model,
-	c.project_id, COALESCE(j.name, c.project_name), c.status, c.error,
+	c.project_id, COALESCE(j.name, c.project_name), c.mcp_ids, c.status, c.error,
 	(SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE chat_id = c.id),
 	(SELECT COALESCE(SUM(cost), 0) FROM chat_turns WHERE chat_id = c.id),
 	c.context_tokens, c.context_limit, c.session_id <> '' OR c.session_data <> '',
@@ -71,18 +74,20 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 	var c Chat
 	var providerID, projectID sql.NullInt64
 	var created, updated int64
+	var mcp string
 	err := row.Scan(&c.ID, &c.Title, &providerID, &c.ProviderName, &c.ProviderKind, &c.Model, &projectID, &c.ProjectName,
-		&c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
+		&mcp, &c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Chat{}, ErrNotFound
 	}
-	c.ProviderID, c.ProjectID = optID(providerID), optID(projectID)
+	c.ProviderID, c.ProjectID, c.MCPIDs = optID(providerID), optID(projectID), ParseIDs(mcp)
 	c.CreatedAt, c.UpdatedAt = fromMs(created), fromMs(updated)
 	return c, err
 }
 
-// CreateChat tạo phiên chat với provider và project (0 = không có) đã được kiểm tra là tồn tại.
-func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project) (Chat, error) {
+// CreateChat tạo phiên chat với provider và project (nil = không có) đã được kiểm tra là tồn tại. mcpIDs là các MCP
+// server của phiên.
+func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project, mcpIDs []int64) (Chat, error) {
 	now := nowMs()
 	var projectID int64
 	projectName := ""
@@ -90,8 +95,9 @@ func (s *Store) CreateChat(ctx context.Context, title string, provider Provider,
 		projectID, projectName = project.ID, project.Name
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		title, provider.ID, provider.Name, model, nullID(projectID), projectName, now, now)
+		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, mcp_ids, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		title, provider.ID, provider.Name, model, nullID(projectID), projectName, IDList(mcpIDs), now, now)
 	if err != nil {
 		return Chat{}, err
 	}
@@ -127,6 +133,18 @@ func (s *Store) ListChats(ctx context.Context) ([]Chat, error) {
 // UpdateChat đổi tên và model của phiên.
 func (s *Store) UpdateChat(ctx context.Context, id int64, title, model string) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE chats SET title = ?, model = ? WHERE id = ?`, title, model, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetChatMCP đổi các MCP server của phiên; lượt trả lời sau dùng danh sách mới.
+func (s *Store) SetChatMCP(ctx context.Context, id int64, mcpIDs []int64) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE chats SET mcp_ids = ? WHERE id = ?`, IDList(mcpIDs), id)
 	if err != nil {
 		return err
 	}

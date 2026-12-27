@@ -335,6 +335,8 @@ var migrations = []string{
 	BEGIN
 		UPDATE tasks SET status_at = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = NEW.id;
 	END`,
+	// chats.mcp_ids: các MCP server bạn chọn cho phiên chat, viết như tasks.mcp_ids. Chỉ phiên chạy bằng Claude Code dùng.
+	`ALTER TABLE chats ADD COLUMN mcp_ids TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

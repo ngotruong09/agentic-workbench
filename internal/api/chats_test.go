@@ -590,3 +590,110 @@ func TestChatCompactAndContextMeter(t *testing.T) {
 		t.Fatalf("phiên của agent phải là bản đã gọn: %s", data)
 	}
 }
+
+func TestChatUsesChosenMCPServers(t *testing.T) {
+	agent := &chatRunner{reply: say("Chào bạn.")}
+	other := &chatRunner{reply: say("Chào bạn.")}
+	e := newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: agent, store.KindOpenAI: other, store.KindCrew: fakeRunner{}})
+	_, claudeID, _ := e.seed()
+	var k8s, jira store.MCPServer
+	e.call("POST", "/api/mcp-servers", map[string]any{"name": "k8s", "kind": "stdio", "command": "npx", "args": []string{"-y", "k8s-mcp"},
+		"vars": map[string]string{"KUBECONFIG": "C:/kube/chi-doc"}}, &k8s)
+	e.call("POST", "/api/mcp-servers", map[string]any{"name": "jira", "kind": "http", "url": "https://jira/mcp",
+		"vars": map[string]string{"Authorization": "Bearer bi-mat"}}, &jira)
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, &hub)
+
+	// Chọn MCP server lúc tạo phiên: id trùng và id không tồn tại bị bỏ; provider chuẩn OpenAI thì không chọn được.
+	var bad struct{ Error string }
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": hub.ID, "model": "m1", "mcpIds": []int64{k8s.ID}}, &bad); code != http.StatusBadRequest ||
+		!strings.Contains(bad.Error, "Claude Code") {
+		t.Fatalf("MCP server cho phiên chuẩn OpenAI: HTTP %d %q", code, bad.Error)
+	}
+	var chat store.Chat
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": claudeID, "mcpIds": []int64{k8s.ID, 999, k8s.ID}}, &chat); code != http.StatusCreated ||
+		!slices.Equal(chat.MCPIDs, []int64{k8s.ID}) {
+		t.Fatalf("tạo phiên có MCP server: HTTP %d %+v", code, chat)
+	}
+	base := "/api/chats/" + itoa(chat.ID)
+	names := func(req runner.Request) []string {
+		out := []string{}
+		for _, m := range req.MCPServers {
+			out = append(out, m.Name)
+		}
+		return out
+	}
+	send := func() runner.Request {
+		t.Helper()
+		if code := e.call("POST", base+"/messages", map[string]any{"text": "có pod nào lỗi không"}, nil); code != http.StatusCreated {
+			t.Fatalf("gửi tin nhắn: HTTP %d", code)
+		}
+		e.waitChat(chat.ID)
+		return agent.last()
+	}
+
+	// Server được nối bên cạnh tool của workbench, kèm lời dặn; tin nhắn hiện trong phiên vẫn là lời bạn gõ.
+	req := send()
+	if !slices.Equal(names(req), []string{MCPName, "k8s"}) {
+		t.Fatalf("MCP server của lượt đầu: %v", names(req))
+	}
+	if cfg := req.MCPServers[1].Config; cfg["command"] != "npx" || cfg["env"].(map[string]string)["KUBECONFIG"] != "C:/kube/chi-doc" {
+		t.Errorf("cấu hình k8s: %v", cfg)
+	}
+	if !strings.HasPrefix(req.Prompt, "có pod nào lỗi không") || !strings.Contains(req.Prompt, "MCP server k8s.") ||
+		!strings.Contains(req.Prompt, "khi người dùng yêu cầu rõ") {
+		t.Errorf("lời gửi agent: %q", req.Prompt)
+	}
+	v := e.waitChat(chat.ID)
+	if v.Messages[0].Kind != store.ChatUser || v.Messages[0].Content != "có pod nào lỗi không" {
+		t.Errorf("tin nhắn của bạn: %+v", v.Messages[0].ChatMessage)
+	}
+
+	// Đổi giữa chừng: lượt sau dùng danh sách mới. Sửa tên hay model không đụng tới danh sách.
+	if code := e.call("PATCH", base, map[string]any{"mcpIds": []int64{jira.ID, k8s.ID}}, &chat); code != http.StatusOK ||
+		!slices.Equal(chat.MCPIDs, []int64{k8s.ID, jira.ID}) {
+		t.Fatalf("đổi MCP server: HTTP %d %+v", code, chat.MCPIDs)
+	}
+	if code := e.call("PATCH", base, map[string]any{"title": "Xem cụm"}, &chat); code != http.StatusOK || len(chat.MCPIDs) != 2 {
+		t.Fatalf("đổi tên: HTTP %d %+v", code, chat)
+	}
+	if req = send(); !slices.Equal(names(req), []string{MCPName, "k8s", "jira"}) || !strings.Contains(req.Prompt, "MCP server k8s, jira.") {
+		t.Errorf("sau khi thêm jira: %v %q", names(req), req.Prompt)
+	}
+	if cfg := req.MCPServers[2].Config; cfg["type"] != "http" || cfg["headers"].(map[string]string)["Authorization"] != "Bearer bi-mat" {
+		t.Errorf("cấu hình jira: %v", cfg)
+	}
+
+	// Tắt hết nhóm tool của workbench thì MCP server bạn chọn vẫn được nối.
+	e.allowGroups()
+	if req = send(); !slices.Equal(names(req), []string{"k8s", "jira"}) {
+		t.Errorf("tắt hết nhóm tool của workbench: %v", names(req))
+	}
+	e.allowGroups("view")
+
+	// Server bị xóa ở Cài đặt thì lượt sau bỏ qua nó. Lượt tóm gọn không nối server nào của bạn.
+	if code := e.call("DELETE", "/api/mcp-servers/"+itoa(k8s.ID), nil, nil); code != http.StatusOK {
+		t.Fatalf("xóa MCP server: HTTP %d", code)
+	}
+	if req = send(); !slices.Equal(names(req), []string{MCPName, "jira"}) || strings.Contains(req.Prompt, "k8s") {
+		t.Errorf("sau khi xóa k8s: %v %q", names(req), req.Prompt)
+	}
+	if code := e.call("POST", base+"/compact", nil, nil); code != http.StatusOK {
+		t.Fatalf("tóm gọn: HTTP %d", code)
+	}
+	e.waitChat(chat.ID)
+	if req = agent.last(); !req.Compact || !slices.Equal(names(req), []string{MCPName}) {
+		t.Errorf("lượt tóm gọn: compact=%v %v", req.Compact, names(req))
+	}
+
+	// Bỏ hết: phiên trở lại như cũ, không còn lời dặn.
+	if code := e.call("PATCH", base, map[string]any{"mcpIds": []int64{}}, &chat); code != http.StatusOK || chat.MCPIDs == nil || len(chat.MCPIDs) != 0 {
+		t.Fatalf("bỏ hết MCP server: HTTP %d %+v", code, chat.MCPIDs)
+	}
+	if req = send(); !slices.Equal(names(req), []string{MCPName}) || req.Prompt != "có pod nào lỗi không" {
+		t.Errorf("sau khi bỏ hết: %v %q", names(req), req.Prompt)
+	}
+	if len(other.reqs) != 0 {
+		t.Errorf("runner chuẩn OpenAI không được gọi: %d lần", len(other.reqs))
+	}
+}

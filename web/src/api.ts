@@ -563,6 +563,8 @@ export interface Chat {
   model: string;
   projectId: number | null;
   projectName: string;
+  /** MCP server bạn chọn cho phiên, dùng bên cạnh tool của workbench. Có thể còn id của server đã bị xóa. */
+  mcpIds: number[];
   status: "idle" | "running";
   /** Lỗi của lượt trả lời gần nhất; rỗng nếu lượt đó xong bình thường. */
   error: string;
@@ -648,10 +650,10 @@ export const api = {
   /** Nhập task từ file Excel; data là nội dung file dạng base64. dryRun là chỉ kiểm tra để xem trước, chưa tạo task. */
   importTasks: (file: { name: string; data: string }, dryRun: boolean) => request<ImportResult>("POST", "/api/tasks/import", { ...file, dryRun }),
   chats: () => get<{ chats: Chat[] }>("/api/chats").then((d) => d.chats),
-  createChat: (input: { providerId: number; model: string; projectId: number }) => request<Chat>("POST", "/api/chats", input),
+  createChat: (input: { providerId: number; model: string; projectId: number; mcpIds: number[] }) => request<Chat>("POST", "/api/chats", input),
   /** Phiên và các tin nhắn có id lớn hơn after. */
   chat: (id: number, after = 0) => get<{ chat: Chat; messages: ChatMessage[] }>(`/api/chats/${id}?after=${after}`),
-  updateChat: (id: number, patch: { title?: string; model?: string }) => request<Chat>("PATCH", `/api/chats/${id}`, patch),
+  updateChat: (id: number, patch: { title?: string; model?: string; mcpIds?: number[] }) => request<Chat>("PATCH", `/api/chats/${id}`, patch),
   deleteChat: (id: number) => request<{ ok: boolean }>("DELETE", `/api/chats/${id}`),
   /** Gửi tin nhắn; finalize là nhờ agent chốt danh sách task theo mẫu của workbench. */
   sendChat: (id: number, input: { text: string; files: ChatFile[]; finalize?: boolean }) =>

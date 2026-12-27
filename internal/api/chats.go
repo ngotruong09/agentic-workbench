@@ -190,10 +190,11 @@ func chatModel(p store.Provider, model string) (string, error) {
 
 func (s *server) createChat(r *http.Request) (any, error) {
 	var req struct {
-		Title      string `json:"title"`
-		ProviderID int64  `json:"providerId"`
-		Model      string `json:"model"`
-		ProjectID  int64  `json:"projectId"`
+		Title      string  `json:"title"`
+		ProviderID int64   `json:"providerId"`
+		Model      string  `json:"model"`
+		ProjectID  int64   `json:"projectId"`
+		MCPIDs     []int64 `json:"mcpIds"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -222,7 +223,11 @@ func (s *server) createChat(r *http.Request) (any, error) {
 		}
 		project = &p
 	}
-	chat, err := s.store.CreateChat(ctx, title, provider, model, project)
+	mcp, err := s.chatMCP(ctx, provider.Kind, req.MCPIDs)
+	if err != nil {
+		return nil, err
+	}
+	chat, err := s.store.CreateChat(ctx, title, provider, model, project, mcp)
 	if err != nil {
 		return nil, err
 	}
@@ -268,8 +273,9 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 		return nil, err
 	}
 	var req struct {
-		Title *string `json:"title"`
-		Model *string `json:"model"`
+		Title  *string  `json:"title"`
+		Model  *string  `json:"model"`
+		MCPIDs *[]int64 `json:"mcpIds"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -297,10 +303,39 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
+	var mcp []int64
+	if req.MCPIDs != nil {
+		if mcp, err = s.chatMCP(ctx, chat.ProviderKind, *req.MCPIDs); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.store.UpdateChat(ctx, id, title, model); err != nil {
 		return nil, err
 	}
+	if req.MCPIDs != nil {
+		if err := s.store.SetChatMCP(ctx, id, mcp); err != nil {
+			return nil, err
+		}
+	}
 	return s.store.GetChat(ctx, id)
+}
+
+// chatMCP kiểm tra các MCP server chọn cho một phiên chat chạy trên provider loại kind và trả về danh sách sẽ lưu.
+// Server đã bị xóa thì bỏ khỏi danh sách, như với task.
+func (s *server) chatMCP(ctx context.Context, kind string, ids []int64) ([]int64, error) {
+	var out []int64
+	for _, id := range store.ParseIDs(store.IDList(ids)) {
+		switch _, err := s.store.GetMCPServer(ctx, id); {
+		case errors.Is(err, store.ErrNotFound):
+			continue
+		case err != nil:
+			return nil, err
+		case kind != store.KindClaudeCLI:
+			return nil, badRequest("MCP server chỉ dùng được khi phiên chat chạy bằng Claude Code.")
+		}
+		out = append(out, id)
+	}
+	return out, nil
 }
 
 func (s *server) deleteChat(r *http.Request) (any, error) {

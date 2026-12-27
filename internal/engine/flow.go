@@ -278,28 +278,33 @@ func (e *Engine) mcpServers(ctx context.Context, ids []int64, sink runner.Sink) 
 			sink.Event(runner.EventSystem, fmt.Sprintf("MCP server #%d mà task chọn không còn nữa, bỏ qua.", id))
 			continue
 		}
-		for _, value := range m.Vars {
-			applog.Secret(value) // biến của MCP server thường là token: không để lọt vào file log
-		}
-		config := map[string]any{}
-		if m.Kind == store.MCPStdio {
-			config["command"], config["args"] = m.Command, m.Args
-			if len(m.Vars) > 0 {
-				config["env"] = m.Vars
-			}
-		} else {
-			config["type"], config["url"] = m.Kind, m.URL
-			if len(m.Vars) > 0 {
-				config["headers"] = m.Vars
-			}
-		}
-		out = append(out, runner.MCPServer{Name: m.Name, Config: config})
+		out = append(out, mcpConfig(m))
 		names = append(names, m.Name)
 	}
 	if len(names) > 0 {
 		sink.Event(runner.EventSystem, "MCP server được cấp cho lần chạy: "+strings.Join(names, ", ")+".")
 	}
 	return out
+}
+
+// mcpConfig đổi một MCP server đã khai báo thành cấu hình nạp vào phiên Claude Code.
+func mcpConfig(m store.MCPServer) runner.MCPServer {
+	for _, value := range m.Vars {
+		applog.Secret(value) // biến của MCP server thường là token: không để lọt vào file log
+	}
+	config := map[string]any{}
+	if m.Kind == store.MCPStdio {
+		config["command"], config["args"] = m.Command, m.Args
+		if len(m.Vars) > 0 {
+			config["env"] = m.Vars
+		}
+	} else {
+		config["type"], config["url"] = m.Kind, m.URL
+		if len(m.Vars) > 0 {
+			config["headers"] = m.Vars
+		}
+	}
+	return runner.MCPServer{Name: m.Name, Config: config}
 }
 
 // installSkills chép skill của task vào thư mục làm việc cho Claude Code và trả về hàm dọn, phải gọi ngay khi chạy xong.
