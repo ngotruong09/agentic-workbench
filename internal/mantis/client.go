@@ -242,30 +242,3 @@ func (c *Client) Project(ctx context.Context, ref string) (map[string]any, error
 	}
 	return nil, fmt.Errorf("không thấy project %q. Các project tài khoản này xem được: %s", ref, clip(strings.Join(names, ", "), 1500))
 }
-
-// text đổi một giá trị JSON đơn (chuỗi, số, đúng/sai) thành chuỗi; thứ khác thành rỗng.
-func text(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case json.Number:
-		return x.String()
-	case float64:
-		return strings.TrimSuffix(fmt.Sprintf("%.0f", x), ".0")
-	case bool:
-		if x {
-			return "true"
-		}
-		return "false"
-	}
-	return ""
-}
-
-// clip cắt chuỗi còn tối đa n ký tự, có dấu báo đã cắt.
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + fmt.Sprintf("… (đã cắt, còn %d ký tự)", len(r)-n)
-}

@@ -32,8 +32,6 @@ type tool struct {
 	run               func(ctx context.Context, c *Client, a args) (any, error)
 }
 
-func prop(kind, desc string) map[string]any { return map[string]any{"type": kind, "description": desc} }
-
 const (
 	projectDesc = "Tên hoặc id của project trên Mantis."
 	filterDesc  = "Bộ lọc: assigned (giao cho tôi), reported (tôi tạo), monitored (tôi theo dõi), unassigned (chưa giao ai), any (mọi ticket, mặc định), " +
@@ -152,7 +150,7 @@ func listProjects(ctx context.Context, c *Client, _ args) (any, error) {
 }
 
 func getProject(ctx context.Context, c *Client, a args) (any, error) {
-	p, err := c.Project(ctx, a.str("project"))
+	p, err := c.Project(ctx, a.Str("project"))
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +184,7 @@ func getProject(ctx context.Context, c *Client, a args) (any, error) {
 
 func listFilters(ctx context.Context, c *Client, a args) (any, error) {
 	q := url.Values{}
-	if ref := a.str("project"); ref != "" {
+	if ref := a.Str("project"); ref != "" {
 		p, err := c.Project(ctx, ref)
 		if err != nil {
 			return nil, err
@@ -209,14 +207,14 @@ func listFilters(ctx context.Context, c *Client, a args) (any, error) {
 // issueQuery dựng tham số chung của list_issues và search_issues.
 func issueQuery(ctx context.Context, c *Client, a args) (url.Values, error) {
 	q := url.Values{}
-	if ref := a.str("project"); ref != "" {
+	if ref := a.Str("project"); ref != "" {
 		p, err := c.Project(ctx, ref)
 		if err != nil {
 			return nil, err
 		}
 		q.Set("project_id", text(p["id"]))
 	}
-	if f := strings.ToLower(a.str("filter")); f != "" && f != "any" {
+	if f := strings.ToLower(a.Str("filter")); f != "" && f != "any" {
 		q.Set("filter_id", f)
 	}
 	return q, nil
@@ -227,7 +225,7 @@ func listIssues(ctx context.Context, c *Client, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	page, size := max(a.num("page", 1), 1), min(max(a.num("page_size", defaultPage), 1), maxPage)
+	page, size := max(a.Num("page", 1), 1), min(max(a.Num("page_size", defaultPage), 1), maxPage)
 	q.Set("page", strconv.Itoa(page))
 	q.Set("page_size", strconv.Itoa(size))
 	list, err := c.list(ctx, "/issues", "issues", q)
@@ -243,7 +241,7 @@ func listIssues(ctx context.Context, c *Client, a args) (any, error) {
 }
 
 func searchIssues(ctx context.Context, c *Client, a args) (any, error) {
-	needle := fold(a.str("text"))
+	needle := fold(a.Str("text"))
 	if needle == "" {
 		return nil, errors.New("thiếu text: cụm chữ cần tìm")
 	}
@@ -251,7 +249,7 @@ func searchIssues(ctx context.Context, c *Client, a args) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	pages := min(max(a.num("max_pages", searchPages), 1), maxSearchPage)
+	pages := min(max(a.Num("max_pages", searchPages), 1), maxSearchPage)
 	q.Set("page_size", strconv.Itoa(searchPage))
 	matches := []map[string]any{}
 	scanned, more := 0, false
@@ -292,7 +290,7 @@ func searchIssues(ctx context.Context, c *Client, a args) (any, error) {
 }
 
 func getIssue(ctx context.Context, c *Client, a args) (any, error) {
-	id, err := a.id("id")
+	id, err := a.ID("id")
 	if err != nil {
 		return nil, err
 	}
@@ -307,30 +305,30 @@ func getIssue(ctx context.Context, c *Client, a args) (any, error) {
 }
 
 func createIssue(ctx context.Context, c *Client, a args) (any, error) {
-	summary, description := a.str("summary"), a.str("description")
+	summary, description := a.Str("summary"), a.Str("description")
 	if summary == "" || description == "" {
 		return nil, errors.New("thiếu summary (tiêu đề) hoặc description (mô tả)")
 	}
-	p, err := c.Project(ctx, a.str("project"))
+	p, err := c.Project(ctx, a.Str("project"))
 	if err != nil {
 		return nil, err
 	}
 	issue := map[string]any{"summary": summary, "description": description, "project": map[string]any{"id": p["id"]}}
 	for _, key := range []string{"category", "priority", "severity", "reproducibility", "handler", "version", "target_version"} {
-		if v := a.str(key); v != "" {
+		if v := a.Str(key); v != "" {
 			issue[key] = map[string]any{"name": v}
 		}
 	}
 	for _, key := range []string{"steps_to_reproduce", "additional_information"} {
-		if v := a.str(key); v != "" {
+		if v := a.Str(key); v != "" {
 			issue[key] = v
 		}
 	}
-	if a.flag("private") {
+	if a.Flag("private") {
 		issue["view_state"] = map[string]any{"name": "private"}
 	}
 	var tags []map[string]any
-	for _, t := range a.strs("tags") {
+	for _, t := range a.Strs("tags") {
 		tags = append(tags, map[string]any{"name": t})
 	}
 	if tags != nil {
@@ -359,16 +357,16 @@ func createIssue(ctx context.Context, c *Client, a args) (any, error) {
 }
 
 func addNote(ctx context.Context, c *Client, a args) (any, error) {
-	id, err := a.id("id")
+	id, err := a.ID("id")
 	if err != nil {
 		return nil, err
 	}
-	body := a.str("text")
+	body := a.Str("text")
 	if body == "" {
 		return nil, errors.New("thiếu text: nội dung ghi chú")
 	}
 	state := "public"
-	if a.flag("private") {
+	if a.Flag("private") {
 		state = "private"
 	}
 	data, err := c.call(ctx, http.MethodPost, "/issues/"+id+"/notes", nil, map[string]any{"text": body, "view_state": map[string]any{"name": state}})
@@ -466,38 +464,6 @@ func haystack(m map[string]any) string {
 	return strings.Join(parts, "\n")
 }
 
-// objects trả về các phần tử là object của một mảng JSON.
-func objects(v any) []map[string]any {
-	list, _ := v.([]any)
-	var out []map[string]any
-	for _, it := range list {
-		if o, ok := it.(map[string]any); ok {
-			out = append(out, o)
-		}
-	}
-	return out
-}
-
-// name lấy tên của một giá trị kiểu {"id", "name"} của Mantis (trạng thái, project, category…); chuỗi thì giữ nguyên.
-func name(v any) string {
-	if m, ok := v.(map[string]any); ok {
-		return text(m["name"])
-	}
-	return text(v)
-}
-
-// names lấy tên của từng phần tử trong một mảng.
-func names(v any) []string {
-	out := []string{}
-	list, _ := v.([]any)
-	for _, it := range list {
-		if s := name(it); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
 // user là tên đăng nhập của một người, kèm tên thật nếu có.
 func user(v any) string {
 	m, ok := v.(map[string]any)
@@ -509,84 +475,4 @@ func user(v any) string {
 		return login + " (" + real + ")"
 	}
 	return login
-}
-
-// compact bỏ các trường trống để kết quả gọn.
-func compact(m map[string]any) map[string]any {
-	for key, v := range m {
-		switch x := v.(type) {
-		case nil:
-			delete(m, key)
-		case string:
-			if x == "" {
-				delete(m, key)
-			}
-		}
-	}
-	return m
-}
-
-// Bảng bỏ dấu tiếng Việt, để tìm "loi dang nhap" ra "Lỗi đăng nhập".
-var accents = func() *strings.Replacer {
-	groups := map[string]string{
-		"a": "àáạảãâầấậẩẫăằắặẳẵ", "e": "èéẹẻẽêềếệểễ", "i": "ìíịỉĩ", "o": "òóọỏõôồốộổỗơờớợởỡ", "u": "ùúụủũưừứựửữ", "y": "ỳýỵỷỹ", "d": "đ",
-	}
-	var pairs []string
-	for plain, marked := range groups {
-		for _, r := range marked {
-			pairs = append(pairs, string(r), plain)
-		}
-	}
-	return strings.NewReplacer(pairs...)
-}()
-
-// fold đưa chuỗi về chữ thường, không dấu, khoảng trắng gọn, để so sánh.
-func fold(s string) string {
-	return accents.Replace(strings.ToLower(strings.Join(strings.Fields(s), " ")))
-}
-
-// args là tham số của một lời gọi tool. Model có khi gửi số dưới dạng chuỗi và ngược lại, nên các hàm đọc đều nhận cả hai.
-type args map[string]any
-
-func (a args) str(key string) string { return strings.TrimSpace(text(a[key])) }
-
-func (a args) num(key string, fallback int) int {
-	if n, err := strconv.Atoi(a.str(key)); err == nil {
-		return n
-	}
-	return fallback
-}
-
-func (a args) flag(key string) bool {
-	b, err := strconv.ParseBool(a.str(key))
-	return err == nil && b
-}
-
-// id đọc một số ticket: chỉ gồm chữ số, có thể có dấu # đứng trước.
-func (a args) id(key string) (string, error) {
-	s := strings.TrimPrefix(a.str(key), "#")
-	if n, err := strconv.ParseUint(s, 10, 63); err != nil || n == 0 {
-		return "", fmt.Errorf("thiếu %s: số của ticket", key)
-	}
-	return s, nil
-}
-
-// strs đọc một danh sách chuỗi: mảng, hoặc một chuỗi ngăn bằng dấu phẩy.
-func (a args) strs(key string) []string {
-	var out []string
-	switch v := a[key].(type) {
-	case []any:
-		for _, it := range v {
-			if s := strings.TrimSpace(text(it)); s != "" {
-				out = append(out, s)
-			}
-		}
-	case string:
-		for _, s := range strings.Split(v, ",") {
-			if s = strings.TrimSpace(s); s != "" {
-				out = append(out, s)
-			}
-		}
-	}
-	return out
 }

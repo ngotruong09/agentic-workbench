@@ -446,7 +446,7 @@ Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy
 - Claude Code: skill được chép vào `.claude/skills` của thư mục dự án trong lúc chạy và gỡ ra ngay khi chạy xong. Repo đã có skill cùng tên thì dùng bản của repo.
 - Provider chuẩn OpenAI: nội dung hướng dẫn được ghép vào đề bài; các file đi kèm skill không dùng được.
 
-**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Workbench kèm sẵn một server cho MantisBT, xem [bên dưới](#mcp-server-có-sẵn-cho-mantisbt). Chỉ dùng được khi task hoặc phiên chat chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
+**MCP server** cho agent thêm tool, ví dụ tra cứu database hay gọi hệ thống nội bộ. Workbench kèm sẵn một server cho [MantisBT](#mcp-server-có-sẵn-cho-mantisbt) và một cho [Redmine](#mcp-server-có-sẵn-cho-redmine). Chỉ dùng được khi task hoặc phiên chat chạy bằng Claude Code, kể cả cụm. Khai báo trong **Cài đặt**: chạy một lệnh trên máy (stdio) hoặc nối tới server từ xa (HTTP, SSE).
 
 - Lúc chạy, workbench ghi các server của task vào một file cấu hình tạm và truyền cho `claude -p` bằng `--mcp-config`. File bị xóa khi phiên kết thúc.
 - Agent chỉ thấy các server mà task (hoặc phiên chat) chọn, và được dùng **mọi tool** của chúng mà không hỏi lại. Hãy cân nhắc quyền của tài khoản mà server dùng, nhất là với database.
@@ -517,6 +517,55 @@ Lệnh `workbench.exe mantis-mcp` làm đúng những việc trên với cùng t
 - Nội dung file đính kèm và lịch sử thay đổi của ticket không được trả về; mô tả và ghi chú quá dài bị cắt bớt, ticket nhiều hơn 60 ghi chú thì chỉ hiện 60 ghi chú mới nhất.
 - Nội dung ticket là dữ liệu của tổ chức bạn và được gửi tới model mà agent đang dùng. Hãy hỏi người phụ trách hệ thống trước khi nối, và ưu tiên token của tài khoản chỉ xem khi chỉ cần tra cứu.
 - Cấu hình thiếu hoặc hỏng thì server vẫn chạy và mỗi lời gọi tool báo rõ thiếu gì, để agent nói lại được cho bạn.
+
+### MCP server có sẵn cho Redmine
+
+Repo này cũng kèm một MCP server cho [Redmine](https://www.redmine.org/), làm theo đúng cách của server Mantis ở trên: một chương trình riêng `bin\redmine-mcp.exe`, không cần workbench đang chạy, mặc định chỉ xem. Nó gọi REST API của Redmine bằng API key của bạn, nên agent chỉ thấy và làm được những gì tài khoản đó được phép. Trang Redmine phải bật REST API (quản trị bật ở **Administration → Settings → API**).
+
+**Cấu hình một lần.** File dùng chung mặc định là `C:\Users\<bạn>\.redmine-mcp\config.json`.
+
+1. Trên Redmine, vào **My account**, phần **API access key** ở cột bên phải, bấm **Show** để lấy key.
+2. Chạy `.\bin\redmine-mcp.exe -init` để tạo file mẫu, rồi mở file và điền:
+
+   ```json
+   {
+     "url": "https://địa-chỉ-trang-redmine",
+     "api_key": "<key vừa lấy>"
+   }
+   ```
+
+3. Chạy `.\bin\redmine-mcp.exe -check`. Nó in ra tài khoản và số project xem được; key không bao giờ được in.
+
+File lưu key dạng chữ thường. Không muốn vậy thì thay dòng `api_key` bằng `"api_key_env": "TÊN_BIẾN"` và đặt key vào biến môi trường Windows có tên đó. Đừng dán key vào chat, và đừng để file này trong thư mục có git.
+
+**Khai báo ở nơi dùng** giống hệt Mantis: trong **Cài đặt** thêm server loại “Lệnh trên máy” tên `redmine` với lệnh là đường dẫn đầy đủ tới `redmine-mcp.exe`; muốn cho tạo issue thì thêm một server nữa tên `redmine-ghi` với tham số `-write` và chỉ tick nó khi cần. Agent ngoài cũng dùng đúng lệnh đó.
+
+| Tham số | Biến môi trường | Ý nghĩa |
+|---|---|---|
+| `-config <file>` | `REDMINE_CONFIG` | Dùng file cấu hình khác thay cho file mặc định |
+| `-url <địa chỉ>` | `REDMINE_URL` | Địa chỉ trang Redmine; thắng giá trị trong file |
+| | `REDMINE_API_KEY` | API key; thắng giá trị trong file. Key không có tham số dòng lệnh |
+| `-write` | `REDMINE_WRITE=1` | Cho tạo issue và thêm ghi chú |
+| `-init` | | Tạo file cấu hình mẫu rồi thoát; file đã có thì giữ nguyên |
+| `-check` | | Thử kết nối bằng cấu hình hiện tại rồi thoát |
+
+| Tool | Làm gì |
+|---|---|
+| `whoami` | Key thuộc tài khoản nào, server có được ghi không. Dùng để kiểm tra kết nối |
+| `list_projects`, `get_project` | Project xem được; tracker, category, phiên bản, trường tùy chỉnh và thành viên của một project |
+| `list_options` | Tracker, trạng thái, mức ưu tiên và bộ lọc đã lưu của trang Redmine |
+| `list_issues` | Một trang issue kèm tổng số, lọc theo project, trạng thái, người xử lý, người tạo, tracker, mức ưu tiên, bộ lọc đã lưu hoặc chữ trong tiêu đề. Mặc định chỉ lấy issue đang mở |
+| `search_issues` | Tìm theo từ khóa trong tiêu đề, mô tả và ghi chú, bằng ô tìm kiếm của chính Redmine |
+| `get_issue` | Toàn bộ một issue: mô tả, trường tùy chỉnh, ghi chú và lịch sử thay đổi, tên file đính kèm, issue con, issue liên quan, link |
+| `create_issue` | Tạo issue (chỉ khi có `-write`) |
+| `add_note` | Thêm ghi chú công khai hoặc riêng tư vào issue (chỉ khi có `-write`) |
+
+- **Gọi bằng tên là được.** Project nhận tên, mã hoặc id; trạng thái, tracker, mức ưu tiên, category, phiên bản và bộ lọc đã lưu nhận tên hoặc id. Người xử lý nhận `me`, id, hoặc tên một thành viên của project (khi đó phải cho biết project).
+- **Tìm theo chữ do Redmine làm**, nên nhanh và có tổng số, nhưng có khớp chữ không dấu với chữ có dấu hay không là tùy máy chủ Redmine. Redmine cũ hơn 3.3 không tìm được qua API; khi đó dùng `list_issues` với `subject`.
+- **Tạo issue là việc người khác nhìn thấy**, và Redmine có thể gửi email cho người liên quan. Tool không xóa, không đổi trạng thái, không giao lại người xử lý, không ghi giờ làm và không tải file lên. Trường bắt buộc do trang Redmine của bạn quy định; Redmine từ chối thì lời báo của nó được trả nguyên cho agent.
+- Nội dung file đính kèm không được trả về; mô tả và ghi chú quá dài bị cắt bớt, issue có hơn 60 lần sửa thì chỉ hiện 60 lần mới nhất. API key và email mà Redmine trả kèm thông tin tài khoản không bao giờ được chuyển cho agent.
+- Giá trị được chọn và trường nào bắt buộc của trường tùy chỉnh chỉ hiện khi tài khoản là quản trị; tài khoản thường chỉ thấy tên trường.
+- Nội dung issue là dữ liệu của tổ chức bạn và được gửi tới model mà agent đang dùng. Hãy hỏi người phụ trách hệ thống trước khi nối.
 
 ## Cụm agent
 
@@ -729,8 +778,10 @@ Test không gọi model thật:
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
-| `internal/mantis` | MCP server (stdio) cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi, đọc file cấu hình dùng chung |
-| `cmd/mantis-mcp` | Chương trình riêng `mantis-mcp.exe` của MCP server cho MantisBT |
+| `internal/mcpkit` | Phần chung của các MCP server chạy riêng: giao thức MCP trên stdio, đọc file cấu hình và biến môi trường, `-init`, `-check`, `-write` |
+| `internal/mantis` | MCP server cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi |
+| `internal/redmine` | MCP server cho Redmine: gọi REST API của Redmine, tool xem và tool ghi |
+| `cmd/mantis-mcp`, `cmd/redmine-mcp` | Chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe` |
 | `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |

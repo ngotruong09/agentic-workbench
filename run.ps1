@@ -9,8 +9,10 @@ pnpm --dir web build
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 go build -o bin\workbench.exe .
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
-# MCP server cho MantisBT, chạy riêng được mà không cần workbench.
+# MCP server cho MantisBT và Redmine, chạy riêng được mà không cần workbench.
 go build -o bin\mantis-mcp.exe .\cmd\mantis-mcp
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
+go build -o bin\redmine-mcp.exe .\cmd\redmine-mcp
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 & .\bin\workbench.exe @args

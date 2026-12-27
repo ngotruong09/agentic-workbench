@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"workbench/internal/mcpkit"
 )
 
 const testToken = "token-thu-bi-mat"
@@ -160,7 +162,7 @@ func (f *fakeMantis) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // session chạy Serve với các tin cho trước và trả về các phản hồi theo thứ tự.
-func session(t *testing.T, cfg Config, msgs ...string) []map[string]any {
+func session(t *testing.T, cfg mcpkit.Config, msgs ...string) []map[string]any {
 	t.Helper()
 	var out bytes.Buffer
 	if err := Serve(context.Background(), strings.NewReader(strings.Join(msgs, "\n")+"\n"), &out, cfg); err != nil {
@@ -228,7 +230,7 @@ func TestReadOnlySession(t *testing.T) {
 	fake := newFake()
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
-	cfg := Config{URL: srv.URL + "/mantis/login_page.php", Token: testToken}
+	cfg := mcpkit.Config{URL: srv.URL + "/mantis/login_page.php", Secret: testToken}
 
 	replies := session(t, cfg,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{}}}`,
@@ -271,8 +273,8 @@ func TestReadOnlySession(t *testing.T) {
 	if got := strings.Join(names, ","); got != "whoami,list_projects,get_project,list_filters,list_issues,search_issues,get_issue" {
 		t.Errorf("tool khi chỉ xem: %s", got)
 	}
-	if replies[2]["result"] == nil || replies[3]["error"].(map[string]any)["code"].(float64) != rpcParseError ||
-		replies[4]["error"].(map[string]any)["code"].(float64) != rpcMethodNotFound {
+	if replies[2]["result"] == nil || replies[3]["error"].(map[string]any)["code"].(float64) != mcpkit.ParseError ||
+		replies[4]["error"].(map[string]any)["code"].(float64) != mcpkit.MethodNotFound {
 		t.Errorf("ping, tin hỏng, method lạ: %v %v %v", replies[2], replies[3], replies[4])
 	}
 
@@ -356,7 +358,7 @@ func TestWriteSession(t *testing.T) {
 	fake := newFake()
 	srv := httptest.NewServer(fake)
 	defer srv.Close()
-	cfg := Config{URL: srv.URL + "/mantis", Token: testToken, Write: true}
+	cfg := mcpkit.Config{URL: srv.URL + "/mantis", Secret: testToken, Write: true}
 
 	replies := session(t, cfg,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}`,
@@ -371,7 +373,7 @@ func TestWriteSession(t *testing.T) {
 		call(9, "whoami", ""),
 	)
 	init := replies[0]["result"].(map[string]any)
-	if init["protocolVersion"] != protocols[0] || !strings.Contains(init["instructions"].(string), "đã yêu cầu rõ") {
+	if init["protocolVersion"] != mcpkit.Protocols[0] || !strings.Contains(init["instructions"].(string), "đã yêu cầu rõ") {
 		t.Errorf("initialize: %v", init)
 	}
 	list := replies[1]["result"].(map[string]any)["tools"].([]any)
@@ -423,7 +425,7 @@ func TestBadConfigAndToken(t *testing.T) {
 	defer srv.Close()
 
 	// Thiếu token: server vẫn bắt tay và liệt kê tool, mỗi lời gọi báo rõ thiếu gì.
-	replies := session(t, Config{URL: srv.URL + "/mantis"},
+	replies := session(t, mcpkit.Config{URL: srv.URL + "/mantis"},
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, call(3, "whoami", ""))
 	if replies[0]["result"] == nil || len(replies[1]["result"].(map[string]any)["tools"].([]any)) != 7 {
 		t.Errorf("thiếu token vẫn phải bắt tay được: %v", replies[:2])
@@ -433,28 +435,22 @@ func TestBadConfigAndToken(t *testing.T) {
 	}
 
 	// Token sai: lời báo của Mantis kèm gợi ý, và token không nằm trong lời báo.
-	replies = session(t, Config{URL: srv.URL + "/mantis", Token: "token-sai-xyz"}, call(1, "list_projects", ""))
+	replies = session(t, mcpkit.Config{URL: srv.URL + "/mantis", Secret: "token-sai-xyz"}, call(1, "list_projects", ""))
 	if msg, failed := result(t, replies[0]); !failed || !strings.Contains(msg, "HTTP 403") || !strings.Contains(msg, "API token not found") ||
 		!strings.Contains(msg, "MANTIS_TOKEN") || strings.Contains(msg, "token-sai-xyz") {
 		t.Errorf("token sai: %s", msg)
 	}
 
 	// Địa chỉ không phải gốc của Mantis: bị đẩy sang trang đăng nhập.
-	replies = session(t, Config{URL: srv.URL + "/cho-khac", Token: testToken}, call(1, "whoami", ""))
+	replies = session(t, mcpkit.Config{URL: srv.URL + "/cho-khac", Secret: testToken}, call(1, "whoami", ""))
 	if msg, failed := result(t, replies[0]); !failed || !strings.Contains(msg, "MANTIS_URL") {
 		t.Errorf("địa chỉ sai: %s", msg)
 	}
 
 	// Mantis không chạy.
 	srv.Close()
-	replies = session(t, Config{URL: srv.URL + "/mantis", Token: testToken}, call(1, "whoami", ""))
+	replies = session(t, mcpkit.Config{URL: srv.URL + "/mantis", Secret: testToken}, call(1, "whoami", ""))
 	if msg, failed := result(t, replies[0]); !failed || !strings.Contains(msg, "không gọi được Mantis") || strings.Contains(msg, testToken) {
 		t.Errorf("Mantis không chạy: %s", msg)
-	}
-}
-
-func TestFold(t *testing.T) {
-	if got := fold("  Lỗi   ĐĂNG nhập\tỞ Trang Chủ "); got != "loi dang nhap o trang chu" {
-		t.Errorf("fold: %q", got)
 	}
 }
