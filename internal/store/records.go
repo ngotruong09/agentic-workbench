@@ -304,8 +304,21 @@ func (s *Store) AddActivity(ctx context.Context, kind string, taskID *int64, mes
 	return err
 }
 
+// ListActivity trả về limit dòng nhật ký mới nhất, mới nhất trước.
 func (s *Store) ListActivity(ctx context.Context, limit int) ([]Activity, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, task_id, message, created_at FROM activity ORDER BY id DESC LIMIT ?`, limit)
+	return s.ActivityPage(ctx, limit, 0)
+}
+
+// CountActivity đếm số dòng nhật ký đang có.
+func (s *Store) CountActivity(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM activity`).Scan(&n)
+	return n, err
+}
+
+// ActivityPage trả về limit dòng nhật ký sau khi bỏ qua offset dòng mới nhất, mới nhất trước.
+func (s *Store) ActivityPage(ctx context.Context, limit, offset int) ([]Activity, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, kind, task_id, message, created_at FROM activity ORDER BY id DESC LIMIT ? OFFSET ?`, limit, offset)
 	if err != nil {
 		return nil, err
 	}

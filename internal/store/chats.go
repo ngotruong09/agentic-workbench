@@ -112,9 +112,13 @@ func (s *Store) GetChat(ctx context.Context, id int64) (Chat, error) {
 	return scanChat(s.db.QueryRowContext(ctx, chatSelect+` WHERE c.id = ?`, id))
 }
 
-// ListChats trả về mọi phiên chat, phiên vừa có hoạt động đứng trước.
-func (s *Store) ListChats(ctx context.Context) ([]Chat, error) {
-	rows, err := s.db.QueryContext(ctx, chatSelect+` ORDER BY c.updated_at DESC, c.id DESC`)
+// ListChats trả về các phiên chat, phiên vừa có hoạt động đứng trước. limit từ 1 trở lên thì chỉ lấy chừng đó phiên
+// đầu; limit bằng 0 là lấy hết.
+func (s *Store) ListChats(ctx context.Context, limit int) ([]Chat, error) {
+	if limit <= 0 {
+		limit = -1 // SQLite: LIMIT âm là không giới hạn
+	}
+	rows, err := s.db.QueryContext(ctx, chatSelect+` ORDER BY c.updated_at DESC, c.id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +132,13 @@ func (s *Store) ListChats(ctx context.Context) ([]Chat, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// CountChats đếm số phiên chat đang có.
+func (s *Store) CountChats(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM chats`).Scan(&n)
+	return n, err
 }
 
 // UpdateChat đổi tên và model của phiên.

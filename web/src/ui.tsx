@@ -232,6 +232,59 @@ export function ErrorText({ children }: { children: ReactNode }) {
   );
 }
 
+export const PAGE_SIZES = [20, 50, 100, 200];
+
+/** Thanh phân trang dưới một bảng: đang hiện dòng nào trong tổng số, cỡ trang, và các nút lật trang. */
+export function Pager(props: {
+  /** Trang đang xem, tính từ 1. */
+  page: number;
+  pages: number;
+  pageSize: number;
+  total: number;
+  /** Tên của một dòng, ví dụ "task". */
+  unit: string;
+  onPage: (page: number) => void;
+  onPageSize: (size: number) => void;
+}) {
+  const { page, pages, pageSize, total } = props;
+  const from = total > 0 ? (page - 1) * pageSize + 1 : 0;
+  const to = Math.min(page * pageSize, total);
+  return (
+    <nav className="pager" aria-label="Phân trang">
+      <span className="muted small" role="status">
+        {total > 0 ? `Hiện ${num(from)}–${num(to)} trong ${num(total)} ${props.unit}` : `0 ${props.unit}`}
+      </span>
+      <label className="inline">
+        Mỗi trang
+        <select value={pageSize} onChange={(e) => props.onPageSize(Number(e.target.value))}>
+          {PAGE_SIZES.map((n) => (
+            <option key={n} value={n}>
+              {n}
+            </option>
+          ))}
+        </select>
+      </label>
+      <span className="pager-buttons">
+        <button type="button" className="ghost" disabled={page <= 1} onClick={() => props.onPage(1)}>
+          Đầu
+        </button>
+        <button type="button" className="ghost" disabled={page <= 1} onClick={() => props.onPage(page - 1)}>
+          Trước
+        </button>
+        <span className="small">
+          Trang {num(page)} / {num(pages)}
+        </span>
+        <button type="button" className="ghost" disabled={page >= pages} onClick={() => props.onPage(page + 1)}>
+          Sau
+        </button>
+        <button type="button" className="ghost" disabled={page >= pages} onClick={() => props.onPage(pages)}>
+          Cuối
+        </button>
+      </span>
+    </nav>
+  );
+}
+
 /** Tải dữ liệu rồi tải lại định kỳ; kết quả của lần gọi cũ bị bỏ qua nếu có lần gọi mới hơn. */
 export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);

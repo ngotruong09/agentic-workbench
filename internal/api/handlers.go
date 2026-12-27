@@ -999,9 +999,22 @@ func collect[K comparable](m map[K]*usageGroup, less func(a, b *usageGroup) bool
 
 // ---------- Nhật ký và cài đặt ----------
 
+// activity trả về một trang nhật ký, mới nhất trước, kèm tổng số dòng.
 func (s *server) activity(r *http.Request) (any, error) {
-	items, err := s.store.ListActivity(r.Context(), 300)
-	return map[string]any{"activity": items}, err
+	page, size, err := pageParams(r.URL.Query())
+	if err != nil {
+		return nil, err
+	}
+	total, err := s.store.CountActivity(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	page, pages := pageOf(total, page, size)
+	items, err := s.store.ActivityPage(r.Context(), size, (page-1)*size)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"activity": items, "total": total, "page": page, "pageSize": size, "pages": pages}, nil
 }
 
 func (s *server) getSettings(r *http.Request) (any, error) {

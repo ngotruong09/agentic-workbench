@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type BulkDeleteResult, type ImportResult, type Priority, type TaskPage, type TaskStatus } from "../api";
 import { BulkDeleteBar, BulkDeleteReport, useSelection } from "../BulkDelete";
 import { ImportDialog } from "../ImportDialog";
-import { ErrorText, Icon, PRIORITY_LABELS, STATUS_LABELS, StatusPill, assigneeLabel, dueInfo, num, toggle, usePoll, useStored, when } from "../ui";
+import { ErrorText, Icon, PRIORITY_LABELS, Pager, STATUS_LABELS, StatusPill, assigneeLabel, dueInfo, num, toggle, usePoll, useStored, when } from "../ui";
 
 /** Các trạng thái theo tiến trình của một task, để chọn lọc. */
 const STATUSES: TaskStatus[] = ["todo", "doing", "queued", "running", "waiting", "review", "done", "failed", "canceled", "discarded"];
@@ -21,8 +21,6 @@ const COLUMNS: { key: SortKey; title: string; numeric?: boolean }[] = [
   { key: "updated", title: "Cập nhật" },
   { key: "tokens", title: "Token", numeric: true },
 ];
-
-const PAGE_SIZES = [20, 50, 100, 200];
 
 const NO_FILTER = {
   q: "",
@@ -106,8 +104,7 @@ export default function TaskListPage() {
   const total = page?.total ?? 0;
   const onPage = page?.tasks.map((t) => t.id) ?? [];
   const picked = onPage.filter((id) => selection.ids.has(id)).length;
-  const from = page && total > 0 ? (page.page - 1) * page.pageSize + 1 : 0;
-  const to = page ? Math.min(page.page * page.pageSize, total) : 0;
+  const pages = page?.pages ?? 1;
 
   return (
     <div className="stack">
@@ -316,38 +313,15 @@ export default function TaskListPage() {
         </table>
       </div>
 
-      <nav className="pager" aria-label="Phân trang">
-        <span className="muted small" role="status">
-          {total > 0 ? `Hiện ${num(from)}–${num(to)} trong ${num(total)} task` : "0 task"}
-        </span>
-        <label className="inline">
-          Mỗi trang
-          <select value={view.pageSize} onChange={(e) => setView((v) => ({ ...v, pageSize: Number(e.target.value), page: 1 }))}>
-            {PAGE_SIZES.map((n) => (
-              <option key={n} value={n}>
-                {n}
-              </option>
-            ))}
-          </select>
-        </label>
-        <span className="pager-buttons">
-          <button type="button" className="ghost" disabled={!page || page.page <= 1} onClick={() => setView((v) => ({ ...v, page: 1 }))}>
-            Đầu
-          </button>
-          <button type="button" className="ghost" disabled={!page || page.page <= 1} onClick={() => setView((v) => ({ ...v, page: v.page - 1 }))}>
-            Trước
-          </button>
-          <span className="small">
-            Trang {page?.page ?? 1} / {page?.pages ?? 1}
-          </span>
-          <button type="button" className="ghost" disabled={!page || page.page >= page.pages} onClick={() => setView((v) => ({ ...v, page: v.page + 1 }))}>
-            Sau
-          </button>
-          <button type="button" className="ghost" disabled={!page || page.page >= page.pages} onClick={() => setView((v) => ({ ...v, page: page?.pages ?? 1 }))}>
-            Cuối
-          </button>
-        </span>
-      </nav>
+      <Pager
+        page={Math.min(view.page, pages)}
+        pages={pages}
+        pageSize={view.pageSize}
+        total={total}
+        unit="task"
+        onPage={(n) => setView((v) => ({ ...v, page: n }))}
+        onPageSize={(n) => setView((v) => ({ ...v, pageSize: n, page: 1 }))}
+      />
 
       {importing && (
         <ImportDialog

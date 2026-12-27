@@ -23,8 +23,18 @@ function readAttachment(file: File, name: string) {
 
 const chatTitle = (c: Pick<Chat, "title" | "id">) => c.title || `Phiên #${c.id}`;
 
+/** Số phiên thanh bên tải lúc đầu, và số phiên thêm vào mỗi lần bấm "Hiện thêm". */
+const CHAT_STEP = 30;
+
 export default function ChatPage({ id }: { id: number | null }) {
-  const chats = usePoll(api.chats, 5000);
+  // Thanh bên chỉ tải các phiên vừa hoạt động nhất; phiên cũ hơn hiện ra khi bấm "Hiện thêm".
+  const [shown, setShown] = useState(CHAT_STEP);
+  const chats = usePoll(() => api.chats(shown), 5000, [shown]);
+  // Giữ danh sách vừa xem trong lúc tải thêm, để thanh bên không nháy về trống.
+  const lastChats = useRef<{ chats: Chat[]; total: number } | null>(null);
+  if (chats.data) lastChats.current = chats.data;
+  const list = chats.data ?? lastChats.current;
+  const rest = list ? list.total - list.chats.length : 0;
   const providers = usePoll(api.providers, 30000);
   const projects = usePoll(api.projects, 30000);
   const mcpServers = usePoll(api.mcpServers, 30000);
@@ -38,7 +48,7 @@ export default function ChatPage({ id }: { id: number | null }) {
         </a>
         <ErrorText>{chats.error}</ErrorText>
         <ul className="chat-sessions">
-          {chats.data?.map((c) => (
+          {list?.chats.map((c) => (
             <li key={c.id}>
               <a href={`#/chat/${c.id}`} aria-current={c.id === id ? "page" : undefined}>
                 <span className="chat-session-title">
@@ -53,7 +63,15 @@ export default function ChatPage({ id }: { id: number | null }) {
               </a>
             </li>
           ))}
-          {chats.data?.length === 0 && <li className="muted small chat-empty">Chưa có phiên nào.</li>}
+          {list?.chats.length === 0 && <li className="muted small chat-empty">Chưa có phiên nào.</li>}
+          {rest > 0 && (
+            <li className="chat-more">
+              <button type="button" className="ghost" onClick={() => setShown(list!.chats.length + CHAT_STEP)}>
+                Hiện thêm {Math.min(CHAT_STEP, rest)} phiên
+              </button>
+              <span className="muted small">còn {num(rest)} phiên cũ hơn</span>
+            </li>
+          )}
         </ul>
       </aside>
       {id === null ? (
@@ -447,16 +465,18 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
               Ngữ cảnh {full > 0 ? `${full}%` : `${num(chat.contextTokens)} token`}
             </span>
           )}
-          <button
-            type="button"
-            className="ghost"
-            onClick={() => void compact()}
-            disabled={running || action.busy || gone || !chat.hasSession}
-            title="Nhờ agent tóm tắt phần trò chuyện cũ để phiên còn chỗ đi tiếp. Tin nhắn trên trang vẫn giữ nguyên. Tốn một lần gọi model."
-          >
-            Tóm gọn
-          </button>
-          <ConfirmButton className="ghost" label="Xóa phiên" confirmLabel="Xóa hẳn phiên này" onConfirm={() => void remove()} disabled={running} />
+          <div className="chat-actions">
+            <button
+              type="button"
+              className="ghost"
+              onClick={() => void compact()}
+              disabled={running || action.busy || gone || !chat.hasSession}
+              title="Nhờ agent tóm tắt phần trò chuyện cũ để phiên còn chỗ đi tiếp. Tin nhắn trên trang vẫn giữ nguyên. Tốn một lần gọi model."
+            >
+              Tóm gọn
+            </button>
+            <ConfirmButton className="ghost" label="Xóa phiên" confirmLabel="Xóa hẳn phiên này" onConfirm={() => void remove()} disabled={running} />
+          </div>
         </div>
       </header>
 

@@ -167,9 +167,23 @@ func (s *server) chatMessageView(ctx context.Context, m store.ChatMessage) (chat
 	return v, nil
 }
 
+// listChats trả về các phiên chat, phiên vừa có hoạt động đứng trước, kèm tổng số phiên. Có limit thì chỉ trả chừng
+// đó phiên đầu, để thanh bên của trang Chat không phải tải hết khi đã có nhiều phiên.
 func (s *server) listChats(r *http.Request) (any, error) {
-	chats, err := s.store.ListChats(r.Context())
-	return map[string]any{"chats": chats}, err
+	limit := 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 {
+			return nil, badRequest("limit phải là số từ 1 trở lên.")
+		}
+		limit = n
+	}
+	total, err := s.store.CountChats(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	chats, err := s.store.ListChats(r.Context(), limit)
+	return map[string]any{"chats": chats, "total": total}, err
 }
 
 // chatModel kiểm model cho phiên: để trống thì lấy model đầu của provider; provider có danh sách model thì model phải

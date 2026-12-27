@@ -519,6 +519,16 @@ export interface Activity {
   createdAt: string;
 }
 
+/** Một trang nhật ký, mới nhất trước. */
+export interface ActivityPage {
+  activity: Activity[];
+  /** Tổng số dòng nhật ký, ở mọi trang. */
+  total: number;
+  page: number;
+  pageSize: number;
+  pages: number;
+}
+
 /** Một dòng task của file Excel đang nhập: phần đã hiểu được và các lỗi của dòng. */
 export interface ImportRow {
   /** Số dòng trong Excel. */
@@ -649,7 +659,8 @@ export const api = {
   importTemplateUrl: "/api/tasks/import-template",
   /** Nhập task từ file Excel; data là nội dung file dạng base64. dryRun là chỉ kiểm tra để xem trước, chưa tạo task. */
   importTasks: (file: { name: string; data: string }, dryRun: boolean) => request<ImportResult>("POST", "/api/tasks/import", { ...file, dryRun }),
-  chats: () => get<{ chats: Chat[] }>("/api/chats").then((d) => d.chats),
+  /** limit phiên vừa hoạt động nhất, kèm tổng số phiên đang có. */
+  chats: (limit: number) => get<{ chats: Chat[]; total: number }>(`/api/chats?limit=${limit}`),
   createChat: (input: { providerId: number; model: string; projectId: number; mcpIds: number[] }) => request<Chat>("POST", "/api/chats", input),
   /** Phiên và các tin nhắn có id lớn hơn after. */
   chat: (id: number, after = 0) => get<{ chat: Chat; messages: ChatMessage[] }>(`/api/chats/${id}?after=${after}`),
@@ -730,7 +741,7 @@ export const api = {
   report: (period: ReportPeriod, date: string, project: number) => get<Report>(`/api/reports?${reportQuery(period, date, project)}`),
   /** Địa chỉ tải báo cáo của kỳ dưới dạng file Excel, mỗi phần một sheet. */
   exportReportUrl: (period: ReportPeriod, date: string, project: number) => `/api/reports/export?${reportQuery(period, date, project)}`,
-  activity: () => get<{ activity: Activity[] }>("/api/activity").then((d) => d.activity),
+  activity: (page: number, pageSize: number) => get<ActivityPage>(`/api/activity?page=${page}&pageSize=${pageSize}`),
   telegram: () => get<Telegram>("/api/telegram"),
   /** Token rỗng là giữ token đang lưu. */
   saveTelegram: (input: { token: string; enabled: boolean; details: boolean }) => request<Telegram>("PUT", "/api/telegram", input),

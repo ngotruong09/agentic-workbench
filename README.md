@@ -164,7 +164,7 @@ Thêm sau `.\workbench.exe` hoặc `.\run.ps1`, hoặc đặt bằng biến môi
 | **Lịch** | Tạo task định kỳ theo biểu thức cron |
 | **Mức dùng** | Token theo ngày, theo model, theo task và phiên chat |
 | **Báo cáo** | Kết quả theo tuần, tháng hoặc năm, so với kỳ trước: task tạo mới và task xong, lần chạy của agent, token và chi phí, task quá hạn, sự cố; xuất ra Excel |
-| **Nhật ký** | 300 sự kiện gần nhất |
+| **Nhật ký** | Mọi sự kiện, mới nhất trước, có phân trang |
 | **Cài đặt** | Project, provider, MCP server, trần token, ngưỡng cảnh báo agent kẹt, quyền của agent, bot Telegram, thư mục log |
 
 ## Bắt đầu dùng
@@ -717,6 +717,7 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 Workbench ghi lại chi tiết những gì nó làm vào file chữ, để khi có lỗi thì bạn, hoặc một agent, lần lại được chuyện gì đã xảy ra.
 
 - **Nơi lưu.** Thư mục `logs\` cạnh file database (mặc định `data\logs\`), mỗi ngày một file `workbench-NĂM-THÁNG-NGÀY.log`. File quá 14 ngày tự bị xóa. **Cài đặt** có nút **Mở thư mục log**.
+- **Ghi bất đồng bộ.** Log dùng `log/slog` của Go; việc che bí mật và ghi file do một goroutine nền làm, nên không giữ chân agent hay API. Khi log dồn quá 8192 dòng chờ ghi, dòng mới bị bỏ và log có một dòng `WARN  [log] thiếu N dòng log`. Tắt workbench bình thường thì mọi dòng đều được ghi nốt; bị tắt ngang (crash, End task) thì các dòng cuối đang chờ có thể mất.
 - **Ghi những gì.** Workbench bật và tắt; mỗi lần chạy của task (bắt đầu, từng sự kiện của agent, kết thúc, thời gian, token, lỗi); từng bước của cụm agent; lịch tới giờ; lượt trả lời trong Chat; tin bot Telegram gửi đi và lệnh nhận về; từng lời gọi qua cổng MCP (ai gọi, tool nào, được hay lỗi); request thay đổi dữ liệu tới API; mọi dòng của Nhật ký; và lỗi nội bộ.
 - **Không ghi.** API key, token của bot, biến và header của MCP server được che thành `***` trước khi ghi. Nội dung file đính kèm, nội dung tin nhắn Telegram bạn gửi và tham số của lời gọi MCP không được ghi.
 - **Có trong log.** Đường dẫn trên máy, nội dung giao việc, lệnh agent chạy và phần đầu kết quả của lệnh. Hãy xem qua trước khi gửi file log cho người khác.
@@ -782,7 +783,7 @@ Test không gọi model thật:
 | `internal/mantis` | MCP server cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi |
 | `internal/redmine` | MCP server cho Redmine: gọi REST API của Redmine, tool xem và tool ghi |
 | `cmd/mantis-mcp`, `cmd/redmine-mcp` | Chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe` |
-| `internal/applog` | Log chi tiết ra file: mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
+| `internal/applog` | Log chi tiết ra file (`log/slog`, ghi bất đồng bộ): mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
 | `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
@@ -806,7 +807,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`) |
 | GET | `/reports?period=week&date=2026-12-27&project=1` | Báo cáo của một kỳ. `period` là `week` (mặc định), `month` hoặc `year`; `date` là một ngày bất kỳ trong kỳ, bỏ trống là kỳ đang diễn ra; `project` bỏ trống là mọi project. Trả `period`, `summary`, `previous` (kỳ liền trước), `buckets`, `projects`, `assignees`, `models`, `doneTasks`, `overdueTasks`, `problems` |
 | GET | `/reports/export` | Cùng tham số, trả file `.xlsx` của báo cáo |
-| GET | `/activity` | 300 sự kiện gần nhất |
+| GET | `/activity?page=1&pageSize=50` | Một trang nhật ký, mới nhất trước. `pageSize` từ 1 đến 200. Trả `{"activity", "total", "page", "pageSize", "pages"}` |
 | GET | `/logs` | Log chi tiết: `?date=YYYY-MM-DD&level=info&q=từ khóa&task=12&limit=200`, mọi tham số đều không bắt buộc. Trả `{"dir", "day", "lines", "matched", "days"}` |
 | POST | `/logs/open` | Mở thư mục log trên máy |
 
@@ -870,7 +871,7 @@ Các trường của `POST /tasks`:
 
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET, POST | `/chats` | POST `{"title", "providerId", "model", "projectId", "mcpIds"}`; `title`, `projectId` và `mcpIds` bỏ trống được. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
+| GET, POST | `/chats` | GET trả `{"chats", "total"}`, phiên vừa hoạt động đứng trước; thêm `?limit=30` thì chỉ trả chừng đó phiên đầu, `total` vẫn là tổng số phiên. POST `{"title", "providerId", "model", "projectId", "mcpIds"}`; `title`, `projectId` và `mcpIds` bỏ trống được. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
 | GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `chat` có `contextTokens`, `contextLimit` (mức đầy ngữ cảnh, 0 là chưa biết) và `hasSession`. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`, `compact` (ngữ cảnh vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt). Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
 | PATCH | `/chats/{id}` | `{"title", "model", "mcpIds"}`; trường không gửi thì giữ nguyên. `mcpIds` thay cả danh sách và có hiệu lực từ tin nhắn sau |
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |

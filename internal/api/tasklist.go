@@ -271,32 +271,41 @@ func (s *server) filteredTasks(r *http.Request) ([]store.Task, error) {
 	return f.apply(tasks), nil
 }
 
+// pageParams đọc page và pageSize của một danh sách có phân trang; thiếu thì là trang 1 với cỡ trang mặc định.
+func pageParams(q url.Values) (page, size int, err error) {
+	page, size = 1, defaultPageSize
+	if v := q.Get("pageSize"); v != "" {
+		if size, err = strconv.Atoi(v); err != nil || size < 1 || size > maxPageSize {
+			return 0, 0, badRequest("pageSize phải từ 1 đến " + strconv.Itoa(maxPageSize) + ".")
+		}
+	}
+	if v := q.Get("page"); v != "" {
+		if page, err = strconv.Atoi(v); err != nil || page < 1 {
+			return 0, 0, badRequest("page phải là số từ 1 trở lên.")
+		}
+	}
+	return page, size, nil
+}
+
+// pageOf trả về số trang của total dòng và trang thật sự được xem: danh sách vừa ngắn lại làm trang đang xem không còn
+// thì về trang cuối.
+func pageOf(total, page, size int) (shown, pages int) {
+	pages = max(1, (total+size-1)/size)
+	return min(page, pages), pages
+}
+
 // searchTasks trả về một trang của danh sách task đã lọc và sắp xếp, kèm tổng số task khớp.
 func (s *server) searchTasks(r *http.Request) (any, error) {
-	q := r.URL.Query()
-	size := defaultPageSize
-	if v := q.Get("pageSize"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 || n > maxPageSize {
-			return nil, badRequest("pageSize phải từ 1 đến " + strconv.Itoa(maxPageSize) + ".")
-		}
-		size = n
-	}
-	page := 1
-	if v := q.Get("page"); v != "" {
-		n, err := strconv.Atoi(v)
-		if err != nil || n < 1 {
-			return nil, badRequest("page phải là số từ 1 trở lên.")
-		}
-		page = n
+	page, size, err := pageParams(r.URL.Query())
+	if err != nil {
+		return nil, err
 	}
 	tasks, err := s.filteredTasks(r)
 	if err != nil {
 		return nil, err
 	}
 	total := len(tasks)
-	pages := max(1, (total+size-1)/size)
-	page = min(page, pages) // bộ lọc vừa thu hẹp làm trang đang xem không còn: về trang cuối
+	page, pages := pageOf(total, page, size)
 	tasks = tasks[(page-1)*size : min(page*size, total)]
 	views := make([]taskView, 0, len(tasks))
 	for _, t := range tasks {

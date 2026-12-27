@@ -2689,6 +2689,16 @@ button.link:hover:not(:disabled) {
   padding: 8px 10px;
 }
 
+/* Cuối danh sách phiên: nút tải thêm các phiên cũ hơn. */
+.chat-more {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 8px 10px 4px;
+  text-align: center;
+}
+
 .chat-main {
   padding: 16px 18px;
   gap: 12px;
@@ -2764,8 +2774,12 @@ button.link:hover:not(:disabled) {
   padding-bottom: 4px;
 }
 
-.chat-meta > button,
-.chat-meta > .confirm {
+/* Hai nút của phiên đi thành một cụm sát mép phải. */
+.chat-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
   margin-left: auto;
 }
 
