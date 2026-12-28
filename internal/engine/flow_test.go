@@ -389,6 +389,50 @@ func TestTaskSkillsAndMCPReachClaudeCode(t *testing.T) {
 	if strings.Contains(joined, "bí mật") {
 		t.Fatal("giá trị bí mật của MCP server không được ghi vào log")
 	}
+	if req.MCPServers[0].Tools != nil || req.MCPServers[0].Hidden != nil {
+		t.Fatalf("task không chọn riêng tool thì dùng mọi tool: %+v", req.MCPServers[0])
+	}
+}
+
+// Task chọn riêng vài tool của một MCP server: phiên Claude Code chỉ được cấp các tool đó, và các tool còn lại mà
+// workbench biết tên bị giấu khỏi phiên.
+func TestTaskUsesOnlyChosenMCPTools(t *testing.T) {
+	f := setup(t)
+	k8s, _ := f.st.CreateMCPServer(f.ctx, store.MCPServer{Name: "k8s", Kind: store.MCPStdio, Command: "npx"})
+	if _, err := f.st.SetMCPTools(f.ctx, k8s.ID, []store.MCPTool{{Name: "pods_list"}, {Name: "pods_delete"}, {Name: "logs_get"}}); err != nil {
+		t.Fatal(err)
+	}
+	jira, _ := f.st.CreateMCPServer(f.ctx, store.MCPServer{Name: "jira", Kind: store.MCPHTTP, URL: "https://j/mcp"}) // chưa hỏi danh sách tool
+	web, _ := f.st.CreateMCPServer(f.ctx, store.MCPServer{Name: "web", Kind: store.MCPHTTP, URL: "https://x/mcp"})
+	f.fake.fn = writes("a.txt", "x\n", 10)
+	task := f.create(store.TaskFields{
+		Title: "Xem pod", Prompt: "đề bài", Assignee: store.AssigneeAgent, MCP: store.IDList([]int64{k8s.ID, jira.ID, web.ID}),
+		MCPTools: store.ToolPick{k8s.ID: {"pods_list", "da_bi_go"}, jira.ID: {"issue_get"}}.String(),
+	})
+	f.runToReview(task.ID)
+
+	req := f.fake.request(0)
+	if len(req.MCPServers) != 3 {
+		t.Fatalf("MCP server của lần chạy: %+v", req.MCPServers)
+	}
+	if s := req.MCPServers[0]; s.Name != "k8s" || !slices.Equal(s.Tools, []string{"da_bi_go", "pods_list"}) || !slices.Equal(s.Hidden, []string{"pods_delete", "logs_get"}) {
+		t.Fatalf("k8s: %+v", s)
+	}
+	if s := req.MCPServers[1]; s.Name != "jira" || !slices.Equal(s.Tools, []string{"issue_get"}) || len(s.Hidden) != 0 {
+		t.Fatalf("jira: %+v", s)
+	}
+	if s := req.MCPServers[2]; s.Name != "web" || s.Tools != nil || s.Hidden != nil {
+		t.Fatalf("web: %+v", s)
+	}
+	events, _ := f.st.ListRunEvents(f.ctx, mustRun(f, task.ID).ID, 0, 100)
+	var log []string
+	for _, ev := range events {
+		log = append(log, ev.Content)
+	}
+	joined := strings.Join(log, "\n")
+	if !strings.Contains(joined, "MCP server được cấp cho lần chạy: k8s (2/3 tool), jira (1 tool được chọn; chưa có danh sách tool của server nên các tool khác chưa được giấu khỏi agent), web.") {
+		t.Fatalf("log lần chạy:\n%s", joined)
+	}
 }
 
 func mustRun(f *fixture, taskID int64) store.Run {

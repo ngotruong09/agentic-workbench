@@ -316,22 +316,25 @@ func (s *server) listTasks(r *http.Request) (any, error) {
 
 // taskReq là body của request tạo và sửa task. Trường bỏ trống (null) nghĩa là giữ giá trị hiện có.
 type taskReq struct {
-	Title      *string   `json:"title"`
-	Prompt     *string   `json:"prompt"`
-	Assignee   *string   `json:"assignee"`
-	Priority   *string   `json:"priority"`
-	DueDate    *string   `json:"dueDate"`
-	ProjectID  *int64    `json:"projectId"`
-	ProviderID *int64    `json:"providerId"`
-	CrewID     *int64    `json:"crewId"`
-	Model      *string   `json:"model"`
-	StartAt    *string   `json:"startAt"` // giờ bắt đầu dạng RFC 3339; chuỗi rỗng = bỏ giờ bắt đầu
-	AutoAccept *bool     `json:"autoAccept"`
-	PlanFirst  *bool     `json:"planFirst"`
-	MCPIDs     *[]int64  `json:"mcpIds"`
-	Skills     *[]string `json:"skills"`
-	SkillsMust *bool     `json:"skillsRequired"`
-	DependsOn  *[]int64  `json:"dependsOn"` // các task phải xong trước
+	Title      *string  `json:"title"`
+	Prompt     *string  `json:"prompt"`
+	Assignee   *string  `json:"assignee"`
+	Priority   *string  `json:"priority"`
+	DueDate    *string  `json:"dueDate"`
+	ProjectID  *int64   `json:"projectId"`
+	ProviderID *int64   `json:"providerId"`
+	CrewID     *int64   `json:"crewId"`
+	Model      *string  `json:"model"`
+	StartAt    *string  `json:"startAt"` // giờ bắt đầu dạng RFC 3339; chuỗi rỗng = bỏ giờ bắt đầu
+	AutoAccept *bool    `json:"autoAccept"`
+	PlanFirst  *bool    `json:"planFirst"`
+	MCPIDs     *[]int64 `json:"mcpIds"`
+	// MCPTools: tool được chọn của từng MCP server trong mcpIds, dạng {"<id server>": ["tên tool", …]}. Server không
+	// có ở đây thì agent dùng mọi tool của nó.
+	MCPTools   *store.ToolPick `json:"mcpTools"`
+	Skills     *[]string       `json:"skills"`
+	SkillsMust *bool           `json:"skillsRequired"`
+	DependsOn  *[]int64        `json:"dependsOn"` // các task phải xong trước
 	// Status: khi tạo là phase ban đầu (todo, doing, review, done; với task giao cho agent, doing nghĩa là chạy ngay);
 	// khi sửa là chuyển trạng thái task bạn tự làm.
 	Status *string `json:"status"`
@@ -359,6 +362,9 @@ func (q taskReq) apply(f *store.TaskFields) error {
 	setBool(&f.SkillsMust, q.SkillsMust)
 	if q.MCPIDs != nil {
 		f.MCP = store.IDList(*q.MCPIDs)
+	}
+	if q.MCPTools != nil {
+		f.MCPTools = q.MCPTools.String()
 	}
 	if q.Skills != nil {
 		f.Skills = store.NameList(*q.Skills)
@@ -422,7 +428,7 @@ func (s *server) cleanTask(ctx context.Context, f *store.TaskFields) error {
 	}
 	if !store.Automated(f.Assignee) {
 		f.ProviderID, f.CrewID, f.Model = 0, 0, ""
-		f.AutoAccept, f.PlanFirst, f.MCP, f.Skills, f.SkillsMust = false, false, "", "", false
+		f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust = false, false, "", "", "", false
 		return nil
 	}
 	// MCP server hoặc skill đã bị xóa thì bỏ khỏi task, để việc sửa các trường khác không bị chặn.
@@ -438,7 +444,11 @@ func (s *server) cleanTask(ctx context.Context, f *store.TaskFields) error {
 			names = append(names, name)
 		}
 	}
-	f.MCP, f.Skills = store.IDList(mcp), store.NameList(names)
+	mcp, tools, err := pickTools(mcp, store.ParseToolPick(f.MCPTools))
+	if err != nil {
+		return err
+	}
+	f.MCP, f.MCPTools, f.Skills = store.IDList(mcp), tools.String(), store.NameList(names)
 	if f.Skills == "" {
 		f.SkillsMust = false
 	}
@@ -462,7 +472,7 @@ func (s *server) cleanTask(ctx context.Context, f *store.TaskFields) error {
 		f.Model = provider.Models[0]
 	}
 	if provider.Kind != store.KindClaudeCLI {
-		f.MCP = "" // MCP server là tính năng của Claude Code
+		f.MCP, f.MCPTools = "", "" // MCP server là tính năng của Claude Code
 	}
 	return nil
 }

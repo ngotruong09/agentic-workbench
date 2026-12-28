@@ -269,7 +269,7 @@ func (e *Engine) skillNote(t store.Task, claude bool) string {
 
 // mcpServers đổi các MCP server mà task chọn thành cấu hình nạp vào phiên Claude Code. Server đã bị xóa thì bỏ qua và
 // ghi vào log của lần chạy.
-func (e *Engine) mcpServers(ctx context.Context, ids []int64, sink runner.Sink) []runner.MCPServer {
+func (e *Engine) mcpServers(ctx context.Context, ids []int64, pick store.ToolPick, sink runner.Sink) []runner.MCPServer {
 	var out []runner.MCPServer
 	var names []string
 	for _, id := range ids {
@@ -278,8 +278,9 @@ func (e *Engine) mcpServers(ctx context.Context, ids []int64, sink runner.Sink) 
 			sink.Event(runner.EventSystem, fmt.Sprintf("MCP server #%d mà task chọn không còn nữa, bỏ qua.", id))
 			continue
 		}
-		out = append(out, mcpConfig(m))
-		names = append(names, m.Name)
+		server, label := mcpConfig(m, pick)
+		out = append(out, server)
+		names = append(names, label)
 	}
 	if len(names) > 0 {
 		sink.Event(runner.EventSystem, "MCP server được cấp cho lần chạy: "+strings.Join(names, ", ")+".")
@@ -287,8 +288,34 @@ func (e *Engine) mcpServers(ctx context.Context, ids []int64, sink runner.Sink) 
 	return out
 }
 
-// mcpConfig đổi một MCP server đã khai báo thành cấu hình nạp vào phiên Claude Code.
-func mcpConfig(m store.MCPServer) runner.MCPServer {
+// mcpConfig đổi một MCP server đã khai báo thành cấu hình nạp vào phiên Claude Code, theo phần chọn tool pick: server
+// có trong pick thì agent chỉ được dùng các tool đã chọn, và các tool còn lại mà workbench biết tên (từ lần hỏi danh
+// sách tool gần nhất) bị giấu khỏi phiên. label là tên server kèm số tool được dùng, để ghi vào nhật ký.
+func mcpConfig(m store.MCPServer, pick store.ToolPick) (server runner.MCPServer, label string) {
+	server = mcpServer(m)
+	chosen, ok := pick[m.ID]
+	if !ok {
+		return server, m.Name
+	}
+	server.Tools = append([]string{}, chosen...)
+	for _, t := range m.Tools {
+		if !slices.Contains(chosen, t.Name) {
+			server.Hidden = append(server.Hidden, t.Name)
+		}
+	}
+	switch {
+	case len(m.Tools) == 0:
+		// Chưa hỏi danh sách tool (hoặc server vừa được sửa): vẫn chỉ các tool đã chọn gọi được, nhưng không biết tên
+		// các tool còn lại để giấu.
+		label = fmt.Sprintf("%s (%d tool được chọn; chưa có danh sách tool của server nên các tool khác chưa được giấu khỏi agent)", m.Name, len(chosen))
+	default:
+		label = fmt.Sprintf("%s (%d/%d tool)", m.Name, len(chosen), max(len(m.Tools), len(chosen)))
+	}
+	return server, label
+}
+
+// mcpServer viết cách nối tới một MCP server đã khai báo theo dạng cấu hình MCP của Claude Code.
+func mcpServer(m store.MCPServer) runner.MCPServer {
 	for _, value := range m.Vars {
 		applog.Secret(value) // biến của MCP server thường là token: không để lọt vào file log
 	}

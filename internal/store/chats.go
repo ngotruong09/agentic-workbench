@@ -42,8 +42,10 @@ type Chat struct {
 	// MCPIDs là các MCP server bạn chọn cho phiên, dùng bên cạnh tool của chính workbench. Id của server đã bị xóa có
 	// thể còn nằm lại; lượt trả lời bỏ qua chúng.
 	MCPIDs []int64 `json:"mcpIds"`
-	Status string  `json:"status"`
-	Error  string  `json:"error"`
+	// MCPTools là tool được chọn của từng MCP server trong MCPIDs; server không có ở đây thì phiên dùng mọi tool của nó.
+	MCPTools ToolPick `json:"mcpTools"`
+	Status   string   `json:"status"`
+	Error    string   `json:"error"`
 	// Mức dùng cộng dồn của mọi lượt trả lời trong phiên.
 	Tokens int64   `json:"tokens"`
 	Cost   float64 `json:"cost"`
@@ -66,7 +68,7 @@ type ChatMessage struct {
 }
 
 const chatSelect = `SELECT c.id, c.title, c.provider_id, COALESCE(p.name, c.provider_name), COALESCE(p.kind, ''), c.model,
-	c.project_id, COALESCE(j.name, c.project_name), c.workbench_mcp, c.mcp_ids, c.status, c.error,
+	c.project_id, COALESCE(j.name, c.project_name), c.workbench_mcp, c.mcp_ids, c.mcp_tools, c.status, c.error,
 	(SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE chat_id = c.id),
 	(SELECT COALESCE(SUM(cost), 0) FROM chat_turns WHERE chat_id = c.id),
 	c.context_tokens, c.context_limit, c.session_id <> '' OR c.session_data <> '',
@@ -77,20 +79,20 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 	var c Chat
 	var providerID, projectID sql.NullInt64
 	var created, updated int64
-	var mcp string
+	var mcp, mcpTools string
 	err := row.Scan(&c.ID, &c.Title, &providerID, &c.ProviderName, &c.ProviderKind, &c.Model, &projectID, &c.ProjectName,
-		&c.WorkbenchMCP, &mcp, &c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
+		&c.WorkbenchMCP, &mcp, &mcpTools, &c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Chat{}, ErrNotFound
 	}
-	c.ProviderID, c.ProjectID, c.MCPIDs = optID(providerID), optID(projectID), ParseIDs(mcp)
+	c.ProviderID, c.ProjectID, c.MCPIDs, c.MCPTools = optID(providerID), optID(projectID), ParseIDs(mcp), ParseToolPick(mcpTools)
 	c.CreatedAt, c.UpdatedAt = fromMs(created), fromMs(updated)
 	return c, err
 }
 
 // CreateChat tạo phiên chat với provider và project (nil = không có) đã được kiểm tra là tồn tại. workbench: phiên
-// được dùng tool của chính workbench; mcpIDs là các MCP server bạn chọn thêm cho phiên.
-func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project, workbench bool, mcpIDs []int64) (Chat, error) {
+// được dùng tool của chính workbench; mcpIDs là các MCP server bạn chọn thêm cho phiên, tools là tool được chọn của chúng.
+func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project, workbench bool, mcpIDs []int64, tools ToolPick) (Chat, error) {
 	now := nowMs()
 	var projectID int64
 	projectName := ""
@@ -98,9 +100,9 @@ func (s *Store) CreateChat(ctx context.Context, title string, provider Provider,
 		projectID, projectName = project.ID, project.Name
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, workbench_mcp, mcp_ids, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		title, provider.ID, provider.Name, model, nullID(projectID), projectName, workbench, IDList(mcpIDs), now, now)
+		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, workbench_mcp, mcp_ids, mcp_tools, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		title, provider.ID, provider.Name, model, nullID(projectID), projectName, workbench, IDList(mcpIDs), tools.String(), now, now)
 	if err != nil {
 		return Chat{}, err
 	}
@@ -156,9 +158,9 @@ func (s *Store) UpdateChat(ctx context.Context, id int64, title, model string) e
 	return nil
 }
 
-// SetChatMCP đổi các MCP server của phiên; lượt trả lời sau dùng danh sách mới.
-func (s *Store) SetChatMCP(ctx context.Context, id int64, mcpIDs []int64) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE chats SET mcp_ids = ? WHERE id = ?`, IDList(mcpIDs), id)
+// SetChatMCP đổi các MCP server của phiên và tool được chọn của chúng; lượt trả lời sau dùng danh sách mới.
+func (s *Store) SetChatMCP(ctx context.Context, id int64, mcpIDs []int64, tools ToolPick) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE chats SET mcp_ids = ?, mcp_tools = ? WHERE id = ?`, IDList(mcpIDs), tools.String(), id)
 	if err != nil {
 		return err
 	}

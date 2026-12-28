@@ -59,6 +59,7 @@ Các trường của `POST /tasks`:
 | `dependsOn` | Id các task phải xong trước |
 | `planFirst`, `autoAccept` | Duyệt plan trước; tự nhận kết quả |
 | `mcpIds`, `skills`, `skillsRequired` | Id MCP server; tên skill; bắt buộc dùng skill |
+| `mcpTools` | Tool được chọn của từng server trong `mcpIds`: `{"<id server>": ["tên tool", …]}`. Server không có ở đây thì agent dùng mọi tool của nó; server có danh sách rỗng thì bị bỏ khỏi `mcpIds`. Gửi `{}` để mọi server trở về dùng mọi tool |
 | `status` | Phase ban đầu: `todo`, `doing`, `review`, `done`. Task của agent chỉ nhận `todo`, hoặc `doing` để chạy ngay |
 | `run` | `true`: đưa vào hàng chờ ngay |
 
@@ -82,8 +83,9 @@ Các trường của `POST /tasks`:
 | GET, POST | `/skills` | POST `{"name", "description", "body"}` |
 | GET, PUT, DELETE | `/skills/{name}` | PUT `{"description", "body"}`; các file đi kèm được giữ nguyên |
 | GET, POST | `/skill-imports` | GET: skill có thể nhập từ Claude Code. POST `{"names"}` để nhập |
-| GET, POST | `/mcp-servers` | POST `{"name", "kind", "command", "args", "url", "vars"}`. `kind`: `stdio` (dùng `command`, `args`), `http` hoặc `sse` (dùng `url`); `vars`: biến môi trường hoặc header. GET chỉ trả tên biến (`varKeys`) |
-| PUT, DELETE | `/mcp-servers/{id}` | PUT: biến có giá trị rỗng thì giữ giá trị cũ, biến không gửi thì bị xóa |
+| GET, POST | `/mcp-servers` | POST `{"name", "kind", "command", "args", "url", "vars"}`. `kind`: `stdio` (dùng `command`, `args`), `http` hoặc `sse` (dùng `url`); `vars`: biến môi trường hoặc header. GET chỉ trả tên biến (`varKeys`), kèm `tools` (mảng `{"name", "description"}` của lần hỏi gần nhất) và `toolsAt` (`null` nếu chưa hỏi) |
+| PUT, DELETE | `/mcp-servers/{id}` | PUT: biến có giá trị rỗng thì giữ giá trị cũ, biến không gửi thì bị xóa. Đổi `kind`, `command`, `args` hoặc `url` thì `tools` bị bỏ |
+| POST | `/mcp-servers/{id}/tools` | Workbench nối tới server (với stdio là chạy lệnh của server), hỏi danh sách tool, lưu lại rồi trả về server. Chờ tối đa 60 giây. 400 kèm lý do nếu server không chạy được, từ chối, hoặc không trả lời |
 | GET, PUT, DELETE | `/telegram` | GET: trạng thái kết nối, không bao giờ có token. PUT `{"token", "enabled", "details", "starts", "digestAt"}` (`starts`: báo cả khi agent tự bắt đầu chạy; `digestAt`: giờ gửi tóm tắt cuối ngày dạng `HH:MM`, rỗng là tắt); token rỗng thì giữ token cũ, đổi token thì phải ghép đôi lại. DELETE: xóa token và ghép đôi |
 | POST | `/telegram/pair`, `/telegram/unpair`, `/telegram/test` | Tạo mã ghép đôi; bỏ ghép đôi; gửi một tin thử |
 
@@ -91,7 +93,7 @@ Các trường của `POST /tasks`:
 
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET, POST | `/chats` | GET trả `{"chats", "total"}`, phiên vừa hoạt động đứng trước; thêm `?limit=30` thì chỉ trả chừng đó phiên đầu, `total` vẫn là tổng số phiên. POST `{"title", "providerId", "model", "projectId", "workbenchMcp", "mcpIds"}`; `title`, `projectId`, `workbenchMcp` và `mcpIds` bỏ trống được. `workbenchMcp` (bỏ trống là `true`): phiên được dùng tool của chính workbench, trong các nhóm đang bật ở Cài đặt. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
+| GET, POST | `/chats` | GET trả `{"chats", "total"}`, phiên vừa hoạt động đứng trước; thêm `?limit=30` thì chỉ trả chừng đó phiên đầu, `total` vẫn là tổng số phiên. POST `{"title", "providerId", "model", "projectId", "workbenchMcp", "mcpIds"}`; `title`, `projectId`, `workbenchMcp` và `mcpIds` bỏ trống được. `workbenchMcp` (bỏ trống là `true`): phiên được dùng tool của chính workbench, trong các nhóm đang bật ở Cài đặt. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ. `mcpTools` (bỏ trống được) là tool được chọn của từng server, viết như ở task; PATCH `/chats/{id}` cũng nhận `mcpIds` và `mcpTools` |
 | GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `chat` có `contextTokens`, `contextLimit` (mức đầy ngữ cảnh, 0 là chưa biết) và `hasSession`. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`, `compact` (ngữ cảnh vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt). Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
 | PATCH | `/chats/{id}` | `{"title", "model", "workbenchMcp", "mcpIds"}`; trường không gửi thì giữ nguyên. `mcpIds` thay cả danh sách; `workbenchMcp` và `mcpIds` có hiệu lực từ tin nhắn sau |
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |

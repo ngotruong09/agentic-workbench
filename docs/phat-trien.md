@@ -39,6 +39,7 @@ Test không gọi model thật:
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
 | `internal/mcpkit` | Phần chung của các MCP server chạy riêng: giao thức MCP trên stdio, đọc file cấu hình và biến môi trường, `-init`, `-check`, `-write` |
+| `internal/mcpclient` | Nối tới một MCP server (stdio, HTTP, SSE) chỉ để hỏi danh sách tool của nó, cho phần chọn riêng tool của từng server |
 | `internal/mantis` | MCP server cho MantisBT: gọi REST API của Mantis, tool xem và tool ghi |
 | `internal/redmine` | MCP server cho Redmine: gọi REST API của Redmine, tool xem và tool ghi |
 | `cmd/mantis-mcp`, `cmd/redmine-mcp` | Chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe` |

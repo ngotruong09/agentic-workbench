@@ -68,10 +68,65 @@ func TestClaudeLoadsTaskMCPServersAndToolLists(t *testing.T) {
 		t.Fatalf("dòng lệnh thiếu %q:\n%s", want, res.Text)
 	}
 
+	if strings.Contains(res.Text, "--settings") {
+		t.Fatalf("không server nào chọn riêng tool thì không cần file cài đặt: %s", res.Text)
+	}
+
 	// Không có gì thêm thì dòng lệnh không đổi.
 	plain, _ := fake(t, "ok").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "p"}, &recSink{})
 	if strings.Contains(plain.Text, "--mcp-config") || strings.Contains(plain.Text, "--disallowedTools") || strings.Contains(plain.Text, "--allowedTools") {
 		t.Fatalf("mặc định: %s", plain.Text)
+	}
+}
+
+// Server được chọn riêng từng tool: tên tool không lên dòng lệnh (một server có thể có vài trăm tool) mà nằm trong một
+// file cài đặt tạm, tool được chọn ở phần cấp, tool còn lại ở phần cấm để Claude Code bỏ khỏi phiên.
+func TestClaudeGrantsOnlyChosenMCPTools(t *testing.T) {
+	res, err := fake(t, "ok").Run(context.Background(), Request{
+		Workdir: t.TempDir(), Prompt: "p", DeniedTools: []string{"WebSearch"},
+		MCPServers: []MCPServer{
+			{Name: "k8s", Config: map[string]any{"command": "npx"}, Tools: []string{"pods_list", "logs.get"}, Hidden: []string{"pods_delete", "nodes/top"}},
+			{Name: "web", Config: map[string]any{"type": "http", "url": "https://x/mcp"}},
+			{Name: "jira", Config: map[string]any{"type": "http", "url": "https://j/mcp"}, Tools: []string{"issue_get"}},
+		},
+	}, &recSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`--settings (\S+workbench-tools-\S+\.json) --mcp-config`).FindStringSubmatch(res.Text)
+	if m == nil {
+		t.Fatalf("thiếu file cài đặt tool: %s", res.Text)
+	}
+	if _, err := os.Stat(m[1]); !os.IsNotExist(err) {
+		t.Fatalf("file cài đặt tạm phải bị xóa sau phiên: %v", err)
+	}
+	// Server dùng mọi tool vẫn được cấp cả server; hai server kia không được cấp cả server.
+	if !strings.Contains(res.Text, "--allowedTools mcp__web --disallowedTools WebSearch") || strings.Contains(res.Text, "pods_") || strings.Contains(res.Text, "issue_get") {
+		t.Fatalf("dòng lệnh: %s", res.Text)
+	}
+
+	allow, deny := mcpToolRules([]MCPServer{
+		{Name: "k8s", Tools: []string{"pods_list", "logs.get"}, Hidden: []string{"pods_delete", "nodes/top"}},
+		{Name: "web", Hidden: []string{"bo-qua"}},
+		{Name: "jira", Tools: []string{}},
+	})
+	if !slices.Equal(allow, []string{"mcp__k8s__pods_list", "mcp__k8s__logs_get"}) || !slices.Equal(deny, []string{"mcp__k8s__pods_delete", "mcp__k8s__nodes_top"}) {
+		t.Fatalf("quy tắc: cấp %v, cấm %v", allow, deny)
+	}
+	path, remove, err := writeToolSettings(allow, deny)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(path)
+	var got struct {
+		Permissions struct{ Allow, Deny []string }
+	}
+	if err := json.Unmarshal(raw, &got); err != nil || !slices.Equal(got.Permissions.Allow, allow) || !slices.Equal(got.Permissions.Deny, deny) {
+		t.Fatalf("file cài đặt: %s", raw)
+	}
+	remove()
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("file cài đặt tạm chưa bị xóa")
 	}
 }
 

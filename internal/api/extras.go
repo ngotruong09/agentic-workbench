@@ -7,7 +7,10 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"unicode"
 
+	"workbench/internal/applog"
+	"workbench/internal/mcpclient"
 	"workbench/internal/runner"
 	"workbench/internal/skills"
 	"workbench/internal/store"
@@ -172,6 +175,89 @@ func (s *server) deleteMCP(r *http.Request) (any, error) {
 	}
 	s.note(r.Context(), "mcp.deleted", nil, fmt.Sprintf("Xóa MCP server %q.", m.Name))
 	return map[string]bool{"ok": true}, nil
+}
+
+// refreshMCPTools nối tới MCP server, hỏi nó có những tool nào và lưu lại danh sách, để bạn tick chọn tool cho từng
+// task hay phiên chat. Chỉ chạy khi bạn bấm: với server stdio, việc này chạy lệnh của server trên máy.
+func (s *server) refreshMCPTools(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	ctx := r.Context()
+	m, err := s.store.GetMCPServer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	for _, value := range m.Vars {
+		applog.Secret(value) // biến của MCP server thường là token: không để lọt vào file log
+	}
+	found, err := mcpclient.ListTools(ctx, mcpclient.Server{Kind: m.Kind, Command: m.Command, Args: m.Args, URL: m.URL, Vars: m.Vars})
+	if err != nil {
+		applog.Warnf("mcp", "không lấy được danh sách tool của MCP server %s: %v", m.Name, err)
+		return nil, badRequest("Chưa lấy được danh sách tool của " + m.Name + ": " + strings.TrimRight(err.Error(), ". ") + ".")
+	}
+	tools := make([]store.MCPTool, 0, len(found))
+	for _, t := range found {
+		if validToolName(t.Name) {
+			tools = append(tools, store.MCPTool{Name: t.Name, Description: t.Description})
+		}
+	}
+	if m, err = s.store.SetMCPTools(ctx, id, tools); err != nil {
+		return nil, err
+	}
+	s.note(ctx, "mcp.tools", nil, fmt.Sprintf("Lấy danh sách tool của MCP server %q: %d tool.", m.Name, len(tools)))
+	return m, nil
+}
+
+const (
+	maxToolName  = 200
+	maxToolsPick = 2000
+)
+
+// validToolName cho biết tên tool của MCP server có ghi được vào danh sách tool của Claude Code không: danh sách đó
+// ngăn các tên bằng dấu phẩy hoặc khoảng trắng.
+func validToolName(name string) bool {
+	if name == "" || len(name) > maxToolName {
+		return false
+	}
+	for _, r := range name {
+		if r == ',' || r == '(' || r == ')' || r == '"' || unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+// pickTools chuẩn hóa phần chọn tool của các MCP server ids: bỏ phần của server không được chọn, kiểm tra tên tool.
+// Server được chọn tool mà danh sách chọn lại trống thì không còn gì để dùng, nên bị bỏ khỏi ids.
+func pickTools(ids []int64, pick store.ToolPick) ([]int64, store.ToolPick, error) {
+	pick = pick.Tidy(ids)
+	var kept []int64
+	for _, id := range ids {
+		names, chosen := pick[id]
+		switch {
+		case chosen && len(names) == 0:
+			delete(pick, id)
+			continue
+		case len(names) > maxToolsPick:
+			return nil, nil, badRequest("Chọn quá nhiều tool cho một MCP server.")
+		}
+		for _, n := range names {
+			if !validToolName(n) {
+				return nil, nil, badRequest("Tên tool của MCP server không hợp lệ: " + truncateRunes(n, 60))
+			}
+		}
+		kept = append(kept, id)
+	}
+	return kept, pick, nil
+}
+
+func truncateRunes(s string, max int) string {
+	if r := []rune(s); len(r) > max {
+		return string(r[:max]) + "…"
+	}
+	return s
 }
 
 // ---------- Skill ----------

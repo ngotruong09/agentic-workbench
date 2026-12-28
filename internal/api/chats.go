@@ -209,8 +209,9 @@ func (s *server) createChat(r *http.Request) (any, error) {
 		Model      string `json:"model"`
 		ProjectID  int64  `json:"projectId"`
 		// WorkbenchMCP: phiên được dùng tool của chính workbench. Bỏ trống là có.
-		WorkbenchMCP *bool   `json:"workbenchMcp"`
-		MCPIDs       []int64 `json:"mcpIds"`
+		WorkbenchMCP *bool          `json:"workbenchMcp"`
+		MCPIDs       []int64        `json:"mcpIds"`
+		MCPTools     store.ToolPick `json:"mcpTools"` // tool được chọn của từng server trong mcpIds; không có = mọi tool
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -239,11 +240,11 @@ func (s *server) createChat(r *http.Request) (any, error) {
 		}
 		project = &p
 	}
-	mcp, err := s.chatMCP(ctx, provider.Kind, req.MCPIDs)
+	mcp, tools, err := s.chatMCP(ctx, provider.Kind, req.MCPIDs, req.MCPTools)
 	if err != nil {
 		return nil, err
 	}
-	chat, err := s.store.CreateChat(ctx, title, provider, model, project, req.WorkbenchMCP == nil || *req.WorkbenchMCP, mcp)
+	chat, err := s.store.CreateChat(ctx, title, provider, model, project, req.WorkbenchMCP == nil || *req.WorkbenchMCP, mcp, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -289,10 +290,11 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 		return nil, err
 	}
 	var req struct {
-		Title        *string  `json:"title"`
-		Model        *string  `json:"model"`
-		WorkbenchMCP *bool    `json:"workbenchMcp"`
-		MCPIDs       *[]int64 `json:"mcpIds"`
+		Title        *string         `json:"title"`
+		Model        *string         `json:"model"`
+		WorkbenchMCP *bool           `json:"workbenchMcp"`
+		MCPIDs       *[]int64        `json:"mcpIds"`
+		MCPTools     *store.ToolPick `json:"mcpTools"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -320,9 +322,17 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
-	var mcp []int64
-	if req.MCPIDs != nil {
-		if mcp, err = s.chatMCP(ctx, chat.ProviderKind, *req.MCPIDs); err != nil {
+	// Đổi server mà không gửi phần chọn tool thì giữ phần chọn tool đang có của các server còn lại, và ngược lại.
+	mcp, tools := chat.MCPIDs, chat.MCPTools
+	setMCP := req.MCPIDs != nil || req.MCPTools != nil
+	if setMCP {
+		if req.MCPIDs != nil {
+			mcp = *req.MCPIDs
+		}
+		if req.MCPTools != nil {
+			tools = *req.MCPTools
+		}
+		if mcp, tools, err = s.chatMCP(ctx, chat.ProviderKind, mcp, tools); err != nil {
 			return nil, err
 		}
 	}
@@ -334,30 +344,30 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
-	if req.MCPIDs != nil {
-		if err := s.store.SetChatMCP(ctx, id, mcp); err != nil {
+	if setMCP {
+		if err := s.store.SetChatMCP(ctx, id, mcp, tools); err != nil {
 			return nil, err
 		}
 	}
 	return s.store.GetChat(ctx, id)
 }
 
-// chatMCP kiểm tra các MCP server chọn cho một phiên chat chạy trên provider loại kind và trả về danh sách sẽ lưu.
-// Server đã bị xóa thì bỏ khỏi danh sách, như với task.
-func (s *server) chatMCP(ctx context.Context, kind string, ids []int64) ([]int64, error) {
+// chatMCP kiểm tra các MCP server chọn cho một phiên chat chạy trên provider loại kind, cùng phần chọn tool của
+// chúng, và trả về những gì sẽ lưu. Server đã bị xóa thì bỏ khỏi danh sách, như với task.
+func (s *server) chatMCP(ctx context.Context, kind string, ids []int64, pick store.ToolPick) ([]int64, store.ToolPick, error) {
 	var out []int64
 	for _, id := range store.ParseIDs(store.IDList(ids)) {
 		switch _, err := s.store.GetMCPServer(ctx, id); {
 		case errors.Is(err, store.ErrNotFound):
 			continue
 		case err != nil:
-			return nil, err
+			return nil, nil, err
 		case kind != store.KindClaudeCLI:
-			return nil, badRequest("MCP server chỉ dùng được khi phiên chat chạy bằng Claude Code.")
+			return nil, nil, badRequest("MCP server chỉ dùng được khi phiên chat chạy bằng Claude Code.")
 		}
 		out = append(out, id)
 	}
-	return out, nil
+	return pickTools(out, pick)
 }
 
 func (s *server) deleteChat(r *http.Request) (any, error) {

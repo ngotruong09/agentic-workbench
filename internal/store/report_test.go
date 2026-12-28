@@ -131,7 +131,7 @@ func TestBetweenQueries(t *testing.T) {
 
 	provider, _ := st.GetProvider(ctx, providerID)
 	project, _ := st.GetProject(ctx, projectID)
-	chat, err := st.CreateChat(ctx, "hỏi đáp", provider, "haiku", &project, true, nil)
+	chat, err := st.CreateChat(ctx, "hỏi đáp", provider, "haiku", &project, true, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

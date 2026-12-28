@@ -76,7 +76,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
   const extras = [
     task.planFirst && (task.planApproved ? "plan đã duyệt" : "duyệt plan trước khi làm"),
     task.autoAccept && "tự nhận kết quả",
-    task.mcpIds.length > 0 && `${task.mcpIds.length} MCP server`,
+    task.mcpIds.length > 0 && `${task.mcpIds.length} MCP server${Object.keys(task.mcpTools).length > 0 ? " (chọn riêng tool)" : ""}`,
     task.skills.length > 0 && `skill ${task.skills.join(", ")}${task.skillsRequired ? " (bắt buộc)" : ""}`,
   ].filter(Boolean);
   const remove = () =>

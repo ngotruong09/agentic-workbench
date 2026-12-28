@@ -76,7 +76,7 @@ Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu
 
 Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** và **Chuỗi tuần tự** ở đầu trang. Mỗi lưới có ô tìm kiếm, bấm tiêu đề cột để sắp xếp, và lật trang ở dưới, nên trang không dài ra khi có nhiều mẫu. Bấm tên một dòng để sửa; rê chuột lên tên mẫu để xem nội dung giao việc, lên cột **Các bước** để xem đủ các bước của chuỗi.
 
-- **Mẫu giữ gì.** Tiêu đề, nội dung, người nhận (bạn, một agent hoặc một cụm agent), model, project, độ ưu tiên và các tùy chọn cho agent: duyệt plan trước, tự nhận kết quả, skill, MCP server. Mẫu không giữ giờ bắt đầu, hạn chót và thứ tự giữa các task, vì mỗi lần mỗi khác.
+- **Mẫu giữ gì.** Tiêu đề, nội dung, người nhận (bạn, một agent hoặc một cụm agent), model, project, độ ưu tiên và các tùy chọn cho agent: duyệt plan trước, tự nhận kết quả, skill, MCP server (kèm các tool đã chọn riêng của từng server). Mẫu không giữ giờ bắt đầu, hạn chót và thứ tự giữa các task, vì mỗi lần mỗi khác.
 - **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu thì hiện một hộp nhỏ có ba ô **Project**, **Người nhận**, **Ưu tiên**, điền sẵn theo mẫu. Giữ nguyên hoặc đổi rồi bấm **Tạo task**: task mới nằm ở cột `Cần làm` và không tự chạy. Giao cho agent hoặc cụm agent thì có thêm nút **Tạo và chạy**. Thứ bạn đổi chỉ áp cho task đó, mẫu giữ nguyên.
 - **Đổi cả tiêu đề, nội dung trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
 - **Lưu task có sẵn thành mẫu.** Trong trang của task, bấm **Lưu thành mẫu**.
@@ -118,7 +118,8 @@ Phiên nào chỉ cần trò chuyện hoặc đọc code thì bỏ tick **workbe
 
 **Nối thêm MCP server.** Phiên chạy bằng Claude Code dùng được các [MCP server bạn đã khai báo](agent.md#skill-và-mcp-server) ở **Cài đặt**, ví dụ một MCP server của Kubernetes để hỏi “có pod nào đang lỗi không”. Tick server lúc mở phiên, hoặc bấm **MCP: …** trên đầu phiên để tick và bỏ giữa chừng; thay đổi có hiệu lực từ tin nhắn sau. Phiên nào không tick thì không có server nào, và phiên mới không tự lấy lại lựa chọn của phiên trước: nó mở ra với riêng **workbench** được tick.
 
-- Agent được dùng **mọi tool** của server đã tick mà không hỏi lại, kể cả tool làm thay đổi hệ thống thật. Workbench không biết tool nào chỉ xem, tool nào thay đổi, nên việc “agent trong phiên chat không sửa file” không che được phần này. Nếu chỉ cần tra cứu, hãy cấp cho server tài khoản chỉ xem.
+- Agent được dùng tool của server đã tick mà không hỏi lại, kể cả tool làm thay đổi hệ thống thật; mặc định là **mọi tool** của server. Workbench không biết tool nào chỉ xem, tool nào thay đổi, nên việc “agent trong phiên chat không sửa file” không che được phần này. Nếu chỉ cần tra cứu, hãy cấp cho server tài khoản chỉ xem, hoặc chọn riêng tool như dưới đây.
+- **Chọn riêng vài tool.** Dưới mỗi server đang tick có nút **Chọn tool**: chỉ tick những tool cần, agent sẽ không thấy các tool còn lại, nên đỡ tốn token khi server có cả trăm tool. Trong phiên đang mở, tick xong bấm **Áp dụng**. Chi tiết ở [Skill và MCP server](agent.md#skill-và-mcp-server).
 - Mỗi tin nhắn gửi đi kèm một lời dặn agent: chỉ gọi tool làm thay đổi khi bạn yêu cầu rõ, việc không làm lại được thì chờ bạn đồng ý. Đây là lời dặn, không phải khóa cứng.
 - Server bị xóa ở **Cài đặt** thì các phiên đang tick nó tự bỏ qua. Phiên chạy bằng provider chuẩn OpenAI không nối được MCP server bạn khai báo; nó chỉ có ô **workbench**.
 

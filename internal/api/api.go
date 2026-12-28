@@ -171,6 +171,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/mcp-servers", s.createMCP)
 	route("PUT /api/mcp-servers/{id}", s.updateMCP)
 	route("DELETE /api/mcp-servers/{id}", s.deleteMCP)
+	route("POST /api/mcp-servers/{id}/tools", s.refreshMCPTools)
 
 	route("GET /api/skills", s.listSkills)
 	route("POST /api/skills", s.createSkill)

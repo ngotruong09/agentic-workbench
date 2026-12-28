@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -29,23 +31,97 @@ type MCPServer struct {
 	Args    []string `json:"args"`    // stdio
 	URL     string   `json:"url"`     // http, sse
 	// Vars là biến môi trường (stdio) hoặc header (http, sse). Giá trị có thể là token nên không bao giờ trả về giao diện.
-	Vars      map[string]string `json:"-"`
-	VarKeys   []string          `json:"varKeys"`
-	CreatedAt time.Time         `json:"createdAt"`
+	Vars    map[string]string `json:"-"`
+	VarKeys []string          `json:"varKeys"`
+	// Tools là các tool của server ở lần hỏi gần nhất (ToolsAt), để bạn tick chọn và để workbench giấu tool không
+	// chọn khỏi agent. ToolsAt nil: chưa hỏi lần nào, hoặc cách nối tới server vừa được sửa.
+	Tools     []MCPTool  `json:"tools"`
+	ToolsAt   *time.Time `json:"toolsAt"`
+	CreatedAt time.Time  `json:"createdAt"`
 }
 
-const mcpSelect = `SELECT id, name, kind, command, args, url, vars, created_at FROM mcp_servers`
+// MCPTool là một tool của MCP server: tên và câu mô tả ngắn.
+type MCPTool struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// ToolPick ghi tool được chọn của từng MCP server: id server → tên các tool. Server không có trong ToolPick thì dùng
+// mọi tool của nó.
+type ToolPick map[int64][]string
+
+// Tidy trả về bản gọn của p: chỉ giữ server có trong ids, tên tool bỏ khoảng trắng thừa, không trùng, xếp theo chữ cái.
+// Kết quả không bao giờ là nil.
+func (p ToolPick) Tidy(ids []int64) ToolPick {
+	out := ToolPick{}
+	for id, names := range p {
+		if !slices.Contains(ids, id) {
+			continue
+		}
+		list := []string{}
+		for _, n := range names {
+			if n = strings.TrimSpace(n); n != "" {
+				list = append(list, n)
+			}
+		}
+		slices.Sort(list)
+		out[id] = slices.Compact(list)
+	}
+	return out
+}
+
+// String viết p thành chuỗi để lưu; hai ToolPick như nhau cho cùng một chuỗi, và không chọn gì thì là chuỗi rỗng.
+func (p ToolPick) String() string {
+	ids := make([]int64, 0, len(p))
+	for id := range p {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	p = p.Tidy(ids)
+	slices.Sort(ids)
+	var b strings.Builder
+	b.WriteByte('{')
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		names, _ := json.Marshal(p[id])
+		b.WriteString(strconv.Quote(strconv.FormatInt(id, 10)) + ":" + string(names))
+	}
+	b.WriteByte('}')
+	return b.String()
+}
+
+// ParseToolPick đọc lại chuỗi do String viết; kết quả không bao giờ là nil.
+func ParseToolPick(s string) ToolPick {
+	p := ToolPick{}
+	if s != "" {
+		json.Unmarshal([]byte(s), &p)
+	}
+	for id, names := range p {
+		if names == nil {
+			p[id] = []string{}
+		}
+	}
+	return p
+}
+
+const mcpSelect = `SELECT id, name, kind, command, args, url, vars, tools, tools_at, created_at FROM mcp_servers`
 
 func scanMCP(row scanner) (MCPServer, error) {
 	var m MCPServer
-	var args, vars string
-	var created int64
-	if err := row.Scan(&m.ID, &m.Name, &m.Kind, &m.Command, &args, &m.URL, &vars, &created); err != nil {
+	var args, vars, tools string
+	var created, toolsAt int64
+	if err := row.Scan(&m.ID, &m.Name, &m.Kind, &m.Command, &args, &m.URL, &vars, &tools, &toolsAt, &created); err != nil {
 		return MCPServer{}, err
 	}
-	m.Args, m.Vars, m.VarKeys = []string{}, map[string]string{}, []string{}
+	m.Args, m.Vars, m.VarKeys, m.Tools = []string{}, map[string]string{}, []string{}, []MCPTool{}
 	json.Unmarshal([]byte(args), &m.Args)
 	json.Unmarshal([]byte(vars), &m.Vars)
+	json.Unmarshal([]byte(tools), &m.Tools)
+	m.ToolsAt = optTime(toolsAt)
 	for k := range m.Vars {
 		m.VarKeys = append(m.VarKeys, k)
 	}
@@ -108,11 +184,15 @@ func (s *Store) CreateMCPServer(ctx context.Context, m MCPServer) (MCPServer, er
 	return s.GetMCPServer(ctx, id)
 }
 
-// UpdateMCPServer ghi lại mọi trường của server, kể cả Vars (bên gọi tự giữ lại giá trị cũ nếu cần).
+// UpdateMCPServer ghi lại mọi trường bạn khai báo của server, kể cả Vars (bên gọi tự giữ lại giá trị cũ nếu cần). Đổi
+// cách nối tới server (loại, lệnh, tham số, URL) thì danh sách tool đã hỏi bị bỏ, vì đó có thể đã là một server khác.
 func (s *Store) UpdateMCPServer(ctx context.Context, m MCPServer) (MCPServer, error) {
 	args, vars := mcpColumns(m)
+	const same = `kind = ? AND command = ? AND args = ? AND url = ?`
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE mcp_servers SET name = ?, kind = ?, command = ?, args = ?, url = ?, vars = ? WHERE id = ?`,
+		`UPDATE mcp_servers SET tools = CASE WHEN `+same+` THEN tools ELSE '[]' END, tools_at = CASE WHEN `+same+` THEN tools_at ELSE 0 END,
+			name = ?, kind = ?, command = ?, args = ?, url = ?, vars = ? WHERE id = ?`,
+		m.Kind, m.Command, args, m.URL, m.Kind, m.Command, args, m.URL,
 		m.Name, m.Kind, m.Command, args, m.URL, vars, m.ID)
 	if err != nil {
 		return MCPServer{}, duplicate(err)
@@ -121,6 +201,19 @@ func (s *Store) UpdateMCPServer(ctx context.Context, m MCPServer) (MCPServer, er
 		return MCPServer{}, ErrNotFound
 	}
 	return s.GetMCPServer(ctx, m.ID)
+}
+
+// SetMCPTools ghi danh sách tool vừa hỏi được của server.
+func (s *Store) SetMCPTools(ctx context.Context, id int64, tools []MCPTool) (MCPServer, error) {
+	raw, _ := json.Marshal(append([]MCPTool{}, tools...))
+	res, err := s.db.ExecContext(ctx, `UPDATE mcp_servers SET tools = ?, tools_at = ? WHERE id = ?`, string(raw), nowMs(), id)
+	if err != nil {
+		return MCPServer{}, err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return MCPServer{}, ErrNotFound
+	}
+	return s.GetMCPServer(ctx, id)
 }
 
 func (s *Store) DeleteMCPServer(ctx context.Context, id int64) error {

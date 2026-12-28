@@ -105,6 +105,66 @@ func writeMCPConfig(servers []MCPServer) (path string, remove func(), err error)
 	return f.Name(), remove, nil
 }
 
+// mcpToolRule trả về tên Claude Code gọi một tool của MCP server: mcp__<server>__<tool>, ký tự ngoài chữ, số, gạch
+// ngang và gạch dưới trong tên tool được đổi thành gạch dưới (đo trên Claude Code 2.1.333: "delta.one" → "delta_one").
+func mcpToolRule(server, tool string) string {
+	name := []byte(tool)
+	for i, c := range name {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			name[i] = '_'
+		}
+	}
+	return "mcp__" + server + "__" + string(name)
+}
+
+// mcpToolRules trả về quy tắc cấp và cấm cho những MCP server được chọn riêng từng tool.
+func mcpToolRules(servers []MCPServer) (allow, deny []string) {
+	for _, s := range servers {
+		if s.Tools == nil {
+			continue
+		}
+		for _, t := range s.Tools {
+			allow = append(allow, mcpToolRule(s.Name, t))
+		}
+		for _, t := range s.Hidden {
+			deny = append(deny, mcpToolRule(s.Name, t))
+		}
+	}
+	return allow, deny
+}
+
+// writeToolSettings ghi quy tắc cấp và cấm tool ra một file cài đặt tạm để nạp bằng --settings. Một MCP server có thể
+// có vài trăm tool: đưa hết tên lên dòng lệnh thì vượt giới hạn độ dài dòng lệnh của Windows. Quy tắc cấm trong file
+// này làm Claude Code bỏ tool khỏi phiên y như --disallowedTools (đo trên Claude Code 2.1.333).
+func writeToolSettings(allow, deny []string) (path string, remove func(), err error) {
+	rules := map[string][]string{}
+	if len(allow) > 0 {
+		rules["allow"] = allow
+	}
+	if len(deny) > 0 {
+		rules["deny"] = deny
+	}
+	settings, err := json.Marshal(map[string]any{"permissions": rules})
+	if err != nil {
+		return "", nil, err
+	}
+	f, err := os.CreateTemp("", "workbench-tools-*.json")
+	if err != nil {
+		return "", nil, err
+	}
+	remove = func() { os.Remove(f.Name()) }
+	if _, err := f.Write(settings); err != nil {
+		f.Close()
+		remove()
+		return "", nil, err
+	}
+	if err := f.Close(); err != nil {
+		remove()
+		return "", nil, err
+	}
+	return f.Name(), remove, nil
+}
+
 // chromeTools cấp sẵn mọi tool của server claude-in-chrome (tên server đứng một mình là cấp cả server).
 const chromeTools = "mcp__claude-in-chrome"
 
@@ -201,7 +261,19 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		defer remove()
 		configs = append(configs, path)
 		for _, s := range req.MCPServers {
-			allowed = append(allowed, "mcp__"+s.Name) // tên server đứng một mình là cấp mọi tool của server đó
+			if s.Tools == nil {
+				allowed = append(allowed, "mcp__"+s.Name) // tên server đứng một mình là cấp mọi tool của server đó
+			}
+		}
+		// Server được chọn riêng từng tool: chỉ cấp các tool đó, và cấm đích danh các tool còn lại để chúng không
+		// nằm trong phiên.
+		if allow, deny := mcpToolRules(req.MCPServers); len(allow)+len(deny) > 0 {
+			path, remove, err := writeToolSettings(allow, deny)
+			if err != nil {
+				return Result{}, fmt.Errorf("không ghi được danh sách tool của MCP server: %w", err)
+			}
+			defer remove()
+			args = append(args, "--settings", path)
 		}
 	}
 	if len(configs) > 0 {

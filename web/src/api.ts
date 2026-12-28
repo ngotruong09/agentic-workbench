@@ -22,6 +22,8 @@ export interface Task {
   planFirst: boolean;
   planApproved: boolean;
   mcpIds: number[];
+  /** Tool được chọn của từng MCP server trong mcpIds; server không có ở đây thì agent dùng mọi tool của nó. */
+  mcpTools: ToolPick;
   skills: string[];
   skillsRequired: boolean;
   /** Lần chạy đầu tiên bắt đầu và lần chạy cuối cùng kết thúc (null khi chưa chạy hoặc còn đang chạy). */
@@ -105,6 +107,7 @@ export interface TaskInput {
   autoAccept: boolean;
   planFirst: boolean;
   mcpIds: number[];
+  mcpTools?: ToolPick;
   skills: string[];
   skillsRequired: boolean;
 }
@@ -122,6 +125,7 @@ export interface TemplateFields {
   autoAccept: boolean;
   planFirst: boolean;
   mcpIds: number[];
+  mcpTools: ToolPick;
   skills: string[];
   skillsRequired: boolean;
 }
@@ -337,7 +341,18 @@ export interface McpServer {
   url: string;
   /** Tên các biến môi trường (stdio) hoặc header (http, sse) đang lưu; giá trị không bao giờ được trả về. */
   varKeys: string[];
+  /** Các tool của server ở lần hỏi gần nhất (toolsAt); rỗng và null nếu chưa hỏi hoặc cách nối tới server vừa được sửa. */
+  tools: McpTool[];
+  toolsAt: string | null;
 }
+
+export interface McpTool {
+  name: string;
+  description: string;
+}
+
+/** Tool được chọn của từng MCP server: id server → tên các tool. Server không có ở đây thì dùng mọi tool của nó. */
+export type ToolPick = Record<number, string[]>;
 
 export interface McpInput {
   name: string;
@@ -638,6 +653,8 @@ export interface Chat {
   workbenchMcp: boolean;
   /** MCP server bạn chọn cho phiên, dùng bên cạnh tool của workbench. Có thể còn id của server đã bị xóa. */
   mcpIds: number[];
+  /** Tool được chọn của từng server trong mcpIds; server không có ở đây thì phiên dùng mọi tool của nó. */
+  mcpTools: ToolPick;
   status: "idle" | "running";
   /** Lỗi của lượt trả lời gần nhất; rỗng nếu lượt đó xong bình thường. */
   error: string;
@@ -724,10 +741,12 @@ export const api = {
   importTasks: (file: { name: string; data: string }, dryRun: boolean) => request<ImportResult>("POST", "/api/tasks/import", { ...file, dryRun }),
   /** limit phiên vừa hoạt động nhất, kèm tổng số phiên đang có. */
   chats: (limit: number) => get<{ chats: Chat[]; total: number }>(`/api/chats?limit=${limit}`),
-  createChat: (input: { providerId: number; model: string; projectId: number; workbenchMcp: boolean; mcpIds: number[] }) => request<Chat>("POST", "/api/chats", input),
+  createChat: (input: { providerId: number; model: string; projectId: number; workbenchMcp: boolean; mcpIds: number[]; mcpTools: ToolPick }) =>
+    request<Chat>("POST", "/api/chats", input),
   /** Phiên và các tin nhắn có id lớn hơn after. */
   chat: (id: number, after = 0) => get<{ chat: Chat; messages: ChatMessage[] }>(`/api/chats/${id}?after=${after}`),
-  updateChat: (id: number, patch: { title?: string; model?: string; workbenchMcp?: boolean; mcpIds?: number[] }) => request<Chat>("PATCH", `/api/chats/${id}`, patch),
+  updateChat: (id: number, patch: { title?: string; model?: string; workbenchMcp?: boolean; mcpIds?: number[]; mcpTools?: ToolPick }) =>
+    request<Chat>("PATCH", `/api/chats/${id}`, patch),
   deleteChat: (id: number) => request<{ ok: boolean }>("DELETE", `/api/chats/${id}`),
   /** Gửi tin nhắn; finalize là nhờ agent chốt danh sách task theo mẫu của workbench. */
   sendChat: (id: number, input: { text: string; files: ChatFile[]; finalize?: boolean }) =>
@@ -770,6 +789,8 @@ export const api = {
   createMcp: (input: McpInput) => request<McpServer>("POST", "/api/mcp-servers", input),
   updateMcp: (id: number, input: McpInput) => request<McpServer>("PUT", `/api/mcp-servers/${id}`, input),
   deleteMcp: (id: number) => request<unknown>("DELETE", `/api/mcp-servers/${id}`),
+  /** Workbench nối tới server, hỏi nó có những tool nào và nhớ lại danh sách. */
+  refreshMcpTools: (id: number) => request<McpServer>("POST", `/api/mcp-servers/${id}/tools`),
 
   skills: () => get<{ skills: Skill[] }>("/api/skills").then((d) => d.skills),
   skill: (name: string) => get<Skill>(`/api/skills/${name}`),

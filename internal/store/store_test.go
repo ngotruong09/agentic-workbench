@@ -498,8 +498,9 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	if p, err = st.UpdateProvider(ctx, p); err != nil || p.ContextLimit != 0 {
 		t.Fatalf("UpdateProvider: %+v %v", p, err)
 	}
-	chat, err := st.CreateChat(ctx, "", p, "m", nil, true, []int64{7, 3, 7})
-	if err != nil || chat.HasSession || chat.ContextTokens != 0 || !chat.WorkbenchMCP || !slices.Equal(chat.MCPIDs, []int64{3, 7}) {
+	chat, err := st.CreateChat(ctx, "", p, "m", nil, true, []int64{7, 3, 7}, ToolPick{7: {"xem", " doc ", "xem"}})
+	if err != nil || chat.HasSession || chat.ContextTokens != 0 || !chat.WorkbenchMCP || !slices.Equal(chat.MCPIDs, []int64{3, 7}) ||
+		len(chat.MCPTools) != 1 || !slices.Equal(chat.MCPTools[7], []string{"doc", "xem"}) {
 		t.Fatalf("CreateChat: %+v %v", chat, err)
 	}
 	if err := st.SetChatWorkbench(ctx, chat.ID, false); err != nil {
@@ -511,16 +512,22 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	if err := st.SetChatWorkbench(ctx, chat.ID+100, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("phiên không tồn tại: %v", err)
 	}
-	if off, err := st.CreateChat(ctx, "", p, "m", nil, false, nil); err != nil || off.WorkbenchMCP {
+	if off, err := st.CreateChat(ctx, "", p, "m", nil, false, nil, nil); err != nil || off.WorkbenchMCP || off.MCPTools == nil || len(off.MCPTools) != 0 {
 		t.Fatalf("tạo phiên không có tool của workbench: %+v %v", off, err)
 	}
-	if err := st.SetChatMCP(ctx, chat.ID, nil); err != nil {
+	if err := st.SetChatMCP(ctx, chat.ID, []int64{3}, ToolPick{3: {"a"}}); err != nil {
 		t.Fatal(err)
 	}
-	if chat, _ = st.GetChat(ctx, chat.ID); chat.MCPIDs == nil || len(chat.MCPIDs) != 0 {
+	if chat, _ = st.GetChat(ctx, chat.ID); !slices.Equal(chat.MCPIDs, []int64{3}) || !slices.Equal(chat.MCPTools[3], []string{"a"}) || len(chat.MCPTools) != 1 {
+		t.Fatalf("đổi MCP server và tool: %+v", chat)
+	}
+	if err := st.SetChatMCP(ctx, chat.ID, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if chat, _ = st.GetChat(ctx, chat.ID); chat.MCPIDs == nil || len(chat.MCPIDs) != 0 || len(chat.MCPTools) != 0 {
 		t.Fatalf("bỏ hết MCP server: %+v", chat.MCPIDs)
 	}
-	if err := st.SetChatMCP(ctx, chat.ID+100, []int64{1}); !errors.Is(err, ErrNotFound) {
+	if err := st.SetChatMCP(ctx, chat.ID+100, []int64{1}, nil); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("phiên không tồn tại: %v", err)
 	}
 	st.SetChatSession(ctx, chat.ID, "", `{"messages":[]}`)

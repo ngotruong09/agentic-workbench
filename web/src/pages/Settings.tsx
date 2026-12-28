@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type McpInfo, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
 import { useInstall } from "../install";
-import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll } from "../ui";
+import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll, when } from "../ui";
 
 export default function SettingsPage() {
   return (
@@ -331,8 +331,9 @@ function McpSection() {
       <h3 id="mcp-heading">MCP server</h3>
       <p className="muted small">
         MCP server cho agent Claude Code thêm tool ngoài bộ có sẵn, ví dụ tra cứu database hay gọi hệ thống nội bộ. Khai báo ở đây rồi chọn cho
-        từng task trong hộp thoại task: agent chỉ thấy những server mà task đó chọn, và được dùng mọi tool của chúng mà không hỏi lại. Các MCP
-        server cá nhân bạn đã cài cho Claude Code không tự động có trong workbench.
+        từng task trong hộp thoại task, hoặc cho từng phiên ở trang Chat: agent chỉ thấy những server được chọn, và được dùng tool của chúng
+        mà không hỏi lại. Server có nhiều tool thì khi chọn server, bấm "Chọn tool" để chỉ giữ vài tool cần dùng: các tool còn lại không được
+        đưa cho agent nên đỡ tốn token. Các MCP server cá nhân bạn đã cài cho Claude Code không tự động có trong workbench.
       </p>
       <ErrorText>{servers.error}</ErrorText>
       <ul className="list">
@@ -346,7 +347,19 @@ function McpSection() {
               <span className="path">{m.kind === "stdio" ? [m.command, ...m.args].join(" ") : m.url}</span>
               {m.varKeys.length > 0 && ` · ${m.kind === "stdio" ? "biến môi trường" : "header"}: ${m.varKeys.join(", ")}`}
             </span>
+            <span className="muted small">
+              {m.toolsAt ? `${m.tools.length} tool · danh sách lấy lúc ${when(m.toolsAt)}` : "Chưa lấy danh sách tool"}
+            </span>
             <span className="actions">
+              <button
+                type="button"
+                className="ghost"
+                disabled={action.busy}
+                title="Workbench nối tới server và hỏi nó có những tool nào, để bạn tick chọn tool cho từng task hay phiên chat."
+                onClick={() => void action.run(() => api.refreshMcpTools(m.id)).then(() => servers.reload())}
+              >
+                {m.toolsAt ? "Tải lại danh sách tool" : "Lấy danh sách tool"}
+              </button>
               <button type="button" className="ghost" onClick={() => open(m)}>
                 Sửa
               </button>

@@ -18,7 +18,7 @@ func TestTaskOptionsRoundTrip(t *testing.T) {
 	task, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{
 		Title: "Có tùy chọn", Assignee: AssigneeAgent, ProjectID: projectID, ProviderID: providerID,
 		StartAt: start.UnixMilli(), AutoAccept: true, PlanFirst: true, MCP: IDList([]int64{3, 1, 3}), Skills: NameList([]string{"b", "a", " ", "a"}), SkillsMust: true,
-		DueDate: "2027-03-01T17:30",
+		MCPTools: ToolPick{3: {"query", "describe", "query"}}.String(), DueDate: "2027-03-01T17:30",
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -28,12 +28,24 @@ func TestTaskOptionsRoundTrip(t *testing.T) {
 		task.RunStartedAt != nil || task.RunEndedAt != nil || task.WaitingFor != "" {
 		t.Fatalf("task vừa tạo: %+v", task)
 	}
-	if f := task.Fields(); f.StartAt != start.UnixMilli() || f.MCP != "1,3" || f.Skills != "a,b" {
+	if f := task.Fields(); f.StartAt != start.UnixMilli() || f.MCP != "1,3" || f.Skills != "a,b" || f.MCPTools != `{"3":["describe","query"]}` {
 		t.Fatalf("Fields: %+v", f)
+	}
+	if len(task.MCPTools) != 1 || !slices.Equal(task.MCPTools[3], []string{"describe", "query"}) {
+		t.Fatalf("tool được chọn của task: %+v", task.MCPTools)
+	}
+	// Sửa task ghi lại cả phần chọn tool; bỏ chọn thì cột trở về rỗng.
+	cleared := task.Fields()
+	cleared.MCPTools = ""
+	if err := st.UpdateTask(ctx, task.ID, cleared, task.Status); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.GetTask(ctx, task.ID); got.MCPTools == nil || len(got.MCPTools) != 0 || got.Fields().MCPTools != "" {
+		t.Fatalf("bỏ chọn tool: %+v", got.MCPTools)
 	}
 
 	plain, _ := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "Không hẹn"}, Status: StatusReview})
-	if plain.Status != StatusReview || plain.StartAt != nil || plain.MCPIDs == nil || plain.Skills == nil {
+	if plain.Status != StatusReview || plain.StartAt != nil || plain.MCPIDs == nil || plain.Skills == nil || plain.MCPTools == nil {
 		t.Fatalf("task tạo ở phase chờ duyệt: %+v", plain)
 	}
 
@@ -135,6 +147,31 @@ func TestMCPServers(t *testing.T) {
 	}
 	if list, _ := st.ListMCPServers(ctx); len(list) != 2 || list[0].Name != "oracle" {
 		t.Fatalf("danh sách: %+v", list)
+	}
+
+	// Danh sách tool của server: chưa hỏi thì rỗng; hỏi xong thì nhớ kèm giờ; sửa tên hay biến thì còn, đổi cách nối
+	// tới server thì bị bỏ vì có thể đã là server khác.
+	if m, _ = st.GetMCPServer(ctx, m.ID); m.Tools == nil || len(m.Tools) != 0 || m.ToolsAt != nil {
+		t.Fatalf("chưa hỏi tool: %+v", m)
+	}
+	m, err = st.SetMCPTools(ctx, m.ID, []MCPTool{{Name: "query", Description: "Chạy SELECT"}, {Name: "describe"}})
+	if err != nil || len(m.Tools) != 2 || m.Tools[0].Description != "Chạy SELECT" || m.ToolsAt == nil {
+		t.Fatalf("SetMCPTools: %+v %v", m, err)
+	}
+	m.Name, m.Vars = "oracle-uat", map[string]string{"A": "10"}
+	if m, err = st.UpdateMCPServer(ctx, m); err != nil || len(m.Tools) != 2 || m.ToolsAt == nil {
+		t.Fatalf("đổi tên và biến phải giữ danh sách tool: %+v %v", m, err)
+	}
+	m.Args = []string{"-y", "pkg-khac"}
+	if m, err = st.UpdateMCPServer(ctx, m); err != nil || len(m.Tools) != 0 || m.ToolsAt != nil {
+		t.Fatalf("đổi tham số phải bỏ danh sách tool: %+v %v", m, err)
+	}
+	if _, err := st.SetMCPTools(ctx, m.ID+100, nil); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("server không tồn tại: %v", err)
+	}
+	if p := ParseToolPick(ToolPick{9: {"b", "a"}, 10: {}, 2: {"x"}}.String()); len(p) != 3 || !slices.Equal(p[9], []string{"a", "b"}) || p[10] == nil ||
+		(ToolPick{}).String() != "" || ToolPick(nil).String() != "" || len(ToolPick{1: {"a"}, 2: {"b"}}.Tidy([]int64{2})) != 1 {
+		t.Fatalf("ToolPick: %+v", p)
 	}
 	if err := st.DeleteMCPServer(ctx, m.ID); err != nil {
 		t.Fatal(err)

@@ -15,7 +15,9 @@ import {
   type TaskInput,
   type TaskTemplate,
   type TemplateFields,
+  type ToolPick,
 } from "./api";
+import { ToolChooser, pickFor, setPick } from "./McpTools";
 import { ChainUse, NO_CHOICE, chainProblem } from "./TemplateUse";
 import { ErrorText, PRIORITY_LABELS, localStamp, toggle, useAction } from "./ui";
 
@@ -40,6 +42,7 @@ export function templateFields(task: Task): TemplateFields {
     autoAccept: task.autoAccept,
     planFirst: task.planFirst,
     mcpIds: task.mcpIds,
+    mcpTools: task.mcpTools,
     skills: task.skills,
     skillsRequired: task.skillsRequired,
   };
@@ -92,6 +95,8 @@ export function TaskDialog(props: {
   const [planFirst, setPlanFirst] = useState(seed?.planFirst ?? false);
   const [autoAccept, setAutoAccept] = useState(seed?.autoAccept ?? false);
   const [mcpIds, setMcpIds] = useState<number[]>(seed?.mcpIds ?? []);
+  /** Tool được chọn của từng MCP server đang tick; server không có ở đây thì agent dùng mọi tool của nó. */
+  const [mcpTools, setMcpTools] = useState<ToolPick>(seed?.mcpTools ?? {});
   const [skills, setSkills] = useState<string[]>(seed?.skills ?? []);
   const [skillsRequired, setSkillsRequired] = useState(seed?.skillsRequired ?? false);
 
@@ -135,6 +140,7 @@ export function TaskDialog(props: {
     setPlanFirst(t.planFirst);
     setAutoAccept(t.autoAccept);
     setMcpIds(t.mcpIds);
+    setMcpTools(t.mcpTools);
     setSkills(t.skills);
     setSkillsRequired(t.skillsRequired);
   }
@@ -188,7 +194,7 @@ export function TaskDialog(props: {
     event.preventDefault();
     if (!ready) return;
     const start = startAt === "" ? null : new Date(startAt);
-    const input: TaskInput = {
+    const input: TaskInput & { mcpTools: ToolPick } = {
       title,
       prompt,
       assignee: (isAgent ? "agent" : isCrew ? "crew" : who) as Assignee,
@@ -202,6 +208,7 @@ export function TaskDialog(props: {
       autoAccept: isAuto && autoAccept,
       planFirst: isAgent && planFirst,
       mcpIds: isAuto && byClaude ? mcpIds : [],
+      mcpTools: isAuto && byClaude ? pickFor(mcpIds, mcpTools) : {},
       skills: isAuto ? skills : [],
       skillsRequired: isAuto && skills.length > 0 && skillsRequired,
     };
@@ -515,13 +522,23 @@ export function TaskDialog(props: {
               ) : (
                 <div className="checks">
                   {mcpServers.map((m) => (
-                    <label key={m.id} className="check">
-                      <input type="checkbox" checked={mcpIds.includes(m.id)} onChange={(e) => setMcpIds((prev) => toggle(prev, m.id, e.target.checked))} />
-                      <span>
-                        {m.name}
-                        <span className="small path">{m.kind === "stdio" ? [m.command, ...m.args].join(" ") : m.url}</span>
-                      </span>
-                    </label>
+                    <div key={m.id} className="mcp-row">
+                      <label className="check">
+                        <input type="checkbox" checked={mcpIds.includes(m.id)} onChange={(e) => setMcpIds((prev) => toggle(prev, m.id, e.target.checked))} />
+                        <span>
+                          {m.name}
+                          <span className="small path">{m.kind === "stdio" ? [m.command, ...m.args].join(" ") : m.url}</span>
+                        </span>
+                      </label>
+                      {mcpIds.includes(m.id) && (
+                        <ToolChooser
+                          server={m}
+                          chosen={mcpTools[m.id]}
+                          onChange={(names) => setMcpTools((prev) => setPick(prev, m.id, names))}
+                          onLoaded={(fresh) => setMcpServers((prev) => prev.map((x) => (x.id === fresh.id ? fresh : x)))}
+                        />
+                      )}
+                    </div>
                   ))}
                 </div>
               )}

@@ -625,7 +625,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		// MCP server và skill của task dùng cho mọi phiên Claude Code của lần chạy, kể cả từng bước của cụm.
 		var mcp []runner.MCPServer
 		if !j.planning {
-			mcp = j.e.mcpServers(j.bg, j.task.MCPIDs, j)
+			mcp = j.e.mcpServers(j.bg, j.task.MCPIDs, j.task.MCPTools, j)
 		}
 		j.mu.Lock()
 		j.mcp, j.skillTool = mcp, len(j.task.Skills) > 0

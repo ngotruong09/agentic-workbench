@@ -380,6 +380,13 @@ var migrations = []string{
 	// task_chains.step_choices: phần chọn riêng của từng bước, mảng JSON cùng thứ tự với steps.
 	`ALTER TABLE task_chains ADD COLUMN choice TEXT NOT NULL DEFAULT '{}';
 	ALTER TABLE task_chains ADD COLUMN step_choices TEXT NOT NULL DEFAULT '[]'`,
+	// mcp_servers.tools: danh sách tool của server ở lần hỏi gần nhất (mảng JSON tên và mô tả), tools_at là lúc hỏi.
+	// mcp_tools ở task, mẫu task và phiên chat: tool được chọn của từng MCP server (xem ToolPick); rỗng = mọi tool.
+	`ALTER TABLE mcp_servers ADD COLUMN tools TEXT NOT NULL DEFAULT '[]';
+	ALTER TABLE mcp_servers ADD COLUMN tools_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE tasks ADD COLUMN mcp_tools TEXT NOT NULL DEFAULT '';
+	ALTER TABLE task_templates ADD COLUMN mcp_tools TEXT NOT NULL DEFAULT '';
+	ALTER TABLE chats ADD COLUMN mcp_tools TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -482,6 +489,7 @@ type Task struct {
 	PlanFirst    bool       `json:"planFirst"`
 	PlanApproved bool       `json:"planApproved"`
 	MCPIDs       []int64    `json:"mcpIds"`
+	MCPTools     ToolPick   `json:"mcpTools"` // tool được chọn của từng MCP server; server không có ở đây thì dùng mọi tool
 	Skills       []string   `json:"skills"`
 	SkillsMust   bool       `json:"skillsRequired"`
 	ProjectID    *int64     `json:"projectId"`
@@ -525,6 +533,7 @@ type TaskFields struct {
 	AutoAccept bool   // agent chạy xong thì tự nhận kết quả (merge), không chờ duyệt
 	PlanFirst  bool   // agent lập plan trước, bạn duyệt rồi mới làm
 	MCP        string // id các MCP server được dùng, dạng "1,3" (xem IDList)
+	MCPTools   string // tool được chọn của từng MCP server (xem ToolPick.String); rỗng = mọi tool của mọi server
 	Skills     string // tên các skill được dùng, dạng "a,b" (xem NameList)
 	SkillsMust bool   // bắt buộc dùng các skill đã chọn, thay vì để agent tự chọn
 }
@@ -532,7 +541,8 @@ type TaskFields struct {
 // Fields trả về phần người dùng nhập của task, để sửa rồi ghi lại bằng UpdateTask.
 func (t Task) Fields() TaskFields {
 	f := TaskFields{Title: t.Title, Prompt: t.Prompt, Assignee: t.Assignee, Priority: t.Priority, DueDate: t.DueDate, Model: t.Model,
-		AutoAccept: t.AutoAccept, PlanFirst: t.PlanFirst, MCP: IDList(t.MCPIDs), Skills: NameList(t.Skills), SkillsMust: t.SkillsMust}
+		AutoAccept: t.AutoAccept, PlanFirst: t.PlanFirst, MCP: IDList(t.MCPIDs), MCPTools: t.MCPTools.String(),
+		Skills: NameList(t.Skills), SkillsMust: t.SkillsMust}
 	if t.StartAt != nil {
 		f.StartAt = t.StartAt.UnixMilli()
 	}
@@ -596,7 +606,7 @@ func ParseNames(s string) []string { return splitList(s) }
 
 const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.priority, t.due_date, t.project_id, COALESCE(p.name, ''), t.provider_id, COALESCE(pr.name, ''),
 	t.crew_id, COALESCE(c.name, ''), t.model, t.branch, t.worktree, t.base_sha, t.error, t.schedule_id,
-	t.start_at, t.auto_accept, t.plan_first, t.plan_approved, t.waiting_for, t.mcp_ids, t.skills, t.skills_required,
+	t.start_at, t.auto_accept, t.plan_first, t.plan_approved, t.waiting_for, t.mcp_ids, t.mcp_tools, t.skills, t.skills_required,
 	COALESCE((SELECT MIN(r.started_at) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT CASE WHEN MIN(r.finished_at) = 0 THEN 0 ELSE MAX(r.finished_at) END FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
@@ -609,12 +619,12 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 func scanTask(row scanner) (Task, error) {
 	var t Task
 	var projectID, providerID, crewID, scheduleID sql.NullInt64
-	var deps, mcp, skills string
+	var deps, mcp, mcpTools, skills string
 	var queued, created, updated, statusAt, startAt, runStart, runEnd int64
 	var priority int
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
-		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &skills, &t.SkillsMust, &runStart, &runEnd,
+		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
 		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt)
 	if err != nil {
 		return Task{}, err
@@ -623,7 +633,7 @@ func scanTask(row scanner) (Task, error) {
 		t.WaitingFor = ""
 	}
 	t.StartAt, t.RunStartedAt, t.RunEndedAt = optTime(startAt), optTime(runStart), optTime(runEnd)
-	t.MCPIDs, t.Skills = ParseIDs(mcp), ParseNames(skills)
+	t.MCPIDs, t.MCPTools, t.Skills = ParseIDs(mcp), ParseToolPick(mcpTools), ParseNames(skills)
 	t.Priority = priorityName(priority)
 	t.ProjectID, t.ProviderID, t.CrewID, t.ScheduleID = optID(projectID), optID(providerID), optID(crewID), optID(scheduleID)
 	t.DependsOn = []int64{}
@@ -661,10 +671,10 @@ func (s *Store) CreateTasks(ctx context.Context, list []NewTask) ([]int64, error
 		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, schedule_id,
-			 start_at, auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at, status_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 start_at, auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at, status_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.ScheduleID,
-			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.Skills, n.SkillsMust, now, now, now)
+			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.MCPTools, n.Skills, n.SkillsMust, now, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -761,10 +771,10 @@ func (s *Store) UpdateTask(ctx context.Context, id int64, f TaskFields, status s
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE tasks SET title = ?, prompt = ?, assignee = ?, priority = ?, due_date = ?, project_id = ?, provider_id = ?, crew_id = ?, model = ?,
 		 start_fired = CASE WHEN start_at = ? THEN start_fired ELSE 0 END, start_at = ?,
-		 auto_accept = ?, plan_first = ?, mcp_ids = ?, skills = ?, skills_required = ?,
+		 auto_accept = ?, plan_first = ?, mcp_ids = ?, mcp_tools = ?, skills = ?, skills_required = ?,
 		 status = ?, error = CASE WHEN status = ? THEN error ELSE '' END, updated_at = ? WHERE id = ?`,
 		f.Title, f.Prompt, f.Assignee, rankOf(f.Priority), f.DueDate, nullID(f.ProjectID), nullID(f.ProviderID), nullID(f.CrewID), f.Model,
-		f.StartAt, f.StartAt, f.AutoAccept, f.PlanFirst, f.MCP, f.Skills, f.SkillsMust,
+		f.StartAt, f.StartAt, f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust,
 		status, status, nowMs(), id)
 	if err != nil {
 		return err

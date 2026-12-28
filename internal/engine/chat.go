@@ -328,13 +328,15 @@ func (e *Engine) chatTurn(ctx context.Context, chatID int64, in *ChatInput) (sto
 	// MCP server bạn chọn cho phiên, bên cạnh tool của workbench. Chỉ Claude Code nối được MCP server; lượt tóm gọn
 	// không gọi tool nào nên không cần. Lời dặn đi cùng từng tin nhắn chứ không nằm trong lời dặn đầu phiên, vì danh
 	// sách này đổi được giữa chừng.
-	var mcpNames []string
+	var mcpNames, mcpLabels []string
 	if provider.Kind == store.KindClaudeCLI && in != nil {
 		for _, id := range chat.MCPIDs {
 			// Server đã bị xóa thì bỏ qua. Tên "workbench" đã dành riêng nên server bạn khai báo không trùng với tool của workbench.
 			if m, err := e.st.GetMCPServer(ctx, id); err == nil {
-				req.MCPServers = append(req.MCPServers, mcpConfig(m))
+				server, label := mcpConfig(m, chat.MCPTools)
+				req.MCPServers = append(req.MCPServers, server)
 				mcpNames = append(mcpNames, m.Name)
+				mcpLabels = append(mcpLabels, label)
 			}
 		}
 		req.Prompt += chatMCPNote(mcpNames)
@@ -359,7 +361,7 @@ func (e *Engine) chatTurn(ctx context.Context, chatID int64, in *ChatInput) (sto
 	job := &chatJob{e: e, bg: context.WithoutCancel(root), cancel: cancel, chatID: chatID, turnID: turnID, set: set, dayStart: dayStart, started: e.now(),
 		workbench: workbench}
 	if len(mcpNames) > 0 {
-		applog.Infof("chat", "phiên chat #%d lượt #%d được nối thêm MCP server: %s", chatID, turnID, strings.Join(mcpNames, ", "))
+		applog.Infof("chat", "phiên chat #%d lượt #%d được nối thêm MCP server: %s", chatID, turnID, strings.Join(mcpLabels, ", "))
 	}
 	e.wg.Add(1)
 	go func() {

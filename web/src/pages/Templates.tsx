@@ -105,7 +105,7 @@ export default function TemplatesPage() {
       t.planFirst && "duyệt plan trước",
       t.autoAccept && "tự nhận kết quả",
       t.skills.length > 0 && `skill: ${t.skills.join(", ")}${t.skillsRequired ? " (bắt buộc)" : ""}`,
-      t.mcpIds.length > 0 && `${t.mcpIds.length} MCP server`,
+      t.mcpIds.length > 0 && `${t.mcpIds.length} MCP server${Object.keys(t.mcpTools).length > 0 ? " (chọn riêng tool)" : ""}`,
     ]
       .filter(Boolean)
       .join(" · ");

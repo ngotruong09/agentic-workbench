@@ -25,6 +25,7 @@ type TaskTemplate struct {
 	AutoAccept bool      `json:"autoAccept"`
 	PlanFirst  bool      `json:"planFirst"`
 	MCPIDs     []int64   `json:"mcpIds"`
+	MCPTools   ToolPick  `json:"mcpTools"`
 	Skills     []string  `json:"skills"`
 	SkillsMust bool      `json:"skillsRequired"`
 	CreatedAt  time.Time `json:"createdAt"`
@@ -35,22 +36,23 @@ type TaskTemplate struct {
 func (t TaskTemplate) Fields() TaskFields {
 	return TaskFields{Title: t.Title, Prompt: t.Prompt, Assignee: t.Assignee, Priority: t.Priority,
 		ProjectID: t.ProjectID, ProviderID: t.ProviderID, CrewID: t.CrewID, Model: t.Model,
-		AutoAccept: t.AutoAccept, PlanFirst: t.PlanFirst, MCP: IDList(t.MCPIDs), Skills: NameList(t.Skills), SkillsMust: t.SkillsMust}
+		AutoAccept: t.AutoAccept, PlanFirst: t.PlanFirst, MCP: IDList(t.MCPIDs), MCPTools: t.MCPTools.String(),
+		Skills: NameList(t.Skills), SkillsMust: t.SkillsMust}
 }
 
 const templateSelect = `SELECT id, name, title, prompt, assignee, priority, project_id, provider_id, crew_id, model,
-	auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at FROM task_templates`
+	auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at FROM task_templates`
 
 func scanTemplate(row interface{ Scan(...any) error }) (TaskTemplate, error) {
 	var t TaskTemplate
-	var mcp, skills string
+	var mcp, mcpTools, skills string
 	var created, updated int64
 	err := row.Scan(&t.ID, &t.Name, &t.Title, &t.Prompt, &t.Assignee, &t.Priority, &t.ProjectID, &t.ProviderID, &t.CrewID, &t.Model,
-		&t.AutoAccept, &t.PlanFirst, &mcp, &skills, &t.SkillsMust, &created, &updated)
+		&t.AutoAccept, &t.PlanFirst, &mcp, &mcpTools, &skills, &t.SkillsMust, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TaskTemplate{}, ErrNotFound
 	}
-	t.MCPIDs, t.Skills = ParseIDs(mcp), ParseNames(skills)
+	t.MCPIDs, t.MCPTools, t.Skills = ParseIDs(mcp), ParseToolPick(mcpTools), ParseNames(skills)
 	t.CreatedAt, t.UpdatedAt = fromMs(created), fromMs(updated)
 	return t, err
 }
@@ -82,10 +84,10 @@ func (s *Store) CreateTaskTemplate(ctx context.Context, name string, f TaskField
 	now := nowMs()
 	res, err := s.db.ExecContext(ctx,
 		`INSERT INTO task_templates (name, title, prompt, assignee, priority, project_id, provider_id, crew_id, model,
-			auto_accept, plan_first, mcp_ids, skills, skills_required, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		name, f.Title, f.Prompt, f.Assignee, f.Priority, f.ProjectID, f.ProviderID, f.CrewID, f.Model,
-		f.AutoAccept, f.PlanFirst, f.MCP, f.Skills, f.SkillsMust, now, now)
+		f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust, now, now)
 	if err != nil {
 		return TaskTemplate{}, duplicate(err)
 	}
@@ -100,10 +102,11 @@ func (s *Store) CreateTaskTemplate(ctx context.Context, name string, f TaskField
 func (s *Store) UpdateTaskTemplate(ctx context.Context, id int64, name string, f TaskFields) (TaskTemplate, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE task_templates SET name = ?, title = ?, prompt = ?, assignee = ?, priority = ?, project_id = ?, provider_id = ?,
-			crew_id = ?, model = ?, auto_accept = ?, plan_first = ?, mcp_ids = ?, skills = ?, skills_required = ?, updated_at = ?
+			crew_id = ?, model = ?, auto_accept = ?, plan_first = ?, mcp_ids = ?, mcp_tools = ?, skills = ?, skills_required = ?,
+			updated_at = ?
 		 WHERE id = ?`,
 		name, f.Title, f.Prompt, f.Assignee, f.Priority, f.ProjectID, f.ProviderID, f.CrewID, f.Model,
-		f.AutoAccept, f.PlanFirst, f.MCP, f.Skills, f.SkillsMust, nowMs(), id)
+		f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust, nowMs(), id)
 	if err != nil {
 		return TaskTemplate{}, duplicate(err)
 	}

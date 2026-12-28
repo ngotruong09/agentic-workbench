@@ -3712,3 +3712,97 @@ fieldset.pick .pair {
   padding: 2px 6px;
   margin: 0 2px;
 }
+
+/* Chọn tool của một MCP server: nằm ngay dưới server đang tick, thụt vào ngang với tên server. */
+.mcp-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tool-pick {
+  margin-left: 26px;
+}
+
+.tool-pick-head,
+.tool-pick-bar,
+.tool-pick-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+.tool-pick button.small {
+  padding: 2px 8px;
+  font-size: 0.82rem;
+}
+
+.tool-pick-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.tool-pick-body p {
+  margin: 0;
+}
+
+.tool-pick-bar input[type="search"] {
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 3px 8px;
+  font-size: 0.86rem;
+}
+
+.tool-pick-list,
+.tool-pick-stale {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tool-pick-list {
+  max-height: 240px;
+  overflow: auto;
+}
+
+.tool-pick-list .path {
+  font-size: 0.86rem;
+}
+
+.tool-pick-apply {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tool-pick-bar label.check {
+  gap: 6px;
+  font-size: 0.86rem;
+  font-weight: 400;
+}
+
+/* Mô tả tool có thể dài: chỉ hiện hai dòng, rê chuột vào thấy đủ. */
+.tool-pick-list label.check > span > .small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* Đang mở phần chọn tool thì danh sách server không tự cuộn nữa, để không có hai thanh cuộn lồng nhau. */
+.checks:has(.tool-pick-body) {
+  max-height: none;
+}
+
+.chat-mcp-panel {
+  max-height: 70vh;
+  overflow: auto;
+}

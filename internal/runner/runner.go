@@ -66,7 +66,7 @@ type Request struct {
 	DeniedTools []string    // tool bị cấm (--disallowedTools)
 	MCPConfig   string      // file cấu hình MCP nạp thêm cho phiên; rỗng = không có
 	MCPTools    []string    // tên tool MCP của MCPConfig được cấp sẵn
-	MCPServers  []MCPServer // MCP server của task: runner tự ghi file cấu hình tạm và cấp sẵn mọi tool của chúng
+	MCPServers  []MCPServer // MCP server của task: runner tự ghi file cấu hình tạm và cấp sẵn tool của chúng
 
 	Crew          *CrewSpec // cụm agent: định nghĩa cụm cần chạy
 	A2A           *A2ASpec  // cụm agent: token của lần chạy và các cụm khác mà cụm này được giao việc sang; nil = không có
@@ -103,6 +103,12 @@ type ExtraTool struct {
 type MCPServer struct {
 	Name   string
 	Config map[string]any
+	// Tools khác nil: phiên chỉ được dùng các tool này của server (tên như server tự đặt); nil: mọi tool của server.
+	Tools []string
+	// Hidden là các tool còn lại của server mà workbench biết tên. Chúng bị cấm đích danh, nhờ đó Claude Code bỏ hẳn
+	// khỏi phiên và không tốn token cho phần mô tả. Tool không được chọn mà cũng không nằm ở đây thì agent vẫn thấy,
+	// nhưng gọi sẽ bị từ chối.
+	Hidden []string
 }
 
 // SplitTools tách danh sách tool do người dùng nhập, cách nhau bằng dấu phẩy hoặc xuống dòng. Dấu phẩy trong ngoặc
