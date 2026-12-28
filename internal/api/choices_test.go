@@ -145,12 +145,12 @@ func TestTemplateAndChainChoices(t *testing.T) {
 	if c := e.call("POST", "/api/task-chains", map[string]any{
 		"name": "Thiếu project", "steps": []int64{note, check},
 		"choice": map[string]any{"assignee": "agent", "providerId": providerID},
-	}, &loose); c != http.StatusCreated || !strings.Contains(loose.Problem, "Bước 1") || !strings.Contains(loose.Problem, "project") {
+	}, &loose); c != http.StatusCreated || loose.Problem != "" || !loose.NeedsProject {
 		t.Fatalf("chuỗi có bước thiếu project: HTTP %d %+v", c, loose)
 	}
 	loosePath := "/api/task-chains/" + itoa(loose.ID) + "/tasks"
 	before = e.taskCount()
-	if c := e.call("POST", loosePath, map[string]any{}, &bad); c != http.StatusBadRequest || e.taskCount() != before {
+	if c := e.call("POST", loosePath, map[string]any{}, &bad); c != http.StatusBadRequest || !strings.Contains(bad.Error, "Bước 1") || !strings.Contains(bad.Error, "project chung") || e.taskCount() != before {
 		t.Fatalf("tạo từ chuỗi thiếu project: HTTP %d %q", c, bad.Error)
 	}
 	if c := e.call("POST", loosePath, map[string]any{"projectId": p2}, &made); c != http.StatusCreated {

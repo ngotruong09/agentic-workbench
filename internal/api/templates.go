@@ -15,21 +15,30 @@ import (
 )
 
 // templateView là một mẫu task kèm lý do nó chưa dùng được, nếu có: thứ mẫu trỏ tới (project, agent, cụm agent) đã bị xóa.
+// NeedsProject là mẫu giao cho agent hoặc cụm agent mà để trống project: mẫu không hỏng, nhưng tạo task từ nó thì
+// phải chọn project.
 type templateView struct {
 	store.TaskTemplate
-	Problem string `json:"problem"`
+	Problem      string `json:"problem"`
+	NeedsProject bool   `json:"needsProject"`
 }
 
-// templateFields trả về các trường của task sẽ tạo từ mẫu, đã kiểm tra theo đúng quy tắc của một task mới.
-func (s *server) templateFields(ctx context.Context, t store.TaskTemplate) (store.TaskFields, error) {
-	f := t.Fields()
-	return f, s.cleanTask(ctx, &f)
+// checkTemplate trả lỗi nói vì sao chưa tạo được task với các trường f lấy từ một mẫu. Mẫu hỏng (thứ nó trỏ tới đã bị
+// xóa) được báo trước; thiếu project báo sau, bằng một projectError.
+func (s *server) checkTemplate(ctx context.Context, f store.TaskFields) error {
+	loose := f
+	if err := s.cleanTemplate(ctx, &loose); err != nil {
+		return err
+	}
+	return s.cleanTask(ctx, &f)
 }
 
 func (s *server) templateView(ctx context.Context, t store.TaskTemplate) (templateView, error) {
 	v := templateView{TaskTemplate: t}
 	var bad badRequest
-	switch _, err := s.templateFields(ctx, t); {
+	switch err := s.checkTemplate(ctx, t.Fields()); {
+	case needsProject(err):
+		v.NeedsProject = true
 	case errors.As(err, &bad):
 		v.Problem = bad.Error()
 	case err != nil:
@@ -75,7 +84,7 @@ func (s *server) fields(ctx context.Context, req templateReq, name string, f sto
 	case req.ProviderID != nil && f.ProviderID != 0:
 		f.Assignee = store.AssigneeAgent
 	}
-	if err := s.cleanTask(ctx, &f); err != nil {
+	if err := s.cleanTemplate(ctx, &f); err != nil {
 		return "", f, err
 	}
 	if req.Name != nil {
@@ -291,6 +300,8 @@ func (s *server) templateTask(ctx context.Context, t store.TaskTemplate, f store
 	switch {
 	case !errors.As(err, &bad):
 		return task, err
+	case needsProject(err):
+		return store.Task{}, projectError{badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: giao cho agent hoặc cụm agent thì cần có project, là repo mà agent sẽ làm việc. Hãy chọn project cho task này.", t.Name))}
 	case f != t.Fields():
 		// Đã chọn lại thứ gì đó: lỗi có thể do lựa chọn, nên chỉ nói lỗi, không bảo sửa mẫu.
 		return store.Task{}, badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: %s", t.Name, bad.Error()))
@@ -312,14 +323,17 @@ func NewTemplates(st *store.Store, eng *engine.Engine) Templates {
 func (t Templates) CheckTemplate(ctx context.Context, tpl store.TaskTemplate, pick store.TaskChoice) error {
 	f := tpl.Fields()
 	pick.Tidy().Over(&f)
-	return t.s.cleanTask(ctx, &f)
+	return t.s.checkTemplate(ctx, f)
 }
+
+// NeedsProject cho biết lỗi của CheckTemplate, CheckChain, FromTemplate hoặc FromChain có phải chỉ là thiếu project:
+// mẫu hoặc chuỗi không hỏng, chọn project là tạo được task.
+func (Templates) NeedsProject(err error) bool { return needsProject(err) }
 
 // CheckChain trả lỗi nói bước nào của chuỗi chưa dùng được và vì sao, khi cả chuỗi dùng lựa chọn chung wide; nil là
 // dùng được.
 func (t Templates) CheckChain(ctx context.Context, c store.TaskChain, wide store.TaskChoice) error {
-	_, err := t.s.chainFields(ctx, c, wide.Tidy())
-	return err
+	return t.s.checkChain(ctx, c, wide.Tidy())
 }
 
 // FromTemplate tạo một task từ mẫu, như POST /api/task-templates/{id}/tasks: thứ nào có trong pick thì thay cho giá
@@ -352,28 +366,156 @@ func (s *server) mcpTemplateView(ctx context.Context, t store.TaskTemplate) (map
 	if err != nil {
 		return nil, err
 	}
-	assignee, project := "", ""
-	switch t.Assignee {
-	case store.AssigneeMe:
-		assignee = "Tôi"
-	case store.AssigneeAgent:
-		if p, err := s.store.GetProvider(ctx, t.ProviderID); err == nil {
-			if assignee = p.Name; t.Model != "" {
-				assignee += " · " + t.Model
-			}
-		}
-	case store.AssigneeCrew:
-		if c, err := s.store.GetCrew(ctx, t.CrewID); err == nil {
-			assignee = "Cụm " + c.Name
-		}
-	}
-	if p, err := s.store.GetProject(ctx, t.ProjectID); err == nil {
-		project = p.Name
-	}
+	assignee, project := s.mcpFieldNames(ctx, t.Fields())
 	return map[string]any{
 		"name": t.Name, "title": t.Title, "prompt": clip(t.Prompt, 500), "assignee": assignee, "project": project,
 		"priority": t.Priority, "planFirst": t.PlanFirst, "autoAccept": t.AutoAccept, "skills": t.Skills, "problem": v.Problem,
+		"needsProject": v.NeedsProject,
 	}, nil
+}
+
+// mcpFieldNames viết người nhận và project của f bằng tên, như agent phải ghi khi gọi tool. Thứ đã bị xóa thì để rỗng.
+func (s *server) mcpFieldNames(ctx context.Context, f store.TaskFields) (assignee, project string) {
+	switch f.Assignee {
+	case store.AssigneeMe:
+		assignee = "Tôi"
+	case store.AssigneeAgent:
+		if p, err := s.store.GetProvider(ctx, f.ProviderID); err == nil {
+			if assignee = p.Name; f.Model != "" {
+				assignee += " · " + f.Model
+			}
+		}
+	case store.AssigneeCrew:
+		if c, err := s.store.GetCrew(ctx, f.CrewID); err == nil {
+			assignee = "Cụm " + c.Name
+		}
+	}
+	if p, err := s.store.GetProject(ctx, f.ProjectID); err == nil {
+		project = p.Name
+	}
+	return assignee, project
+}
+
+// mcpChainView mô tả một chuỗi tuần tự cho agent: từng bước sẽ tạo task gì (theo lựa chọn chung đã lưu trong chuỗi),
+// viết bằng tên. Chuỗi hỏng thì mang lý do và chỉ còn tên mẫu của từng bước.
+func (s *server) mcpChainView(ctx context.Context, c store.TaskChain, templates map[int64]store.TaskTemplate) (map[string]any, error) {
+	// Xem thì chưa siết project: bước thiếu project vẫn hiện đủ, kèm needsProject để agent biết phải gửi project.
+	fields, err := s.chainFields(ctx, c, c.Choice, false)
+	problem, lacks := "", false
+	var bad badRequest
+	switch {
+	case errors.As(err, &bad):
+		problem, fields = bad.Error(), nil
+	case err != nil:
+		return nil, err
+	default:
+		for _, f := range fields {
+			lacks = lacks || (store.Automated(f.Assignee) && f.ProjectID == 0)
+		}
+	}
+	steps := make([]map[string]any, 0, len(c.Steps))
+	for i, id := range c.Steps {
+		step := map[string]any{"step": i + 1, "template": templates[id].Name}
+		if i < len(fields) {
+			assignee, project := s.mcpFieldNames(ctx, fields[i])
+			step["title"], step["assignee"], step["project"], step["priority"] = fields[i].Title, assignee, project, fields[i].Priority
+		}
+		steps = append(steps, step)
+	}
+	return map[string]any{"name": c.Name, "steps": steps, "autoAccept": c.AutoAccept, "problem": problem, "needsProject": lacks}, nil
+}
+
+// mcpChainNamed tìm một chuỗi theo tên. Tên đúng từng chữ được ưu tiên; không có thì so không phân biệt hoa thường.
+func (s *server) mcpChainNamed(ctx context.Context, name string) (store.TaskChain, error) {
+	if name == "" {
+		return store.TaskChain{}, badRequest("Thiếu chain: tên của chuỗi tuần tự (xem list_templates).")
+	}
+	chains, err := s.store.ListTaskChains(ctx)
+	if err != nil {
+		return store.TaskChain{}, err
+	}
+	for _, c := range chains {
+		if c.Name == name {
+			return c, nil
+		}
+	}
+	c, n := named(chains, name, func(c store.TaskChain) string { return c.Name })
+	switch n {
+	case 0:
+		return c, badRequest(fmt.Sprintf("Không có chuỗi tuần tự nào tên %q. Gọi list_templates để xem tên các chuỗi.", name))
+	case 1:
+		return c, nil
+	}
+	return c, badRequest(fmt.Sprintf("Có %d chuỗi tên giống %q, chỉ khác chữ hoa chữ thường. Hãy ghi đúng từng chữ như trong list_templates.", n, name))
+}
+
+// mcpCreateFromChain tạo mỗi bước của chuỗi một task ở Cần làm, task sau chờ task trước. project, assignee, priority
+// gửi kèm thay cho lựa chọn chung đã lưu trong chuỗi, chỉ ở lần tạo này.
+func (s *server) mcpCreateFromChain(ctx context.Context, a mcpArgs) (any, int64, error) {
+	c, err := s.mcpChainNamed(ctx, a.text("chain"))
+	if err != nil {
+		return nil, 0, err
+	}
+	im, err := s.newImporter(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	wide := c.Choice
+	if a.has("project") {
+		wide.ProjectID = 0
+		if v := a.text("project"); v != "" {
+			p, n := named(im.projects, v, func(p store.Project) string { return p.Name })
+			switch n {
+			case 0:
+				return nil, 0, badRequest(fmt.Sprintf("Không có project tên %q. Gọi list_projects để xem các project đang có.", v))
+			case 1:
+				wide.ProjectID = p.ID
+			default:
+				return nil, 0, badRequest(fmt.Sprintf("Có %d project cùng tên %q.", n, v))
+			}
+		}
+	}
+	if a.has("assignee") {
+		var f store.TaskFields
+		if _, problem := im.assignee(a.text("assignee"), &f); problem != "" {
+			return nil, 0, badRequest(problem + " Gọi list_assignees để xem người nhận đang có.")
+		}
+		wide.Assignee, wide.ProviderID, wide.CrewID, wide.Model = "", 0, 0, ""
+		if f.Assignee != store.AssigneeNone {
+			wide.Assignee, wide.ProviderID, wide.CrewID, wide.Model = f.Assignee, f.ProviderID, f.CrewID, f.Model
+		}
+	}
+	if a.has("priority") {
+		wide.Priority = ""
+		if v := a.text("priority"); v != "" {
+			p, ok := importPriorities[fold(v)]
+			if !ok {
+				return nil, 0, badRequest(fmt.Sprintf("Ưu tiên %q không hợp lệ: hãy ghi high, normal hoặc low.", v))
+			}
+			wide.Priority = p
+		}
+	}
+	tasks, err := s.newChainTasks(ctx, c, wide.Tidy(), a.flag("run"))
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]mcpTask, 0, len(tasks))
+	for _, t := range tasks {
+		// Đọc lại để có đúng trạng thái và task đang chờ sau khi cả chuỗi đã tạo xong.
+		if t, err = s.store.GetTask(ctx, t.ID); err != nil {
+			return nil, 0, err
+		}
+		v, err := s.mcpTask(ctx, t)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, v)
+	}
+	s.mcpNote(ctx, "create_tasks_from_chain", nil, fmt.Sprintf("tạo %d task từ chuỗi %q: #%d đến #%d.", len(tasks), c.Name, tasks[0].ID, tasks[len(tasks)-1].ID))
+	return map[string]any{
+		"chain": c.Name, "tasks": out,
+		"note": "Các task chạy theo thứ tự trong danh sách: mỗi task chờ task đứng trước nó xong (dependsOn). Task của agent xong là khi người dùng nhận kết quả, trừ task đặt tự nhận kết quả.",
+	}, 0, nil
 }
 
 func (s *server) mcpTemplates(ctx context.Context, a mcpArgs) (any, int64, error) {
@@ -395,14 +537,28 @@ func (s *server) mcpTemplates(ctx context.Context, a mcpArgs) (any, int64, error
 		return nil, 0, err
 	}
 	out := make([]map[string]any, 0, len(templates))
+	byID := map[int64]store.TaskTemplate{}
 	for _, t := range templates {
 		v, err := s.mcpTemplateView(ctx, t)
 		if err != nil {
 			return nil, 0, err
 		}
 		out = append(out, v)
+		byID[t.ID] = t
 	}
-	return map[string]any{"templates": out}, 0, nil
+	chains, err := s.store.ListTaskChains(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	chainList := make([]map[string]any, 0, len(chains))
+	for _, c := range chains {
+		v, err := s.mcpChainView(ctx, c, byID)
+		if err != nil {
+			return nil, 0, err
+		}
+		chainList = append(chainList, v)
+	}
+	return map[string]any{"templates": out, "chains": chainList}, 0, nil
 }
 
 // mcpTemplateNamed tìm một mẫu theo tên. Tên đúng từng chữ được ưu tiên; không có thì so không phân biệt hoa thường.
@@ -466,7 +622,7 @@ func (s *server) mcpSaveTemplate(ctx context.Context, a mcpArgs, old *store.Task
 		return nil, 0, badRequest(strings.Join(problems, " "))
 	}
 	f.DueDate, f.StartAt = "", 0
-	if err := s.cleanTask(ctx, &f); err != nil {
+	if err := s.cleanTemplate(ctx, &f); err != nil {
 		return nil, 0, err
 	}
 	if a.has("name") {
@@ -593,6 +749,8 @@ func (s *server) mcpCreateFromTemplate(ctx context.Context, a mcpArgs) (any, int
 	task, err := s.newTask(ctx, f, store.StatusTodo, run, nil)
 	var bad badRequest
 	switch {
+	case needsProject(err):
+		return nil, 0, badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: giao cho agent hoặc cụm agent thì cần có project, là repo mà agent sẽ làm việc. Hãy gửi kèm project (xem list_projects).", tpl.Name))
 	case errors.As(err, &bad) && picked:
 		return nil, 0, badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: %s", tpl.Name, bad.Error()))
 	case errors.As(err, &bad):

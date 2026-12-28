@@ -26,7 +26,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 |---|---|---|---|
 | **Xem** | Bật | `overview` | Tình trạng chung: số task theo trạng thái, hàng chờ, token hôm nay, tên các project, người nhận việc, skill |
 | | | `list_projects`, `list_assignees`, `list_skills`, `list_schedules` | Project; người nhận việc (provider và model, cụm agent); thư viện skill; lịch định kỳ |
-| | | `list_templates` | Các mẫu task đã soạn: tên mẫu, tiêu đề và nội dung của task sẽ tạo, người nhận, project; kèm `name` thì lấy riêng một mẫu với nội dung đầy đủ (xem [Mẫu task](su-dung.md#mẫu-task)) |
+| | | `list_templates` | Các mẫu task đã soạn: tên mẫu, tiêu đề và nội dung của task sẽ tạo, người nhận, project; kèm các chuỗi tuần tự, ghi từng bước sẽ tạo task gì; gửi `name` thì lấy riêng một mẫu với nội dung đầy đủ (xem [Mẫu task](su-dung.md#mẫu-task)) |
 | | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
 | | | `list_backlog` | Các mục trong [backlog](su-dung.md#backlog): số, nội dung, project và các task đã tạo từ mỗi mục; lọc theo project, từ khóa, và lấy cả mục đã xong nếu cần |
 | | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
@@ -35,6 +35,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | | | `get_logs` | Log chi tiết của workbench để tìm lỗi: lọc theo ngày, mức, từ khóa, số task (xem [Log chi tiết](log-bao-mat.md#log-chi-tiết)) |
 | **Task** | Bật | `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay; kèm `backlog` là số các mục backlog mà task sinh ra từ đó); sửa task |
 | | | `create_task_from_template` | Tạo task ở Cần làm từ một mẫu task, gọi theo tên mẫu; đổi được tiêu đề, nội dung, người nhận (`assignee`), project và ưu tiên (`priority`) riêng cho lần này, mẫu không đổi (kèm `run` thì chạy ngay) |
+| | | `create_tasks_from_chain` | Tạo cả dãy task ở Cần làm từ một chuỗi tuần tự, gọi theo tên chuỗi: task sau tự chờ task trước xong nên chạy đúng thứ tự; chọn được project, người nhận, ưu tiên chung cho riêng lần này (kèm `run` thì các bước của agent vào hàng chờ ngay) |
 | | | `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
 | | | `create_template`, `update_template` | Soạn mẫu task mới; sửa mẫu đã có, gọi theo tên mẫu, chỉ trường có gửi mới đổi. Hai tùy chọn tự nhận kết quả và lập plan trước vẫn do bạn chọn ở trang Mẫu task |
 | **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |

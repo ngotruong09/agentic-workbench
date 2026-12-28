@@ -24,11 +24,16 @@ const (
 type chainView struct {
 	store.TaskChain
 	Problem string `json:"problem"`
+	// NeedsProject: có bước giao cho agent hoặc cụm agent mà chưa có project, kể cả sau khi điền project chung của
+	// chuỗi. Chuỗi không hỏng, nhưng tạo task từ nó thì phải chọn project chung.
+	NeedsProject bool `json:"needsProject"`
 }
 
 // chainFields trả về các trường của từng task sẽ tạo từ chuỗi, theo thứ tự, đã kiểm tra như task mới. wide là lựa
 // chọn chung cho cả chuỗi: c.Choice, hoặc thứ bạn chọn lại lúc tạo task. Lỗi badRequest nói rõ bước nào hỏng và vì sao.
-func (s *server) chainFields(ctx context.Context, c store.TaskChain, wide store.TaskChoice) ([]store.TaskFields, error) {
+// mustHaveProject là kiểm tra để tạo task thật: bước giao cho agent mà chưa có project thì trả projectError. Chỉ để xem
+// hoặc lưu chuỗi thì không siết điều đó.
+func (s *server) chainFields(ctx context.Context, c store.TaskChain, wide store.TaskChoice, mustHaveProject bool) ([]store.TaskFields, error) {
 	if len(c.Steps) < minChainSteps {
 		return nil, badRequest("Chuỗi cần ít nhất " + strconv.Itoa(minChainSteps) + " bước.")
 	}
@@ -42,8 +47,11 @@ func (s *server) chainFields(ctx context.Context, c store.TaskChain, wide store.
 			return nil, err
 		}
 		f := c.StepFields(i, t, wide)
-		err = s.cleanTask(ctx, &f)
+		err = s.cleanFields(ctx, &f, mustHaveProject)
 		var bad badRequest
+		if needsProject(err) {
+			return nil, projectError{badRequest(fmt.Sprintf("Bước %d (mẫu %q) giao cho agent mà chưa có project.", i+1, t.Name))}
+		}
 		if errors.As(err, &bad) {
 			return nil, badRequest(fmt.Sprintf("Bước %d (mẫu %q) chưa dùng được: %s", i+1, t.Name, bad.Error()))
 		}
@@ -59,10 +67,22 @@ func (s *server) chainFields(ctx context.Context, c store.TaskChain, wide store.
 	return out, nil
 }
 
+// checkChain trả lỗi nói vì sao chưa tạo được task từ chuỗi với lựa chọn chung wide. Bước hỏng (mẫu đã xóa, thứ mẫu
+// trỏ tới đã xóa) được báo trước; bước thiếu project báo sau, bằng một projectError.
+func (s *server) checkChain(ctx context.Context, c store.TaskChain, wide store.TaskChoice) error {
+	if _, err := s.chainFields(ctx, c, wide, false); err != nil {
+		return err
+	}
+	_, err := s.chainFields(ctx, c, wide, true)
+	return err
+}
+
 func (s *server) chainView(ctx context.Context, c store.TaskChain) (chainView, error) {
 	v := chainView{TaskChain: c}
 	var bad badRequest
-	switch _, err := s.chainFields(ctx, c, c.Choice); {
+	switch err := s.checkChain(ctx, c, c.Choice); {
+	case needsProject(err):
+		v.NeedsProject = true
 	case errors.As(err, &bad):
 		v.Problem = bad.Error()
 	case err != nil:
@@ -223,8 +243,15 @@ func (s *server) deleteTaskChain(r *http.Request) (any, error) {
 // tạo. run là đưa các task của agent và cụm agent vào hàng chờ ngay: bước đầu chạy, các bước sau tự chạy khi bước
 // trước xong.
 func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, wide store.TaskChoice, run bool) ([]store.Task, error) {
-	fields, err := s.chainFields(ctx, c, wide)
+	err := s.checkChain(ctx, c, wide)
+	var fields []store.TaskFields
+	if err == nil {
+		fields, err = s.chainFields(ctx, c, wide, true)
+	}
 	var bad badRequest
+	if needsProject(err) {
+		return nil, projectError{badRequest(fmt.Sprintf("Chưa tạo được task từ chuỗi %q: %s Hãy chọn project chung cho cả chuỗi ở lần tạo này, là repo mà agent sẽ làm việc.", c.Name, err.Error()))}
+	}
 	if errors.As(err, &bad) {
 		return nil, badRequest(fmt.Sprintf("Chuỗi %q chưa dùng được: %s Hãy sửa rồi thử lại.", c.Name, bad.Error()))
 	}

@@ -56,7 +56,7 @@ func templateProps(extra map[string]any) map[string]any {
 		"title":    pStr("Tiêu đề của task sẽ tạo từ mẫu."),
 		"prompt":   pStr("Nội dung giao việc của task sẽ tạo từ mẫu: mô tả đầy đủ việc cần làm, vì agent nhận task chỉ đọc được phần này."),
 		"assignee": pStr(`Người nhận, đúng như trường assignee của list_assignees: "Tôi", "Cụm <tên cụm>", hoặc "<tên provider> · <model>". Chuỗi rỗng là chưa gán, chọn lúc tạo task.`),
-		"project":  pStr("Tên project (xem list_projects). Bắt buộc khi giao cho agent hoặc cụm agent. Chuỗi rỗng là không gắn project."),
+		"project":  pStr("Tên project (xem list_projects). Để trống được, kể cả khi giao cho agent hoặc cụm agent: khi đó project được chọn lúc tạo task từ mẫu. Chuỗi rỗng là không gắn project."),
 		"priority": pStr("Độ ưu tiên: high, normal hoặc low. Mặc định normal."),
 		"skills":   pList("Tên các skill trong thư viện (xem list_skills) mà agent nhận task được dùng."),
 	}, extra)
@@ -68,7 +68,7 @@ func mcpMoreTools() []mcpTool {
 		// ---------- Xem ----------
 		{
 			name: "list_templates", group: store.MCPGroupView, title: "Mẫu task",
-			desc:  "Các mẫu task đã soạn cho những việc hay lặp lại: tên mẫu, tiêu đề và nội dung giao việc của task sẽ tạo, người nhận, project. Nội dung giao việc dài bị cắt bớt; gửi name để lấy riêng một mẫu với nội dung đầy đủ. Mẫu có problem khác rỗng thì chưa dùng được cho tới khi được sửa.",
+			desc:  "Các mẫu task đã soạn cho những việc hay lặp lại (templates): tên mẫu, tiêu đề và nội dung giao việc của task sẽ tạo, người nhận, project. Kèm các chuỗi tuần tự (chains): mỗi chuỗi là dãy mẫu nối nhau, ghi rõ từng bước sẽ tạo task gì; dùng với create_tasks_from_chain. Nội dung giao việc dài bị cắt bớt; gửi name để lấy riêng một mẫu với nội dung đầy đủ. Mẫu hoặc chuỗi có problem khác rỗng thì chưa dùng được cho tới khi được sửa. needsProject là true nghĩa là mẫu (hoặc một bước của chuỗi) giao cho agent mà để trống project: vẫn dùng được, nhưng lúc tạo task phải gửi kèm project.",
 			props: map[string]any{"name": pStr("Tên một mẫu: chỉ trả về mẫu đó, với nội dung giao việc đầy đủ. Bỏ trống thì trả mọi mẫu.")},
 			run:   (*server).mcpTemplates,
 		},
@@ -112,6 +112,20 @@ func mcpMoreTools() []mcpTool {
 
 		// ---------- Task ----------
 		{
+			name: "create_tasks_from_chain", group: store.MCPGroupTask, title: "Tạo task từ chuỗi",
+			desc: "Tạo cả dãy task ở cột Cần làm từ một chuỗi tuần tự (trường chains của list_templates): mỗi bước một task, và task sau tự được đặt chờ task trước xong, nên chúng chạy đúng thứ tự mà không cần đặt gì thêm. project, assignee, priority gửi kèm là lựa chọn chung cho cả chuỗi ở riêng lần này, thay cho lựa chọn chung đã lưu trong chuỗi: project và assignee chỉ điền vào bước còn trống thứ đó, priority áp cho mọi bước không chọn ưu tiên riêng. Mặc định các task chưa chạy; đặt run là true để đưa các bước của agent hoặc cụm agent vào hàng chờ, bước sau chỉ chạy khi bước trước xong (agent sẽ sửa file thật trong project).",
+			props: map[string]any{
+				"chain":    pStr("Tên chuỗi, đúng như trường name trong chains của list_templates."),
+				"project":  pStr("Tên project chung cho các bước chưa có project (xem list_projects). Bỏ trống thì theo chuỗi; chuỗi có needsProject là true thì phải gửi."),
+				"assignee": pStr(`Người nhận chung cho các bước chưa có người nhận, đúng như trường assignee của list_assignees: "Tôi", "Cụm <tên cụm>", hoặc "<tên provider> · <model>". Bỏ trống thì theo chuỗi.`),
+				"priority": pStr("Độ ưu tiên chung: high, normal hoặc low. Bỏ trống thì theo chuỗi."),
+				"run":      pBool("true: đưa các task của agent hoặc cụm agent vào hàng chờ ngay sau khi tạo."),
+			},
+			required: []string{"chain"},
+			verb:     "tạo",
+			run:      (*server).mcpCreateFromChain,
+		},
+		{
 			name: "create_template", group: store.MCPGroupTask, title: "Soạn mẫu task",
 			desc:     "Soạn một mẫu task mới cho việc hay lặp lại, để sau này tạo task bằng create_task_from_template hoặc ở trang Mẫu task. Chưa tạo task nào. Chỉ soạn khi người dùng bảo. Mẫu mới không bật tự nhận kết quả hay lập plan trước; hai tùy chọn đó người dùng chọn ở trang Mẫu task.",
 			props:    templateProps(nil),
@@ -138,7 +152,7 @@ func mcpMoreTools() []mcpTool {
 				"title":    pStr("Tiêu đề riêng cho task này. Bỏ trống thì lấy tiêu đề của mẫu."),
 				"prompt":   pStr("Nội dung giao việc riêng cho task này, thay cho nội dung của mẫu. Bỏ trống thì lấy nội dung của mẫu."),
 				"assignee": pStr(`Người nhận riêng cho task này, đúng như trường assignee của list_assignees: "Tôi", "Cụm <tên cụm>", hoặc "<tên provider> · <model>". Bỏ trống thì theo mẫu.`),
-				"project":  pStr("Tên project riêng cho task này (xem list_projects). Bỏ trống thì theo mẫu."),
+				"project":  pStr("Tên project riêng cho task này (xem list_projects). Bỏ trống thì theo mẫu; mẫu có needsProject là true thì phải gửi."),
 				"priority": pStr("Độ ưu tiên riêng cho task này: high, normal hoặc low. Bỏ trống thì theo mẫu."),
 				"run":      pBool("true: đưa task vào hàng chờ chạy ngay sau khi tạo. Chỉ dùng khi task giao cho agent hoặc cụm agent."),
 			},

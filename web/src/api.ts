@@ -136,6 +136,8 @@ export interface TaskTemplate extends TemplateFields {
   name: string;
   /** Lý do mẫu chưa dùng được (project, agent hoặc cụm của mẫu đã bị xóa); rỗng là dùng được. */
   problem: string;
+  /** Mẫu giao cho agent hoặc cụm agent mà để trống project: không hỏng, nhưng tạo task từ nó thì phải chọn project. */
+  needsProject: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -164,6 +166,8 @@ export interface TaskChain {
   stepChoices: TaskChoice[];
   /** Lý do chuỗi chưa dùng được (một bước trỏ tới mẫu đã xóa hoặc mẫu đang hỏng); rỗng là dùng được. */
   problem: string;
+  /** Có bước giao cho agent mà chưa có project, kể cả sau khi điền project chung: tạo task thì phải chọn project chung. */
+  needsProject: boolean;
   createdAt: string;
   updatedAt: string;
 }

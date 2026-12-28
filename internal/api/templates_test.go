@@ -19,12 +19,9 @@ func TestTaskTemplates(t *testing.T) {
 	var list struct{ Templates []templateView }
 	var bad struct{ Error string }
 
-	// Mẫu được kiểm tra như một task: thiếu tiêu đề, giao cho agent mà không có project đều bị từ chối.
+	// Mẫu được kiểm tra như một task: thiếu tiêu đề thì bị từ chối. (Để trống project thì được: xem TestTemplateWithoutProject.)
 	if code := e.call("POST", "/api/task-templates", map[string]any{"name": "Rỗng"}, &bad); code != http.StatusBadRequest || !strings.Contains(bad.Error, "tiêu đề") {
 		t.Fatalf("mẫu thiếu tiêu đề: HTTP %d %q", code, bad.Error)
-	}
-	if code := e.call("POST", "/api/task-templates", map[string]any{"title": "Việc", "providerId": providerID}, &bad); code != http.StatusBadRequest || !strings.Contains(bad.Error, "project") {
-		t.Fatalf("mẫu giao agent thiếu project: HTTP %d %q", code, bad.Error)
 	}
 
 	// Tạo mẫu: thời gian gửi kèm bị bỏ; có provider mà không nói người nhận thì hiểu là giao cho agent.
@@ -223,7 +220,6 @@ func TestMCPManageTemplates(t *testing.T) {
 		"Đã có mẫu task tên":       {"name": "review pr", "title": "Khác"},
 		"tiêu đề":                  {"name": "Rỗng"},
 		`Không có project tên "x"`: {"title": "Việc", "project": "x"},
-		"project":                  {"title": "Việc", "assignee": "Claude Code (CLI) · haiku"},
 		"không hợp lệ":             {"title": "Việc", "priority": "gấp"},
 	} {
 		if text, failed = c.tool("create_template", args, nil); !failed || !strings.Contains(text, want) {
@@ -270,7 +266,6 @@ func TestMCPManageTemplates(t *testing.T) {
 		"Đã có mẫu task tên":     {"template": "Review PR", "name": "Họp nhóm"},
 		"Không có skill":         {"template": "Review PR", "skills": []string{"khong-co"}},
 		"Thiếu tên của mẫu task": {"title": "x"},
-		"project":                {"template": "Review PR", "project": ""},
 	} {
 		if text, failed = c.tool("update_template", args, nil); !failed || !strings.Contains(text, want) {
 			t.Errorf("update_template %v: failed=%v %s (muốn %q)", args, failed, text, want)
@@ -319,5 +314,113 @@ func TestMCPManageTemplates(t *testing.T) {
 	activity, _ = e.st.ListActivity(context.Background(), 1)
 	if len(activity) != 1 || !strings.Contains(activity[0].Message, "codex") || !strings.Contains(activity[0].Message, `xóa mẫu task "Họp nhóm"`) {
 		t.Errorf("nhật ký xóa: %+v", activity)
+	}
+}
+
+// Mẫu giao cho agent được để trống project; project chỉ bắt buộc lúc tạo task từ mẫu hoặc từ chuỗi.
+func TestTemplateWithoutProject(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	var bad struct{ Error string }
+
+	// Lưu được, trên web và qua cổng MCP; mẫu không bị coi là hỏng, chỉ mang cờ needsProject.
+	var code, note templateView
+	if c := e.call("POST", "/api/task-templates", map[string]any{"title": "Viết code", "providerId": providerID, "model": "haiku"}, &code); c != http.StatusCreated ||
+		code.Assignee != store.AssigneeAgent || code.ProjectID != 0 || code.Problem != "" || !code.NeedsProject {
+		t.Fatalf("lưu mẫu giao agent không project: HTTP %d %+v", c, code)
+	}
+	e.call("POST", "/api/task-templates", map[string]any{"title": "Ghi chú", "assignee": "me"}, &note)
+	if note.NeedsProject || note.Problem != "" {
+		t.Errorf("mẫu việc tự làm không cần project: %+v", note)
+	}
+	c := e.mcp(MCPPath, "codex")
+	var got struct {
+		Name, Project, Problem string
+		NeedsProject           bool
+	}
+	if text, failed := c.tool("create_template", map[string]any{"title": "Review", "assignee": "Claude Code (CLI) · haiku"}, &got); failed || got.Project != "" || got.Problem != "" || !got.NeedsProject {
+		t.Fatalf("create_template không project: failed=%v %s", failed, text)
+	}
+	// Sửa mẫu đang có project thành trống cũng được.
+	var full templateView
+	e.call("POST", "/api/task-templates", map[string]any{"title": "Có project", "projectId": projectID, "providerId": providerID}, &full)
+	if full.NeedsProject {
+		t.Errorf("mẫu có project mà mang cờ needsProject: %+v", full)
+	}
+	if c := e.call("PUT", "/api/task-templates/"+itoa(full.ID), map[string]any{"projectId": 0}, &full); c != http.StatusOK || full.ProjectID != 0 || !full.NeedsProject {
+		t.Errorf("bỏ project của mẫu: HTTP %d %+v", c, full)
+	}
+
+	// Tạo task từ mẫu: thiếu project thì bị từ chối, lỗi bảo chọn project chứ không bảo sửa mẫu; chọn project thì tạo được.
+	path := "/api/task-templates/" + itoa(code.ID) + "/tasks"
+	if c := e.call("POST", path, nil, &bad); c != http.StatusBadRequest || !strings.Contains(bad.Error, "chọn project") || strings.Contains(bad.Error, "sửa mẫu") || e.taskCount() != 0 {
+		t.Fatalf("tạo task từ mẫu thiếu project: HTTP %d %q", c, bad.Error)
+	}
+	if c := e.call("POST", path, map[string]any{"projectId": projectID}, nil); c != http.StatusCreated || e.taskCount() != 1 {
+		t.Fatalf("tạo task có chọn project: HTTP %d", c)
+	}
+	if text, failed := c.tool("create_task_from_template", map[string]any{"template": "Review"}, nil); !failed || !strings.Contains(text, "gửi kèm project") || e.taskCount() != 1 {
+		t.Errorf("create_task_from_template thiếu project: failed=%v %s", failed, text)
+	}
+	if text, failed := c.tool("create_task_from_template", map[string]any{"template": "Review", "project": "repo"}, nil); failed || e.taskCount() != 2 {
+		t.Errorf("create_task_from_template có project: %s", text)
+	}
+
+	// Chuỗi: lưu được dù có bước thiếu project; chuỗi không bị coi là hỏng. Tạo task thì phải có project chung.
+	var chain chainView
+	if c := e.call("POST", "/api/task-chains", map[string]any{"name": "Làm rồi ghi", "steps": []int64{code.ID, note.ID}}, &chain); c != http.StatusCreated || chain.Problem != "" || !chain.NeedsProject {
+		t.Fatalf("lưu chuỗi có bước thiếu project: HTTP %d %+v", c, chain)
+	}
+	chainPath := "/api/task-chains/" + itoa(chain.ID) + "/tasks"
+	if c := e.call("POST", chainPath, nil, &bad); c != http.StatusBadRequest || !strings.Contains(bad.Error, "Bước 1") || !strings.Contains(bad.Error, "project chung") || e.taskCount() != 2 {
+		t.Fatalf("tạo task từ chuỗi thiếu project: HTTP %d %q", c, bad.Error)
+	}
+	if c := e.call("POST", chainPath, map[string]any{"projectId": projectID}, nil); c != http.StatusCreated || e.taskCount() != 4 {
+		t.Fatalf("tạo task từ chuỗi có project chung: HTTP %d, %d task", c, e.taskCount())
+	}
+	var list struct {
+		Chains []struct {
+			Name, Problem string
+			NeedsProject  bool
+		}
+	}
+	if text, failed := c.tool("list_templates", nil, &list); failed || len(list.Chains) != 1 || list.Chains[0].Problem != "" || !list.Chains[0].NeedsProject {
+		t.Errorf("list_templates với chuỗi thiếu project: %s", text)
+	}
+	if text, failed := c.tool("create_tasks_from_chain", map[string]any{"chain": "Làm rồi ghi"}, nil); !failed || !strings.Contains(text, "project chung") || e.taskCount() != 4 {
+		t.Errorf("create_tasks_from_chain thiếu project: failed=%v %s", failed, text)
+	}
+	if text, failed := c.tool("create_tasks_from_chain", map[string]any{"chain": "Làm rồi ghi", "project": "repo"}, nil); failed || e.taskCount() != 6 {
+		t.Errorf("create_tasks_from_chain có project: %s", text)
+	}
+	// Chuỗi đã lưu sẵn project chung thì không còn cờ needsProject.
+	if c := e.call("PUT", "/api/task-chains/"+itoa(chain.ID), map[string]any{"choice": map[string]any{"projectId": projectID}}, &chain); c != http.StatusOK || chain.NeedsProject || chain.Problem != "" {
+		t.Errorf("chuỗi có project chung: HTTP %d %+v", c, chain)
+	}
+
+	// Mẫu hỏng thật (provider đã xóa) vẫn là hỏng, kể cả khi cũng thiếu project.
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, &hub)
+	var lost templateView
+	e.call("POST", "/api/task-templates", map[string]any{"title": "Hỏi hub", "providerId": hub.ID, "model": "m1"}, &lost)
+	e.call("DELETE", "/api/providers/"+itoa(hub.ID), nil, nil)
+	var all struct{ Templates []templateView }
+	e.call("GET", "/api/task-templates", nil, &all)
+	found := false
+	for _, v := range all.Templates {
+		if v.ID == lost.ID {
+			found = true
+			if v.Problem == "" || v.NeedsProject {
+				t.Errorf("mẫu mất provider phải là mẫu hỏng: %+v", v)
+			}
+		}
+	}
+	if !found {
+		t.Error("không thấy mẫu mất provider trong danh sách")
+	}
+
+	// Task thường thì vẫn như cũ: giao cho agent mà không có project là bị từ chối.
+	if c := e.call("POST", "/api/tasks", map[string]any{"title": "Việc", "providerId": providerID}, &bad); c != http.StatusBadRequest || !strings.Contains(bad.Error, "project") {
+		t.Errorf("task giao agent thiếu project: HTTP %d %q", c, bad.Error)
 	}
 }

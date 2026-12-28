@@ -192,3 +192,111 @@ func TestTemplatesForOtherChannels(t *testing.T) {
 		t.Errorf("mẫu hỏng mà vẫn tạo thêm task: trước %d, sau %d", len(before.Tasks), len(after.Tasks))
 	}
 }
+
+func TestMCPTasksFromChain(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	c := e.mcp(MCPPath, "codex")
+	tpl := func(body map[string]any) int64 {
+		t.Helper()
+		var v templateView
+		if code := e.call("POST", "/api/task-templates", body, &v); code != http.StatusCreated {
+			t.Fatalf("tạo mẫu %v: HTTP %d", body["title"], code)
+		}
+		return v.ID
+	}
+	code := tpl(map[string]any{"title": "Viết code", "prompt": "Làm tính năng.", "projectId": projectID, "providerId": providerID, "model": "haiku"})
+	review := tpl(map[string]any{"title": "Review", "prompt": "Soát lại thay đổi.", "projectId": projectID, "providerId": providerID, "model": "haiku"})
+	check := tpl(map[string]any{"title": "Tự kiểm tra trên UAT"})
+	if c := e.call("POST", "/api/task-chains", map[string]any{"name": "Làm tính năng", "steps": []int64{code, review, check}}, nil); c != http.StatusCreated {
+		t.Fatalf("tạo chuỗi: HTTP %d", c)
+	}
+
+	// Xem: chuỗi nằm cạnh các mẫu, từng bước ghi mẫu nào và task sẽ tạo.
+	var list struct {
+		Templates []struct{ Name string }
+		Chains    []struct {
+			Name, Problem string
+			Steps         []struct {
+				Step                                         int
+				Template, Title, Assignee, Project, Priority string
+			}
+		}
+	}
+	text, failed := c.tool("list_templates", nil, &list)
+	if failed || len(list.Templates) != 3 || len(list.Chains) != 1 || list.Chains[0].Name != "Làm tính năng" || list.Chains[0].Problem != "" || len(list.Chains[0].Steps) != 3 {
+		t.Fatalf("list_templates: %s", text)
+	}
+	if s := list.Chains[0].Steps; s[0].Step != 1 || s[0].Template != "Viết code" || s[0].Assignee != "Claude Code (CLI) · haiku" || s[0].Project != "repo" || s[2].Title != "Tự kiểm tra trên UAT" || s[2].Assignee != "" {
+		t.Errorf("các bước của chuỗi: %+v", s)
+	}
+
+	// Tạo: mỗi bước một task ở Cần làm, task sau chờ task trước; tên chuỗi không phân biệt hoa thường; mặc định không chạy.
+	var made struct {
+		Chain string
+		Tasks []mcpTask
+	}
+	if text, failed = c.tool("create_tasks_from_chain", map[string]any{"chain": "làm TÍNH năng"}, &made); failed || made.Chain != "Làm tính năng" || len(made.Tasks) != 3 {
+		t.Fatalf("create_tasks_from_chain: failed=%v %s", failed, text)
+	}
+	for i, task := range made.Tasks {
+		var deps []int64
+		if i > 0 {
+			deps = []int64{made.Tasks[i-1].ID}
+		}
+		if task.Status != store.StatusTodo || !slices.Equal(task.DependsOn, deps) {
+			t.Errorf("bước %d: %q %s chờ %v, muốn todo chờ %v", i+1, task.Title, task.Status, task.DependsOn, deps)
+		}
+	}
+	if made.Tasks[0].Title != "Viết code" || made.Tasks[2].Title != "Tự kiểm tra trên UAT" || made.Tasks[2].Assignee != "" || e.taskCount() != 3 {
+		t.Errorf("task của chuỗi: %+v", made.Tasks)
+	}
+	activity, _ := e.st.ListActivity(context.Background(), 1)
+	if len(activity) != 1 || !strings.Contains(activity[0].Message, "codex") || !strings.Contains(activity[0].Message, `tạo 3 task từ chuỗi "Làm tính năng"`) {
+		t.Errorf("nhật ký: %+v", activity)
+	}
+
+	// Lựa chọn chung cho riêng lần này: người nhận chỉ điền vào bước còn trống, ưu tiên áp cho mọi bước.
+	if text, failed = c.tool("create_tasks_from_chain", map[string]any{"chain": "Làm tính năng", "assignee": "Tôi", "priority": "high"}, &made); failed || len(made.Tasks) != 3 ||
+		made.Tasks[0].Assignee != "Claude Code (CLI) · haiku" || made.Tasks[2].Assignee != "Tôi" || made.Tasks[0].Priority != "high" || made.Tasks[2].Priority != "high" ||
+		!slices.Equal(made.Tasks[2].DependsOn, []int64{made.Tasks[1].ID}) {
+		t.Fatalf("tạo với lựa chọn chung: failed=%v %s", failed, text)
+	}
+
+	// run: bước đầu của agent vào hàng chờ, các bước sau chờ bước trước.
+	if text, failed = c.tool("create_tasks_from_chain", map[string]any{"chain": "Làm tính năng", "run": true}, &made); failed || len(made.Tasks) != 3 ||
+		made.Tasks[0].Status == store.StatusTodo || !slices.Equal(made.Tasks[1].BlockedBy, []int64{made.Tasks[0].ID}) || made.Tasks[2].Status != store.StatusTodo {
+		t.Fatalf("tạo và chạy: failed=%v %s", failed, text)
+	}
+
+	// Lỗi nói rõ cách sửa và không tạo task nào: chuỗi không có, project lạ, ưu tiên sai, thiếu tên chuỗi.
+	before := e.taskCount()
+	for want, args := range map[string]map[string]any{
+		"list_templates":           {"chain": "Không có"},
+		`Không có project tên "x"`: {"chain": "Làm tính năng", "project": "x"},
+		"không hợp lệ":             {"chain": "Làm tính năng", "priority": "gấp"},
+		"Thiếu chain":              {},
+	} {
+		if text, failed = c.tool("create_tasks_from_chain", args, nil); !failed || !strings.Contains(text, want) {
+			t.Errorf("create_tasks_from_chain %v: failed=%v %s (muốn %q)", args, failed, text, want)
+		}
+	}
+	if e.taskCount() != before {
+		t.Errorf("lời gọi lỗi mà vẫn tạo task: %d -> %d", before, e.taskCount())
+	}
+
+	// Chuỗi hỏng (một mẫu của nó bị xóa): list_templates ghi lý do, tạo task bị từ chối.
+	e.call("DELETE", "/api/task-templates/"+itoa(review), nil, nil)
+	if text, failed = c.tool("list_templates", nil, &list); failed || len(list.Chains) != 1 || list.Chains[0].Problem == "" {
+		t.Errorf("chuỗi hỏng: %s", text)
+	}
+	if text, failed = c.tool("create_tasks_from_chain", map[string]any{"chain": "Làm tính năng"}, nil); !failed || !strings.Contains(text, "chưa dùng được") || e.taskCount() != before {
+		t.Errorf("tạo từ chuỗi hỏng: failed=%v %s", failed, text)
+	}
+
+	// Tắt nhóm Task thì không tạo được từ chuỗi.
+	e.allowGroups(store.MCPGroupView)
+	if _, failed = c.tool("create_tasks_from_chain", map[string]any{"chain": "Làm tính năng"}, nil); !failed {
+		t.Error("nhóm Task tắt mà vẫn tạo được task từ chuỗi")
+	}
+}

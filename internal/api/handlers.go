@@ -398,8 +398,31 @@ func manualStatus(s string) bool {
 	return s == store.StatusTodo || s == store.StatusDoing || s == store.StatusReview || s == store.StatusDone
 }
 
+// projectError là lỗi "giao cho agent mà chưa có project". Nó vẫn là một badRequest (qua Unwrap), nhưng tách riêng
+// để nơi dùng mẫu task nhận ra: mẫu thiếu project không hỏng, chỉ cần chọn project lúc tạo task.
+type projectError struct{ bad badRequest }
+
+func (e projectError) Error() string { return e.bad.Error() }
+func (e projectError) Unwrap() error { return e.bad }
+
+// needsProject cho biết err có phải là lỗi thiếu project hay không.
+func needsProject(err error) bool {
+	var p projectError
+	return errors.As(err, &p)
+}
+
 // cleanTask chuẩn hóa và kiểm tra các trường của task trước khi lưu.
 func (s *server) cleanTask(ctx context.Context, f *store.TaskFields) error {
+	return s.cleanFields(ctx, f, true)
+}
+
+// cleanTemplate kiểm tra các trường của một mẫu task như một task, trừ một điều: giao cho agent hoặc cụm agent mà để
+// trống project vẫn được. Project chỉ bắt buộc lúc tạo task từ mẫu hoặc từ chuỗi.
+func (s *server) cleanTemplate(ctx context.Context, f *store.TaskFields) error {
+	return s.cleanFields(ctx, f, false)
+}
+
+func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveProject bool) error {
 	f.Title, f.Prompt, f.Model, f.DueDate = strings.TrimSpace(f.Title), strings.TrimSpace(f.Prompt), strings.TrimSpace(f.Model), strings.TrimSpace(f.DueDate)
 	if f.Priority == "" {
 		f.Priority = store.PriorityNormal
@@ -454,8 +477,8 @@ func (s *server) cleanTask(ctx context.Context, f *store.TaskFields) error {
 	if f.Skills == "" {
 		f.SkillsMust = false
 	}
-	if f.ProjectID == 0 {
-		return badRequest("Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.")
+	if f.ProjectID == 0 && mustHaveProject {
+		return projectError{"Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc."}
 	}
 	if f.Assignee == store.AssigneeCrew {
 		// Provider và model của task giao cho cụm nằm trong định nghĩa cụm. Cụm có quy trình riêng nên không có bước duyệt plan.

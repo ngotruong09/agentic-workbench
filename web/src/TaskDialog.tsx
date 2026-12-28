@@ -192,8 +192,9 @@ export function TaskDialog(props: {
 
   function chooseWho(value: string) {
     setWho(value);
-    // Agent cần một repo để làm việc: chọn sẵn project đầu tiên, bạn đổi lại được.
-    if ((value.startsWith("agent:") || value.startsWith("crew:")) && projectId === 0 && projects.length > 0) setProjectId(projects[0].id);
+    // Agent cần một repo để làm việc: chọn sẵn project đầu tiên, bạn đổi lại được. Mẫu thì không chọn sẵn: mẫu được để
+    // trống project, tới lúc tạo task mới phải chọn.
+    if (!tpl && (value.startsWith("agent:") || value.startsWith("crew:")) && projectId === 0 && projects.length > 0) setProjectId(projects[0].id);
   }
 
   // Agent đã bắt đầu làm, hoặc task đã đóng: backend chỉ cho sửa các trường không đổi đề bài.
@@ -205,7 +206,7 @@ export function TaskDialog(props: {
   const stale = dependsOn.filter((id) => !candidates.some((t) => t.id === id));
 
   let problem = "";
-  if (isAuto && projectId === 0) problem = "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.";
+  if (isAuto && projectId === 0 && !tpl) problem = "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.";
   else if (starting && who === "") problem = "Chọn người nhận để bắt đầu làm task này.";
   else if (dueClock !== "" && dueDay === "") problem = "Hạn chót có giờ thì cần chọn cả ngày.";
   const ready = title.trim() !== "" && problem === "" && !action.busy;
@@ -422,9 +423,9 @@ export function TaskDialog(props: {
           </p>
         )}
         <label>
-          Project{isAuto ? "" : " (không bắt buộc)"}
+          Project{isAuto && !tpl ? "" : " (không bắt buộc)"}
           <select value={projectId} onChange={(e) => setProjectId(Number(e.target.value))} disabled={locked}>
-            <option value={0}>Không có</option>
+            <option value={0}>{tpl && isAuto ? "Để trống, chọn khi tạo task" : "Không có"}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -432,7 +433,10 @@ export function TaskDialog(props: {
             ))}
           </select>
         </label>
-        {isAuto && projects.length === 0 && (
+        {tpl && isAuto && projectId === 0 && (
+          <p className="muted small">Mẫu để trống project thì mỗi lần tạo task từ mẫu, hoặc từ chuỗi có mẫu này, bạn chọn project lúc đó.</p>
+        )}
+        {isAuto && !tpl && projects.length === 0 && (
           <p className="banner banner-warn">
             Chưa có project nào. Vào <a href="#/settings">Cài đặt</a> để khai báo repo mà agent sẽ làm việc.
           </p>

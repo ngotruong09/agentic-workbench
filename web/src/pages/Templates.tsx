@@ -255,6 +255,7 @@ export default function TemplatesPage() {
                           </span>
                         )}
                         {c.problem && <span className="grid-problem">{c.problem}</span>}
+                        {c.needsProject && !c.problem && <span className="grid-note">Có bước chưa có project: chọn project chung khi tạo task.</span>}
                       </td>
                       <td className="grid-steps" title={names.map((n, i) => `${i + 1}. ${n}`).join("\n")}>
                         {names.join(" → ")}
@@ -355,7 +356,7 @@ export default function TemplatesPage() {
                       {t.title}
                     </td>
                     <td className="nowrap">{who(t)}</td>
-                    <td className="nowrap">{project(t)}</td>
+                    <td className="nowrap">{t.needsProject ? <span className="muted" title="Mẫu để trống project: bạn chọn project lúc tạo task">Chọn khi tạo task</span> : project(t)}</td>
                     <td className="nowrap">{PRIORITY_LABELS[t.priority]}</td>
                     <td className="grid-clip small" title={options(t)}>
                       {options(t)}

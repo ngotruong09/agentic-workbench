@@ -269,11 +269,19 @@ type fakeTemplates struct {
 
 // check là quy tắc duy nhất của bản giả: việc giao cho agent hoặc cụm thì project phải còn đó.
 func (f fakeTemplates) check(ctx context.Context, fields store.TaskFields) error {
+	if fields.ProjectID == 0 && store.Automated(fields.Assignee) {
+		return errFakeNoProject
+	}
 	if _, err := f.st.GetProject(ctx, fields.ProjectID); err != nil && store.Automated(fields.Assignee) {
 		return Error("Project của mẫu không còn nữa.")
 	}
 	return nil
 }
+
+// errFakeNoProject là lỗi "mẫu để trống project" của bản giả: mẫu không hỏng, chọn project là tạo được.
+var errFakeNoProject = Error("Bước giao cho agent mà chưa có project.")
+
+func (fakeTemplates) NeedsProject(err error) bool { return err == errFakeNoProject }
 
 func (f fakeTemplates) CheckTemplate(ctx context.Context, t store.TaskTemplate, pick store.TaskChoice) error {
 	fields := t.Fields()

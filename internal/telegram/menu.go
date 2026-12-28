@@ -19,6 +19,9 @@ type Templates interface {
 	// người nhận, ưu tiên chọn lại cho task tạo từ mẫu; wide là lựa chọn chung cho cả chuỗi.
 	CheckTemplate(ctx context.Context, t store.TaskTemplate, pick store.TaskChoice) error
 	CheckChain(ctx context.Context, c store.TaskChain, wide store.TaskChoice) error
+	// NeedsProject cho biết lỗi của hai hàm trên có phải chỉ là thiếu project: mẫu hoặc chuỗi không hỏng, chọn project
+	// là tạo được task.
+	NeedsProject(err error) bool
 	// FromTemplate tạo một task từ mẫu. FromChain tạo mỗi bước của chuỗi một task, task sau chờ task trước xong.
 	// run là cho các task của agent và cụm agent vào hàng chờ ngay.
 	FromTemplate(ctx context.Context, id int64, pick store.TaskChoice, run bool) (store.Task, error)
@@ -168,7 +171,8 @@ func (s *session) menuList(ctx context.Context, m *menu) (string, keyboard) {
 			break
 		}
 		label := "Mẫu: " + short(t.Name, 50)
-		if b.templates.CheckTemplate(ctx, t, store.TaskChoice{}) != nil {
+		// Mẫu để trống project không hỏng: chọn project lúc tạo là được, nên không gắn dấu cảnh báo.
+		if err := b.templates.CheckTemplate(ctx, t, store.TaskChoice{}); err != nil && !b.templates.NeedsProject(err) {
 			label = "⚠️ " + label
 		}
 		kb = append(kb, []button{{Text: label, Data: menuData(m, menuTemplate, strconv.FormatInt(t.ID, 10))}})
@@ -179,7 +183,7 @@ func (s *session) menuList(ctx context.Context, m *menu) (string, keyboard) {
 			break
 		}
 		label := fmt.Sprintf("Chuỗi: %s (%d bước)", short(c.Name, 40), len(c.Steps))
-		if b.templates.CheckChain(ctx, c, c.Choice) != nil {
+		if err := b.templates.CheckChain(ctx, c, c.Choice); err != nil && !b.templates.NeedsProject(err) {
 			label = "⚠️ " + label
 		}
 		kb = append(kb, []button{{Text: label, Data: menuData(m, menuChain, strconv.FormatInt(c.ID, 10))}})
@@ -254,6 +258,8 @@ func (s *session) templateView(ctx context.Context, m *menu) (text string, kb ke
 		}
 	}
 	switch err := b.templates.CheckTemplate(ctx, t, m.pick); {
+	case err != nil && b.templates.NeedsProject(err):
+		sb.WriteString("\n\nMẫu này để trống project. Bấm Đổi project bên dưới để chọn project cho task này, rồi tạo.")
 	case err != nil && m.pick.Empty():
 		sb.WriteString("\n\n⚠️ Mẫu chưa dùng được: " + err.Error() + " Hãy sửa ở trang Mẫu task của workbench, hoặc chọn lại bằng các nút bên dưới.")
 	case err != nil:
@@ -305,6 +311,8 @@ func (s *session) chainView(ctx context.Context, m *menu) (text string, kb keybo
 	}
 	n := len(c.Steps)
 	switch err := b.templates.CheckChain(ctx, c, m.pick); {
+	case err != nil && b.templates.NeedsProject(err):
+		sb.WriteString("\n\n" + err.Error() + " Bấm Project chung bên dưới để chọn project cho cả chuỗi, rồi tạo.")
 	case err != nil:
 		sb.WriteString("\n\n⚠️ Chuỗi chưa dùng được: " + err.Error() + " Hãy chọn lại bằng các nút bên dưới, hoặc sửa ở trang Mẫu task của workbench.")
 	case auto:

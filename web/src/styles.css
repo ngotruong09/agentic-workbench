@@ -3936,6 +3936,13 @@ table.grid td.grid-name {
   margin-left: 8px;
 }
 
+.grid-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
 .grid-problem {
   display: block;
   margin-top: 2px;

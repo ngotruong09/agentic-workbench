@@ -48,7 +48,7 @@ var mcpVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 const mcpInstructions = `Workbench là công cụ giao việc cho AI agent trên máy của người dùng. Một task có tiêu đề, nội dung giao việc, người nhận (người dùng, một agent, hoặc một cụm agent), project (thư mục git mà agent làm việc) và trạng thái.
 - Muốn biết workbench đang có gì thì gọi overview trước; tên project, người nhận và skill lấy từ list_projects, list_assignees, list_skills.
-- Người dùng nhắc tới một mẫu task (task soạn sẵn cho việc hay lặp lại) thì xem bằng list_templates và tạo task từ mẫu bằng create_task_from_template, đừng tự điền lại bằng create_task. Soạn mẫu mới bằng create_template, sửa mẫu bằng update_template, và chỉ khi người dùng bảo.
+- Người dùng nhắc tới một mẫu task (task soạn sẵn cho việc hay lặp lại) thì xem bằng list_templates và tạo task từ mẫu bằng create_task_from_template, đừng tự điền lại bằng create_task. Chuỗi tuần tự (nhiều mẫu nối nhau, cũng nằm trong list_templates) thì tạo cả dãy task bằng create_tasks_from_chain: các task tự chờ nhau theo thứ tự. Soạn mẫu mới bằng create_template, sửa mẫu bằng update_template, và chỉ khi người dùng bảo.
 - Backlog là nơi người dùng ghi ý tưởng, user story chưa thành task; đọc bằng list_backlog. Một mục có thể tách thành nhiều task và nhiều mục có thể gộp thành một task: khi tạo task từ backlog, ghi số các mục đó vào trường backlog của create_task. Bạn không sửa, không xóa và không đánh dấu xong mục backlog: đó là việc của người dùng.
 - Trạng thái của task: todo (cần làm), doing (người đang tự làm), queued (trong hàng chờ), running (agent đang chạy), waiting (agent chờ người dùng duyệt plan hoặc trả lời), review (chờ người dùng duyệt kết quả), done, failed, canceled, discarded.
 - Ngày giờ đều theo giờ của máy chạy workbench, dạng YYYY-MM-DD HH:MM.
@@ -168,7 +168,7 @@ type mcpGroup struct {
 
 var mcpGroups = []mcpGroup{
 	{store.MCPGroupView, "Xem", "Xem project, task, backlog, mẫu task, người nhận việc, cụm agent, skill, lịch, mức dùng, báo cáo theo kỳ, nhật ký, log chi tiết và quyền của agent. Không đổi gì.", false},
-	{store.MCPGroupTask, "Task", "Tạo (kể cả từ mẫu task), sửa, cho chạy và dừng task. Soạn và sửa mẫu task.", false},
+	{store.MCPGroupTask, "Task", "Tạo (kể cả từ mẫu task và chuỗi tuần tự), sửa, cho chạy và dừng task. Soạn và sửa mẫu task.", false},
 	{store.MCPGroupDecide, "Duyệt và xóa task", "Duyệt plan, nhận kết quả, bỏ task, xóa task, xóa mẫu task. Bỏ và xóa không làm lại được.", true},
 	{store.MCPGroupCrew, "Cụm agent", "Tạo và sửa cụm agent.", false},
 	{store.MCPGroupSkill, "Skill", "Tạo và sửa skill trong thư viện.", false},

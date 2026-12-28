@@ -141,7 +141,7 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 
 	// Bật hết: đủ mọi tool, và việc bật tắt được ghi nhật ký.
 	e.allowGroups(store.MCPGroups...)
-	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 38 {
+	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 39 {
 		t.Errorf("bật hết nhóm: %d tool, muốn %d", len(names), len(mcpTools))
 	}
 	activity, _ := e.st.ListActivity(context.Background(), 1)

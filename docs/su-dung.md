@@ -110,8 +110,9 @@ Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** v
 - **Đổi cả tiêu đề, nội dung trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
 - **Lưu task có sẵn thành mẫu.** Trong trang của task, bấm **Lưu thành mẫu**.
 - **Nhờ agent tạo.** Trong Chat, nói “tạo task từ mẫu …” là agent tạo giúp, đổi được tiêu đề, nội dung, project, người nhận và ưu tiên riêng cho lần đó. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được.
-- **Nhờ agent soạn và sửa mẫu.** Nói “lưu việc này thành mẫu …” hoặc “sửa mẫu … thành …” là agent soạn hoặc sửa giúp: tên mẫu, tiêu đề, nội dung, người nhận, project, ưu tiên, skill. Hai tùy chọn duyệt plan trước và tự nhận kết quả, cùng MCP server của mẫu, vẫn do bạn chọn ở trang Mẫu task; mẫu agent sửa thì giữ nguyên những thứ đó. Agent chỉ xóa được mẫu khi bạn bật nhóm **Duyệt và xóa task** ở Cài đặt, và không xóa được mẫu đang nằm trong một chuỗi. Chuỗi tuần tự thì agent không tạo hay sửa.
+- **Nhờ agent soạn và sửa mẫu.** Nói “lưu việc này thành mẫu …” hoặc “sửa mẫu … thành …” là agent soạn hoặc sửa giúp: tên mẫu, tiêu đề, nội dung, người nhận, project, ưu tiên, skill. Hai tùy chọn duyệt plan trước và tự nhận kết quả, cùng MCP server của mẫu, vẫn do bạn chọn ở trang Mẫu task; mẫu agent sửa thì giữ nguyên những thứ đó. Agent chỉ xóa được mẫu khi bạn bật nhóm **Duyệt và xóa task** ở Cài đặt, và không xóa được mẫu đang nằm trong một chuỗi. Chuỗi tuần tự thì agent không soạn hay sửa, chỉ tạo task từ chuỗi đã có.
 - Sửa hay xóa mẫu không đụng tới các task đã tạo từ nó. Tên mẫu không được trùng nhau; để trống thì mẫu lấy tên theo tiêu đề.
+- **Mẫu được để trống project**, kể cả khi giao cho agent hoặc cụm agent. Project chỉ bắt buộc lúc tạo task: hộp tạo task yêu cầu bạn chọn project rồi mới tạo. Trong lưới, cột Project của mẫu như vậy ghi “Chọn khi tạo task”.
 - Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa**. Bấm **Sửa** để chọn lại cho mẫu, hoặc bấm **Tạo task** rồi chọn lại trong hộp tạo task cho riêng lần đó.
 
 **Chuỗi tuần tự.** Việc gồm nhiều bước nối nhau (ví dụ viết code, rồi review, rồi tự kiểm tra) thì ghép các mẫu thành một chuỗi, ở phần **Chuỗi tuần tự** của trang Mẫu task.
@@ -124,7 +125,10 @@ Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** v
 - **Chạy liền mạch.** Mặc định bước sau chỉ chạy khi bạn đã nhận kết quả của bước trước, tức là chuỗi dừng ở từng bước chờ bạn duyệt. Tick **Chạy liền mạch** trên chuỗi thì các bước của agent trước bước cuối tự nhận kết quả và chuỗi chạy một mạch; bước cuối vẫn theo cài đặt của mẫu.
 - **Bước sau thấy gì.** Các bước làm chung một thư mục project thì bước sau thấy file bước trước đã sửa, nhưng không thấy cuộc trò chuyện của bước trước. Cần gì thì viết rõ trong nội dung của mẫu. Các bước đặt ở project khác nhau thì không thấy file của nhau.
 - **Trong form Task mới.** Ô **Dùng mẫu** chia hai nhóm: *Mẫu độc lập* điền sẵn form; *Chuỗi tuần tự* đổi form thành ba ô chọn chung và danh sách task sẽ tạo, kèm nút **Tạo N task** và **Tạo và chạy**.
-- Một bước trỏ tới mẫu đã bị xóa, hoặc giao cho agent mà không có project, thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa chuỗi hoặc chọn lại lúc tạo. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
+- Một bước trỏ tới mẫu đã bị xóa, hoặc tới mẫu đang hỏng, thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa chuỗi hoặc chọn lại lúc tạo.
+- Chuỗi có bước giao cho agent mà chưa có project thì vẫn lưu được và không bị coi là hỏng; lưới ghi chú “chọn project chung khi tạo task”. Lúc tạo task, bạn chọn project chung trong hộp tạo task; còn bước nào thiếu project thì hộp báo rõ bước đó và không tạo task nào. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
+
+**Nhờ agent tạo task từ chuỗi.** Trong Chat, nói “tạo task từ chuỗi …” là agent tạo cả dãy task giúp; task sau tự được đặt chạy sau task trước, đúng như khi bạn bấm trên giao diện. Agent chọn được project, người nhận, ưu tiên chung cho riêng lần đó, và cho chạy luôn nếu bạn bảo. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được.
 
 **Qua Telegram.** Gửi `/mau` cho bot để chọn một mẫu hoặc một chuỗi, xem trước, chọn lại project, người nhận, ưu tiên nếu cần, rồi tạo task (và cho chạy luôn nếu muốn). Xem [Telegram](telegram.md).
 
