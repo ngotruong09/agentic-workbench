@@ -8,7 +8,9 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET | `/health`, `/status` | `status`: số task đang chạy, đang chờ, chờ duyệt; token hôm nay; lý do hàng chờ tạm dừng |
+| GET | `/health` | Workbench tự giới thiệu: `app`, `pid`, `exe`, `db`, `build`, `startedAt`, số task và lượt chat đang chạy dở (`runningTasks`, `runningChats`), `canStop`. Một bản workbench vừa được mở đọc nó để biết ai đang giữ cổng |
+| POST | `/shutdown` | Tắt workbench đàng hoàng: dừng agent, ghi xong trạng thái rồi thoát. `{"reason"}` tùy chọn, được ghi vào nhật ký. Dùng cho `-restart` và `-stop` |
+| GET | `/status` | Số task đang chạy, đang chờ, chờ duyệt; token hôm nay; lý do hàng chờ tạm dừng |
 | GET, POST | `/projects` | POST `{"repoPath", "name"}` |
 | DELETE | `/projects/{id}` | 409 nếu còn task hoặc lịch dùng |
 | POST | `/projects/{id}/open` | Mở thư mục repo trên máy |

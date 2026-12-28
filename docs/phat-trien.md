@@ -29,7 +29,8 @@ Test không gọi model thật:
 
 | Đường dẫn | Nội dung |
 |---|---|
-| `main.go` | Đọc cấu hình, khởi động engine và server; lệnh con `mcp` chạy cầu nối stdio tới MCP server, lệnh con `mantis-mcp` chạy MCP server cho MantisBT |
+| `main.go` | Đọc tham số, xử lý chuyện đã có một workbench đang chạy (mở nó, thay nó, `-restart`, `-stop`), rồi giao cho `internal/app` |
+| `internal/app` | Dựng và chạy workbench: giữ cổng trước rồi mới mở database, khởi động engine, bot, server; nhận ra workbench đang chạy sẵn qua `/api/health` và tắt nó qua `/api/shutdown` (`instance.go`); lệnh con `mcp` và `mantis-mcp` (`subcommand.go`) |
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
 | `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
@@ -44,5 +45,5 @@ Test không gọi model thật:
 | `internal/applog` | Log chi tiết ra file (`log/slog`, ghi bất đồng bộ): mỗi ngày một file, tự xóa file cũ, che API key và token, đọc lại theo bộ lọc |
 | `internal/api` | REST API, luồng log SSE, địa chỉ A2A của các cụm, MCP server của workbench (`mcp.go`, các tool ngoài phần task ở `mcpmore.go`, cầu nối stdio ở `mcpbridge.go`), báo cáo theo kỳ và xuất Excel (`report.go`) và phục vụ giao diện |
 | `crew/` | Python: dựng và chạy cụm CrewAI (`workbench_crew`), tool `call_crew` gọi cụm khác qua A2A, và test. `embed.go` nhúng mã này vào binary |
-| `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary |
+| `web/` | Giao diện React + Vite; `web/dist` được nhúng vào binary. `web/public` chứa phần để trình duyệt cài giao diện thành ứng dụng: `manifest.json`, các icon, và `sw.js` (service worker không lưu đệm gì, chỉ hiện trang “Workbench chưa chạy” khi không gọi được server) |
 | `docs/` | Tài liệu chi tiết; `docs/images` là hình chụp dùng trong `README.md`, chụp từ dữ liệu mẫu |

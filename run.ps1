@@ -7,6 +7,10 @@ pnpm --dir web install --frozen-lockfile
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 pnpm --dir web build
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
+# Workbench đang chạy giữ file bin\workbench.exe nên không build đè lên được: yêu cầu nó tắt đàng hoàng trước. Chạy bằng
+# mã nguồn hiện tại để bản đang chạy là bản cũ cũng tắt được. Nó đang chạy dở việc thì lệnh này hỏi lại bạn.
+go run . -stop @args
+if ($LASTEXITCODE) { exit $LASTEXITCODE }
 go build -o bin\workbench.exe .
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 # MCP server cho MantisBT và Redmine, chạy riêng được mà không cần workbench.

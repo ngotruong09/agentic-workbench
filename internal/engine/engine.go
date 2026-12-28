@@ -129,6 +129,14 @@ func (e *Engine) Start(ctx context.Context) error {
 // Wait chờ vòng điều phối và mọi lần chạy kết thúc (sau khi ctx của Start bị hủy).
 func (e *Engine) Wait() { e.wg.Wait() }
 
+// Busy đếm việc đang chạy dở trong tiến trình này: số task có agent đang chạy và số phiên chat có agent đang trả lời.
+// Tắt workbench lúc này thì các việc đó bị dừng giữa chừng.
+func (e *Engine) Busy() (tasks, chats int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return len(e.active), len(e.chats)
+}
+
 // Tick chạy một vòng điều phối: kích hoạt lịch tới hạn và các task tới giờ bắt đầu, rồi khởi chạy các task trong hàng chờ.
 func (e *Engine) Tick(ctx context.Context) {
 	if ctx.Err() != nil {

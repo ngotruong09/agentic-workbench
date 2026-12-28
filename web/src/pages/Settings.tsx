@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type McpInfo, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
+import { useInstall } from "../install";
 import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll } from "../ui";
 
 export default function SettingsPage() {
@@ -10,6 +11,7 @@ export default function SettingsPage() {
       <McpSection />
       <ConnectSection />
       <TelegramSection />
+      <AppSection />
       <LimitsSection />
       <LogSection />
     </div>
@@ -681,6 +683,42 @@ function TelegramSection() {
           {note}
         </p>
       )}
+    </section>
+  );
+}
+
+/** Cài giao diện thành một ứng dụng của Windows bằng chính trình duyệt: cửa sổ riêng, icon ở Desktop, Start Menu và taskbar. */
+function AppSection() {
+  const app = useInstall();
+  return (
+    <section className="card" aria-labelledby="app-heading">
+      <h3 id="app-heading">Dùng như một ứng dụng</h3>
+      <p className="muted small">
+        Trình duyệt Edge hoặc Chrome cài được Workbench thành một ứng dụng: nó mở trong cửa sổ riêng không có thanh địa chỉ, có icon ở
+        Start Menu, ghim được xuống taskbar và tạo được shortcut ở Desktop. Cửa sổ đó chỉ là giao diện: phần làm việc vẫn là chương trình{" "}
+        <code>workbench.exe</code>, nên nó phải đang chạy. Mở ứng dụng lúc Workbench chưa chạy thì bạn thấy một trang nhắc, và trang đó tự vào
+        lại khi Workbench chạy.
+      </p>
+      {app.standalone ? (
+        <p className="ok small" role="status">
+          Bạn đang dùng Workbench ở dạng ứng dụng.
+        </p>
+      ) : app.canPrompt ? (
+        <div className="actions">
+          <button type="button" onClick={() => void app.install()}>
+            Cài Workbench thành ứng dụng
+          </button>
+        </div>
+      ) : (
+        <p className="small">
+          Để cài: ở Edge, mở menu <strong>…</strong> rồi chọn mục <strong>Apps</strong> (Ứng dụng), <strong>Install this site as an app</strong>.
+          Ở Chrome, bấm biểu tượng cài đặt ở cuối thanh địa chỉ, hoặc mở menu <strong>⋮</strong>, mục <strong>Cast, save and share</strong>,{" "}
+          <strong>Install page as app</strong>. Đã cài rồi thì mở Workbench từ Start Menu.
+        </p>
+      )}
+      <p className="muted small">
+        Gỡ ứng dụng: mở nó, bấm <strong>…</strong> trên thanh tiêu đề rồi chọn gỡ cài đặt. Dữ liệu của Workbench không bị ảnh hưởng.
+      </p>
     </section>
   );
 }

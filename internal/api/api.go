@@ -44,13 +44,37 @@ type server struct {
 	crewEnv    CrewEnv       // nil = coi như môi trường chạy cụm agent đã sẵn sàng
 	tg         *telegram.Bot // bot Telegram; nil = bản này không có Telegram
 	mcpClients mcpSessions   // tên các agent ngoài đang nối vào MCP server, để ghi nhật ký
+	inst       Instance      // tiến trình này là ai và tắt nó thế nào; rỗng trong test
 }
+
+// AppName là tên workbench tự xưng ở /api/health, để một bản workbench vừa mở nhận ra bản đang chạy sẵn.
+const AppName = "workbench"
+
+// Instance mô tả tiến trình workbench đang phục vụ API này.
+type Instance struct {
+	PID     int       // số tiến trình
+	Exe     string    // đường dẫn file chạy
+	DB      string    // đường dẫn tuyệt đối của file database
+	Build   string    // dấu nhận ra bản build: hai bản build khác nhau thì khác dấu
+	Started time.Time // lúc khởi động
+	// Stop yêu cầu workbench tắt đàng hoàng (dừng agent, ghi xong trạng thái); nil = không tắt được qua API.
+	Stop func()
+}
+
+// Option chỉnh handler mà New trả về.
+type Option func(*server)
+
+// WithInstance cho API biết tiến trình này là ai, và mở đường dẫn POST /api/shutdown nếu inst.Stop khác nil.
+func WithInstance(inst Instance) Option { return func(s *server) { s.inst = inst } }
 
 // New trả về handler gồm API dưới /api/ và giao diện (dist) cho mọi đường dẫn còn lại.
 // crewEnv báo môi trường chạy cụm agent đã cài chưa và cài nó khi người dùng bấm; nil thì coi như đã sẵn sàng.
 // tg là bot Telegram để cấu hình qua API; nil thì không có các đường dẫn /api/telegram.
-func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *telegram.Bot) http.Handler {
+func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *telegram.Bot, opts ...Option) http.Handler {
 	s := &server{store: st, engine: eng, crewEnv: crewEnv, tg: tg}
+	for _, opt := range opts {
+		opt(s)
+	}
 	// Phiên chat chạy trên provider chuẩn OpenAI nhận các tool của cổng MCP ngay trong tiến trình.
 	eng.SetChatTools(s.chatTools)
 	mux := http.NewServeMux()
@@ -69,7 +93,8 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 		})
 	}
 
-	route("GET /api/health", func(*http.Request) (any, error) { return map[string]string{"status": "ok"}, nil })
+	route("GET /api/health", s.health)
+	route("POST /api/shutdown", s.shutdown)
 	route("GET /api/logs", s.getLogs)
 	route("POST /api/logs/open", s.openLogs)
 	route("GET /api/status", s.status)

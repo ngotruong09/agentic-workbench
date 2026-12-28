@@ -114,6 +114,7 @@ Chi tiết: [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md)
 - **Cảnh báo agent kẹt**: báo khi một lần chạy im lặng quá lâu hoặc lặp mãi một thao tác.
 - **Log chi tiết**: mỗi ngày một file, tự che API key và token. Xem [Log chi tiết](docs/log-bao-mat.md#log-chi-tiết).
 - **Nhật ký**: mọi sự kiện trong workbench, có phân trang.
+- **Dùng như một ứng dụng Windows**: Edge hoặc Chrome cài giao diện thành ứng dụng có cửa sổ và icon riêng. Xem [Dùng như một ứng dụng Windows](docs/cai-dat.md#dùng-như-một-ứng-dụng-windows).
 - **Quyền của agent**: chọn agent được dùng tool nào, có được chạy lệnh shell hay không. Xem [Provider và quyền của agent](docs/agent.md#provider-và-quyền-của-agent).
 
 ## Công nghệ

@@ -2,166 +2,150 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
-	"log"
-	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"time"
+	"strings"
 
-	crewsrc "workbench/crew"
 	"workbench/internal/api"
-	"workbench/internal/applog"
-	"workbench/internal/engine"
-	"workbench/internal/mantis"
-	"workbench/internal/runner"
-	"workbench/internal/store"
-	"workbench/internal/telegram"
-	"workbench/web"
+	"workbench/internal/app"
 )
 
 func main() {
-	// `workbench mcp`: cầu nối stdio tới MCP server của một workbench đang chạy, cho agent ngoài chỉ biết chạy một lệnh.
-	if len(os.Args) > 1 && os.Args[1] == "mcp" {
-		os.Exit(mcpBridge(os.Args[2:]))
+	// Lệnh con cho agent ngoài: `workbench mcp` (cầu nối tới MCP server của workbench đang chạy), `workbench mantis-mcp`.
+	if code, ok := app.Subcommand("workbench", os.Args[1:]); ok {
+		os.Exit(code)
 	}
-	// `workbench mantis-mcp`: MCP server (stdio) cho một trang MantisBT, giống hệt chương trình riêng mantis-mcp.exe.
-	if len(os.Args) > 1 && os.Args[1] == "mantis-mcp" {
-		os.Exit(mantis.Run("workbench mantis-mcp", os.Args[2:]))
-	}
+	paths := app.DefaultPaths()
 	addr := flag.String("addr", envOr("WORKBENCH_ADDR", api.DefaultAddr), "địa chỉ nghe (API chỉ nhận request tới localhost)")
-	dbPath := flag.String("db", envOr("WORKBENCH_DB", filepath.Join("data", "workbench.db")), "đường dẫn file SQLite; thư viện skill nằm cạnh file này")
+	dbPath := flag.String("db", envOr("WORKBENCH_DB", paths.DB), "đường dẫn file SQLite; thư viện skill nằm cạnh file này")
 	claudeBin := flag.String("claude", envOr("WORKBENCH_CLAUDE", "claude"), "lệnh chạy Claude Code")
-	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", "crew"), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI); chưa có thì workbench tự bung mã nguồn ra đó")
+	crewDir := flag.String("crew", envOr("WORKBENCH_CREW", paths.Crew), "thư mục chứa run_crew.py và .venv của môi trường chạy cụm agent (CrewAI); chưa có thì workbench tự bung mã nguồn ra đó")
 	uvBin := flag.String("uv", envOr("WORKBENCH_UV", "uv"), "lệnh chạy uv, dùng khi bấm Cài môi trường ở trang Cụm agent")
+	restart := flag.Bool("restart", false, "nếu đã có workbench chạy ở địa chỉ này thì tắt nó (agent đang chạy bị dừng) rồi chạy bản này")
+	stopOnly := flag.Bool("stop", false, "tắt workbench đang chạy ở địa chỉ này rồi thoát, không chạy gì thêm")
 	flag.Parse()
 
-	// Log chi tiết nằm cạnh database, mỗi ngày một file. Các dòng log.Printf vẫn in ra console và cũng vào file.
-	logDir := filepath.Join(filepath.Dir(*dbPath), "logs")
-	if err := applog.Open(logDir, logKeepDays); err != nil {
-		log.Printf("không mở được thư mục log %s, workbench chạy tiếp mà không ghi log ra file: %v", logDir, err)
-	} else {
-		slog.SetDefault(applog.Logger()) // gọi trước SetOutput, vì SetDefault cũng đổi nơi nhận của gói log
-		log.SetFlags(0)
-		log.SetOutput(applog.Writer(os.Stderr))
-		defer applog.Close()
+	if *stopOnly {
+		os.Exit(stopRunning(*addr))
 	}
-	applog.Infof("workbench", "khởi động (db=%s, addr=%s)", *dbPath, *addr)
 
-	st, err := store.Open(*dbPath)
+	// Giữ cổng trước khi mở database: một workbench khác đang chạy trên cùng database thì bản này không được đụng vào nó.
+	ln, err := app.Listen(*addr)
+	var busy *app.BusyError
+	if errors.As(err, &busy) {
+		ln, err = takeOver(busy, *addr, *dbPath, *restart)
+	}
 	if err != nil {
-		fatalf("mở database: %v", err)
+		exit(1, "%v", err)
 	}
-	defer st.Close()
-
-	crewAbs, err := filepath.Abs(*crewDir)
-	if err != nil {
-		fatalf("thư mục crew: %v", err)
+	if ln == nil {
+		return // workbench đang chạy sẵn đã được mở, bản này không cần chạy
 	}
-	// Máy chỉ có file chạy: bung mã Python của cụm agent ra thư mục crew. Thư mục mã nguồn có sẵn thì giữ nguyên.
-	if unpacked, err := runner.UnpackCrew(crewAbs, crewsrc.Files()); err != nil {
-		log.Printf("không bung được mã chạy cụm agent ra %s: %v", crewAbs, err)
-	} else if unpacked {
-		log.Printf("đã bung mã chạy cụm agent ra %s", crewAbs)
-	}
-	crew := runner.Crew{Dir: crewAbs}
-	eng, err := engine.New(st, filepath.Dir(*dbPath), map[string]runner.Runner{
-		store.KindClaudeCLI: runner.Claude{Bin: *claudeBin},
-		store.KindOpenAI:    runner.OpenAI{},
-		store.KindCrew:      crew,
-	})
-	if err != nil {
-		fatalf("khởi tạo engine: %v", err)
-	}
-
-	// Bot Telegram: báo khi task cần bạn và nhận lệnh từ người đã ghép đôi. Chưa cấu hình thì nó không nối đi đâu.
-	bot := telegram.New(st, eng, func(ctx context.Context, f store.TaskFields, run bool) (store.Task, error) {
-		return api.CreateTask(ctx, st, eng, f, run)
-	}, telegram.Options{})
-	eng.SetNotify(bot.Notify)
-
-	eng.SetA2AURL(localURL(*addr) + api.A2APath)
-	eng.SetCrewClaudeURL(localURL(*addr) + api.CrewClaudePath)
-	eng.SetMCPURL(localURL(*addr) + api.MCPPath)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if err := eng.Start(ctx); err != nil {
-		fatalf("khởi động engine: %v", err)
+	a, err := app.Start(ctx, ln, app.Options{Addr: *addr, DBPath: *dbPath, ClaudeBin: *claudeBin, CrewDir: *crewDir, UVBin: *uvBin})
+	if err != nil {
+		exit(1, "") // app.Start đã ghi lỗi ra console và file log
 	}
-	if err := bot.Start(ctx); err != nil {
-		fatalf("khởi động bot Telegram: %v", err)
+	if a.Wait() != nil {
+		exit(1, "")
 	}
-	crewEnv := runner.NewCrewEnv(ctx, crew, *uvBin)
-
-	srv := &http.Server{
-		Addr:              *addr,
-		Handler:           api.New(st, eng, web.Dist(), crewEnv, bot),
-		ReadHeaderTimeout: 10 * time.Second,
-		// Request đang mở (ví dụ luồng log SSE) kết thúc khi workbench tắt.
-		BaseContext: func(net.Listener) context.Context { return ctx },
-	}
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		srv.Shutdown(shutdownCtx)
-	}()
-
-	// Dòng báo đã sẵn sàng không phải lỗi: in thẳng ra console, vào file ở mức INFO thay vì đi qua log.Printf (WARN).
-	fmt.Fprintf(os.Stderr, "%s workbench nghe ở http://%s (db=%s)\n", time.Now().Format("2006/01/02 15:04:05"), *addr, *dbPath)
-	applog.Infof("workbench", "nghe ở http://%s", *addr)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		fatalf("server: %v", err)
-	}
-	// Chờ agent đang chạy dừng hẳn và ghi xong trạng thái trước khi đóng database.
-	eng.Wait()
-	bot.Wait()
-	crewEnv.Wait()
-	applog.Infof("workbench", "đã tắt")
 }
 
-// fatalf báo lỗi rồi thoát. Dùng thay log.Fatalf, vì log ghi bất đồng bộ: thoát ngay thì chính dòng lỗi này không kịp ra file.
-func fatalf(format string, args ...any) {
-	log.Printf(format, args...)
-	applog.Close()
-	os.Exit(1)
+// takeOver xử lý khi cổng đã có chương trình khác giữ. Trả về cổng đã giữ được nếu bản này sẽ chạy; (nil, nil) nếu
+// workbench đang chạy sẵn đã được mở thay; lỗi nếu không làm gì được.
+func takeOver(busy *app.BusyError, addr, dbPath string, restart bool) (net.Listener, error) {
+	other := busy.Other
+	action := app.Decide(other, dbPath, restart)
+	if action == app.Ask {
+		fmt.Fprintf(os.Stderr, "%s. Nó là một bản build khác bản bạn vừa mở.\n", other.Describe())
+		action = app.Open
+		if interactive() && confirm("Tắt nó để chạy bản này? Các việc đang chạy dở sẽ bị dừng. [c/K] ") {
+			action = app.Replace
+		}
+	}
+	switch action {
+	case app.Open:
+		fmt.Fprintf(os.Stderr, "%s. Mở giao diện của nó; muốn thay nó bằng bản này thì chạy với -restart.\n", other.Describe())
+		if err := app.OpenURL(other.URL()); err != nil {
+			fmt.Fprintf(os.Stderr, "Không mở được trình duyệt, hãy tự mở %s\n", other.URL())
+		}
+		return nil, nil
+	case app.Replace:
+		fmt.Fprintf(os.Stderr, "%s. Đang tắt nó để chạy bản này…\n", other.Describe())
+		if err := app.StopOther(other, "chạy lại bằng một bản Workbench khác"); err != nil {
+			return nil, err
+		}
+		return app.Listen(addr)
+	}
+	if other.Workbench {
+		return nil, fmt.Errorf("%s, nhưng dùng database khác (%s). Chạy bản này ở cổng khác bằng -addr, hoặc thêm -restart để tắt bản kia.", other.Describe(), other.DB)
+	}
+	return nil, busy
 }
 
-// logKeepDays là số ngày giữ file log; file cũ hơn tự bị xóa.
-const logKeepDays = 14
-
-// mcpBridge chạy cầu nối stdio: đọc tin MCP từ stdin, chuyển tới workbench đang chạy ở -addr, ghi phản hồi ra stdout.
-func mcpBridge(args []string) int {
-	fs := flag.NewFlagSet("workbench mcp", flag.ExitOnError)
-	addr := fs.String("addr", envOr("WORKBENCH_ADDR", api.DefaultAddr), "địa chỉ của workbench đang chạy")
-	fs.Parse(args)
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
-	defer stop()
-	log.SetOutput(os.Stderr) // stdout chỉ dành cho tin MCP
-	if err := api.MCPBridge(ctx, os.Stdin, os.Stdout, localURL(*addr)+api.MCPPath); err != nil {
-		log.Printf("cầu nối MCP: %v", err)
+// stopRunning là lệnh -stop: tắt workbench đang chạy ở addr. Trả về mã thoát.
+func stopRunning(addr string) int {
+	other, found := app.Probe(addr)
+	switch {
+	case !found:
+		fmt.Fprintf(os.Stderr, "Không có workbench nào đang chạy ở %s.\n", addr)
+		return 0
+	case !other.Workbench:
+		fmt.Fprintln(os.Stderr, (&app.BusyError{Other: other}).Error())
 		return 1
 	}
+	// Có người ngồi trước console thì hỏi lại trước khi dừng việc đang chạy dở; chạy từ script thì -stop là lệnh rõ ràng.
+	if !other.Idle() && interactive() {
+		fmt.Fprintf(os.Stderr, "%s.\n", other.Describe())
+		if !confirm("Vẫn tắt nó? Các việc đang chạy dở sẽ bị dừng. [c/K] ") {
+			fmt.Fprintln(os.Stderr, "Không tắt.")
+			return 1
+		}
+	}
+	fmt.Fprintf(os.Stderr, "%s. Đang tắt…\n", other.Describe())
+	if err := app.StopOther(other, "lệnh workbench -stop"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	fmt.Fprintln(os.Stderr, "Đã tắt.")
 	return 0
 }
 
-// localURL là địa chỉ để tiến trình trên cùng máy gọi vào server đang nghe ở addr.
-func localURL(addr string) string {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return "http://" + addr
+// exit in lời báo (nếu có) rồi thoát. Khi workbench được mở bằng cách bấm đúp, cửa sổ console sẽ đóng ngay lúc thoát, nên
+// dừng lại cho người dùng kịp đọc.
+func exit(code int, format string, args ...any) {
+	if format != "" {
+		fmt.Fprintf(os.Stderr, format+"\n", args...)
 	}
-	if ip := net.ParseIP(host); host == "" || (ip != nil && ip.IsUnspecified()) {
-		host = "127.0.0.1"
+	if code != 0 && ownConsole() {
+		fmt.Fprint(os.Stderr, "\nNhấn Enter để đóng cửa sổ này. ")
+		bufio.NewReader(os.Stdin).ReadString('\n')
 	}
-	return "http://" + net.JoinHostPort(host, port)
+	os.Exit(code)
+}
+
+// interactive báo có người ngồi trước console để trả lời câu hỏi (không phải chạy từ script hay bị chuyển hướng).
+func interactive() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func confirm(question string) bool {
+	fmt.Fprint(os.Stderr, question)
+	line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "c", "co", "có", "y", "yes":
+		return true
+	}
+	return false
 }
 
 func envOr(key, fallback string) string {

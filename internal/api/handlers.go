@@ -25,6 +25,57 @@ func (s *server) status(r *http.Request) (any, error) {
 	return s.engine.Status(r.Context())
 }
 
+// Health là câu trả lời của GET /api/health: workbench còn sống, là tiến trình nào, và có đang chạy dở việc gì không.
+// Một bản workbench vừa được mở đọc nó để biết cổng đang do ai giữ và tắt bản đó có làm hỏng việc gì không.
+type Health struct {
+	Status  string    `json:"status"`
+	App     string    `json:"app"`
+	PID     int       `json:"pid"`
+	Exe     string    `json:"exe"`
+	DB      string    `json:"db"`
+	Build   string    `json:"build"`
+	Started time.Time `json:"startedAt"`
+	Tasks   int       `json:"runningTasks"` // task có agent đang chạy
+	Chats   int       `json:"runningChats"` // phiên chat có agent đang trả lời
+	CanStop bool      `json:"canStop"`      // POST /api/shutdown có tác dụng
+}
+
+func (s *server) health(*http.Request) (any, error) {
+	tasks, chats := s.engine.Busy()
+	return Health{
+		Status: "ok", App: AppName, PID: s.inst.PID, Exe: s.inst.Exe, DB: s.inst.DB, Build: s.inst.Build, Started: s.inst.Started,
+		Tasks: tasks, Chats: chats, CanStop: s.inst.Stop != nil,
+	}, nil
+}
+
+// shutdown tắt workbench đàng hoàng theo yêu cầu của một bản workbench khác vừa được mở (chạy lại bản mới, hoặc lệnh
+// -stop). Agent đang chạy bị dừng và task của nó được đánh dấu lỗi như mọi lần workbench tắt. Đường dẫn này nằm sau
+// guard như mọi API khác: chỉ tiến trình trên máy này gọi được.
+func (s *server) shutdown(r *http.Request) (any, error) {
+	if s.inst.Stop == nil {
+		return nil, badRequest("Bản workbench này không tắt được qua API.")
+	}
+	var req struct {
+		Reason string `json:"reason"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	tasks, chats := s.engine.Busy()
+	msg := "Workbench tắt theo yêu cầu của một bản Workbench khác vừa được mở."
+	if reason := strings.TrimSpace(req.Reason); reason != "" {
+		msg = "Workbench tắt theo yêu cầu: " + clip(reason, 200) + "."
+	}
+	if tasks+chats > 0 {
+		msg += fmt.Sprintf(" Đang chạy dở %d task và %d lượt chat, các việc này bị dừng.", tasks, chats)
+	}
+	s.note(r.Context(), "workbench.stopping", nil, msg)
+	// Trả lời xong mới tắt, để bên gọi nhận được phản hồi.
+	stop := s.inst.Stop
+	time.AfterFunc(200*time.Millisecond, stop)
+	return map[string]any{"ok": true, "runningTasks": tasks, "runningChats": chats}, nil
+}
+
 func (s *server) note(ctx context.Context, kind string, taskID *int64, msg string) {
 	s.store.AddActivity(ctx, kind, taskID, msg)
 }
