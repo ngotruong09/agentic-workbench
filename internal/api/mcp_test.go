@@ -269,7 +269,7 @@ func TestMCPToolsReadAndManageTasks(t *testing.T) {
 	}
 	text, failed := c.tool("overview", nil, &over)
 	if failed || over.Tasks.Total != 1 || over.Tasks.ByStatus["todo"] != 1 || len(over.Projects) != 1 || over.Schedules != 1 || over.Now == "" ||
-		strings.Join(over.Skills, ",") != "viet-api" || strings.Join(over.Assignees, "|") != "Tôi|Claude Code (CLI) · sonnet|Claude Code (CLI) · haiku|Claude Code (CLI) · opus|hub · m1|Cụm Dev-UAT" {
+		strings.Join(over.Skills, ",") != "viet-api" || strings.Join(over.Assignees, "|") != "Tôi|Claude Code (CLI) · sonnet|Claude Code (CLI) · haiku|Claude Code (CLI) · opus|Claude Code (CLI) · fable|hub · m1|Cụm Dev-UAT" {
 		t.Errorf("overview: %s", text)
 	}
 	if text, failed = c.tool("list_assignees", nil, nil); failed || !strings.Contains(text, `"assignee":"Cụm Dev-UAT"`) || !strings.Contains(text, `"assignee":"hub · m1"`) || strings.Contains(text, "bi-mat") {

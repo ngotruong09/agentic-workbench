@@ -337,6 +337,10 @@ var migrations = []string{
 	END`,
 	// chats.mcp_ids: các MCP server bạn chọn cho phiên chat, viết như tasks.mcp_ids. Chỉ phiên chạy bằng Claude Code dùng.
 	`ALTER TABLE chats ADD COLUMN mcp_ids TEXT NOT NULL DEFAULT ''`,
+	// Thêm model fable vào cuối danh sách của provider Claude Code nếu chưa có; model mặc định (đứng đầu) giữ nguyên.
+	// Chỉ chạy một lần: sau đó danh sách là của bạn, sửa ở Cài đặt, bỏ fable đi thì nó không tự quay lại.
+	`UPDATE providers SET models = CASE WHEN TRIM(models) = '' THEN 'fable' ELSE models || ',fable' END
+		WHERE kind = 'claude_cli' AND (',' || REPLACE(LOWER(models), ' ', '') || ',') NOT LIKE '%,fable,%'`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

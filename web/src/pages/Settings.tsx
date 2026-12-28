@@ -219,6 +219,14 @@ function ProvidersSection() {
           <label>
             Model (cách nhau bằng dấu phẩy; model đầu tiên là mặc định)
             <input value={form.models} onChange={set("models")} required spellCheck={false} />
+            {!isOpenAI && (
+              <span className="small">
+                Thêm, bớt hoặc đổi thứ tự tùy ý. Dùng tên gọn như <code>sonnet</code>, <code>haiku</code>, <code>opus</code>, <code>fable</code>{" "}
+                (luôn trỏ tới bản mới nhất) hoặc tên đầy đủ của một model. Workbench chuyển nguyên tên này cho lệnh <code>claude --model</code>,
+                nên tên phải là tên mà Claude Code trên máy này nhận. Danh sách mới có ở mọi chỗ chọn model: task, chat, cụm agent, lịch,
+                Telegram.
+              </span>
+            )}
           </label>
           {isOpenAI && (
             <div className="pair">

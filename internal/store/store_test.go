@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -519,5 +520,57 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	st.SetChatSession(ctx, chat.ID, "", "")
 	if chat, _ = st.GetChat(ctx, chat.ID); chat.HasSession || chat.ContextTokens != 0 || chat.ContextLimit != 0 {
 		t.Fatalf("bỏ phiên thì mức đầy phải về 0: %+v", chat)
+	}
+}
+
+// Database của bản trước khi có model fable: provider Claude Code được thêm fable vào cuối danh sách, model mặc định giữ nguyên.
+// Danh sách đã có fable và provider chuẩn OpenAI không bị đụng tới; bỏ fable ở Cài đặt rồi thì mở lại nó không quay về.
+func TestUpgradeAddsFableToClaudeModels(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const old = 10 // schema ngay trước khi thêm fable
+	for _, q := range migrations[:old] {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.40s: %v", q, err)
+		}
+	}
+	for _, q := range []string{
+		`INSERT INTO providers (id, name, kind, models, created_at) VALUES (2, 'đã có fable', 'claude_cli', 'opus, Fable', 1)`,
+		`INSERT INTO providers (id, name, kind, models, created_at) VALUES (3, 'trống', 'claude_cli', '', 1)`,
+		`INSERT INTO providers (id, name, kind, base_url, models, created_at) VALUES (4, 'hub', 'openai', 'https://x/v1', 'm1', 1)`,
+		fmt.Sprintf(`PRAGMA user_version = %d`, old),
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[int64][]string{1: {"sonnet", "haiku", "opus", "fable"}, 2: {"opus", "Fable"}, 3: {"fable"}, 4: {"m1"}} {
+		if p, err := st.GetProvider(ctx, id); err != nil || !slices.Equal(p.Models, want) {
+			t.Errorf("provider %d: model %q, muốn %q (%v)", id, p.Models, want, err)
+		}
+	}
+	claude, _ := st.GetProvider(ctx, 1)
+	claude.Models = []string{"haiku", "claude-opus-5-6"}
+	if _, err := st.UpdateProvider(ctx, claude); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	st.Close()
+
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if p, err := st.GetProvider(ctx, 1); err != nil || !slices.Equal(p.Models, []string{"haiku", "claude-opus-5-6"}) {
+		t.Errorf("sau khi sửa và mở lại: %q (%v)", p.Models, err)
 	}
 }
