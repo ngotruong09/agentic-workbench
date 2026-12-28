@@ -85,9 +85,9 @@ Các trường của `POST /tasks`:
 
 | Method | Path | Ghi chú |
 |---|---|---|
-| GET, POST | `/chats` | GET trả `{"chats", "total"}`, phiên vừa hoạt động đứng trước; thêm `?limit=30` thì chỉ trả chừng đó phiên đầu, `total` vẫn là tổng số phiên. POST `{"title", "providerId", "model", "projectId", "mcpIds"}`; `title`, `projectId` và `mcpIds` bỏ trống được. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
+| GET, POST | `/chats` | GET trả `{"chats", "total"}`, phiên vừa hoạt động đứng trước; thêm `?limit=30` thì chỉ trả chừng đó phiên đầu, `total` vẫn là tổng số phiên. POST `{"title", "providerId", "model", "projectId", "workbenchMcp", "mcpIds"}`; `title`, `projectId`, `workbenchMcp` và `mcpIds` bỏ trống được. `workbenchMcp` (bỏ trống là `true`): phiên được dùng tool của chính workbench, trong các nhóm đang bật ở Cài đặt. `mcpIds` là id các MCP server của phiên, chỉ nhận khi provider là Claude Code (400 nếu không); id không tồn tại thì bị bỏ |
 | GET | `/chats/{id}?after=<id tin nhắn>` | `{"chat", "messages"}`; có `after` thì chỉ trả tin nhắn mới hơn. `chat` có `contextTokens`, `contextLimit` (mức đầy ngữ cảnh, 0 là chưa biết) và `hasSession`. `kind` của tin nhắn: `user`, `text`, `tool`, `tool_result`, `system`, `error`, `tasks_created`, `compact` (ngữ cảnh vừa được tóm gọn: dòng đầu là lời báo, sau một dòng trống là bản tóm tắt). Tin nhắn có danh sách task mang thêm `proposal` (`rows`, `valid`, `invalid`, `error`), tin `tasks_created` mang `created` (`messageId`, `tasks`) |
-| PATCH | `/chats/{id}` | `{"title", "model", "mcpIds"}`; trường không gửi thì giữ nguyên. `mcpIds` thay cả danh sách và có hiệu lực từ tin nhắn sau |
+| PATCH | `/chats/{id}` | `{"title", "model", "workbenchMcp", "mcpIds"}`; trường không gửi thì giữ nguyên. `mcpIds` thay cả danh sách; `workbenchMcp` và `mcpIds` có hiệu lực từ tin nhắn sau |
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
 | POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |

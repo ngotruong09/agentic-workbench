@@ -498,9 +498,21 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	if p, err = st.UpdateProvider(ctx, p); err != nil || p.ContextLimit != 0 {
 		t.Fatalf("UpdateProvider: %+v %v", p, err)
 	}
-	chat, err := st.CreateChat(ctx, "", p, "m", nil, []int64{7, 3, 7})
-	if err != nil || chat.HasSession || chat.ContextTokens != 0 || !slices.Equal(chat.MCPIDs, []int64{3, 7}) {
+	chat, err := st.CreateChat(ctx, "", p, "m", nil, true, []int64{7, 3, 7})
+	if err != nil || chat.HasSession || chat.ContextTokens != 0 || !chat.WorkbenchMCP || !slices.Equal(chat.MCPIDs, []int64{3, 7}) {
 		t.Fatalf("CreateChat: %+v %v", chat, err)
+	}
+	if err := st.SetChatWorkbench(ctx, chat.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if chat, _ = st.GetChat(ctx, chat.ID); chat.WorkbenchMCP || !slices.Equal(chat.MCPIDs, []int64{3, 7}) {
+		t.Fatalf("bỏ tick workbench: %+v", chat)
+	}
+	if err := st.SetChatWorkbench(ctx, chat.ID+100, true); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("phiên không tồn tại: %v", err)
+	}
+	if off, err := st.CreateChat(ctx, "", p, "m", nil, false, nil); err != nil || off.WorkbenchMCP {
+		t.Fatalf("tạo phiên không có tool của workbench: %+v %v", off, err)
 	}
 	if err := st.SetChatMCP(ctx, chat.ID, nil); err != nil {
 		t.Fatal(err)

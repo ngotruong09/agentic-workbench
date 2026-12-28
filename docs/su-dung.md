@@ -78,17 +78,19 @@ Trang **Chat** dùng để trao đổi với agent trước khi giao việc: là
 
 **Agent trong phiên chat không sửa file.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
 
-**Agent biết workbench đang có gì.** Phiên chat được nối sẵn vào [cổng MCP của workbench](mcp-workbench.md#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”; tạo và sửa cụm agent, skill, tạo lịch, thêm project cũng được. Agent được làm những gì là do bạn tick ở **Cài đặt**, xem [Chọn agent được làm gì](mcp-workbench.md#chọn-agent-được-làm-gì).
+**Agent biết workbench đang có gì.** Phiên chat mở ra với ô **workbench** tick sẵn, tức là được nối vào [cổng MCP của workbench](mcp-workbench.md#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”; tạo và sửa cụm agent, skill, tạo lịch, thêm project cũng được. Agent được làm những gì là do bạn tick ở **Cài đặt**, xem [Chọn agent được làm gì](mcp-workbench.md#chọn-agent-được-làm-gì).
+
+Phiên nào chỉ cần trò chuyện hoặc đọc code thì bỏ tick **workbench**, lúc mở phiên hoặc ở nút **MCP: …** trên đầu phiên: agent của phiên đó không còn thấy task, project hay làm được gì trong workbench, và mỗi tin nhắn đỡ tốn token cho phần mô tả tool. Tick lại giữa chừng được; thay đổi có hiệu lực từ tin nhắn sau và agent được báo. Nút **Chốt danh sách task** vẫn dùng được khi bỏ tick.
 
 - Agent làm các việc đó ngay, không hỏi lại. Mỗi việc nó làm đều được ghi ở **Nhật ký**, kèm số của phiên chat.
 - Cho task chạy nghĩa là một agent khác sẽ sửa file thật trong project của task.
 - Phiên chat mở từ bản workbench cũ cũng có các tool này từ tin nhắn kế tiếp.
 
-**Nối thêm MCP server.** Phiên chạy bằng Claude Code dùng được các [MCP server bạn đã khai báo](agent.md#skill-và-mcp-server) ở **Cài đặt**, ví dụ một MCP server của Kubernetes để hỏi “có pod nào đang lỗi không”. Tick server lúc mở phiên, hoặc bấm **MCP: …** trên đầu phiên để tick và bỏ giữa chừng; thay đổi có hiệu lực từ tin nhắn sau. Phiên nào không tick thì không có server nào, và phiên mới không tự lấy lại lựa chọn của phiên trước.
+**Nối thêm MCP server.** Phiên chạy bằng Claude Code dùng được các [MCP server bạn đã khai báo](agent.md#skill-và-mcp-server) ở **Cài đặt**, ví dụ một MCP server của Kubernetes để hỏi “có pod nào đang lỗi không”. Tick server lúc mở phiên, hoặc bấm **MCP: …** trên đầu phiên để tick và bỏ giữa chừng; thay đổi có hiệu lực từ tin nhắn sau. Phiên nào không tick thì không có server nào, và phiên mới không tự lấy lại lựa chọn của phiên trước: nó mở ra với riêng **workbench** được tick.
 
 - Agent được dùng **mọi tool** của server đã tick mà không hỏi lại, kể cả tool làm thay đổi hệ thống thật. Workbench không biết tool nào chỉ xem, tool nào thay đổi, nên việc “agent trong phiên chat không sửa file” không che được phần này. Nếu chỉ cần tra cứu, hãy cấp cho server tài khoản chỉ xem.
 - Mỗi tin nhắn gửi đi kèm một lời dặn agent: chỉ gọi tool làm thay đổi khi bạn yêu cầu rõ, việc không làm lại được thì chờ bạn đồng ý. Đây là lời dặn, không phải khóa cứng.
-- Server bị xóa ở **Cài đặt** thì các phiên đang tick nó tự bỏ qua. Phiên chạy bằng provider chuẩn OpenAI không nối được MCP server.
+- Server bị xóa ở **Cài đặt** thì các phiên đang tick nó tự bỏ qua. Phiên chạy bằng provider chuẩn OpenAI không nối được MCP server bạn khai báo; nó chỉ có ô **workbench**.
 
 **Đính kèm.** Bấm **Đính kèm**, kéo thả file vào ô nhập, hoặc dán ảnh. Mỗi tin nhắn tối đa 10 file, mỗi file tối đa 10 MB.
 

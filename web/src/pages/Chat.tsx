@@ -83,19 +83,33 @@ export default function ChatPage({ id }: { id: number | null }) {
   );
 }
 
-/** Ô tick các MCP server cho một phiên chat, kèm lời nhắc khi có server được chọn. */
-function McpPicker(props: { servers: McpServer[]; value: number[]; disabled?: boolean; onChange: (ids: number[]) => void }) {
-  const { servers, value } = props;
-  if (servers.length === 0) {
-    return (
-      <p className="muted small">
-        Chưa khai báo MCP server nào. Thêm ở <a href="#/settings">Cài đặt</a>.
-      </p>
-    );
-  }
+/**
+ * Ô tick các MCP server cho một phiên chat: workbench đứng đầu, rồi tới các server bạn khai báo, kèm lời nhắc khi có
+ * server được chọn. own = false: phiên không chạy bằng Claude Code nên không nối được server bạn khai báo.
+ */
+function McpPicker(props: {
+  workbench: boolean;
+  onWorkbench: (on: boolean) => void;
+  own: boolean;
+  servers: McpServer[];
+  value: number[];
+  disabled?: boolean;
+  onChange: (ids: number[]) => void;
+}) {
+  const { value } = props;
+  const servers = props.own ? props.servers : [];
   return (
     <>
       <div className="checks">
+        <label className="check">
+          <input type="checkbox" checked={props.workbench} disabled={props.disabled} onChange={(e) => props.onWorkbench(e.target.checked)} />
+          <span>
+            workbench
+            <span className="small">
+              Xem và làm việc với task, project, lịch… của workbench, theo các nhóm tool đang bật ở Cài đặt.
+            </span>
+          </span>
+        </label>
         {servers.map((m) => (
           <label key={m.id} className="check">
             <input
@@ -111,6 +125,15 @@ function McpPicker(props: { servers: McpServer[]; value: number[]; disabled?: bo
           </label>
         ))}
       </div>
+      {!props.own ? (
+        <p className="muted small">MCP server bạn khai báo chỉ dùng được khi phiên chat chạy bằng Claude Code.</p>
+      ) : (
+        servers.length === 0 && (
+          <p className="muted small">
+            Chưa khai báo MCP server nào khác. Thêm ở <a href="#/settings">Cài đặt</a>.
+          </p>
+        )
+      )}
       {servers.some((m) => value.includes(m.id)) && (
         <p className="banner banner-warn small chat-mcp-warn">
           Agent trong Chat không sửa file hay chạy lệnh, nhưng dùng được mọi tool của MCP server bạn tick, kể cả tool làm thay đổi hệ thống thật. Nếu
@@ -124,7 +147,8 @@ function McpPicker(props: { servers: McpServer[]; value: number[]; disabled?: bo
 function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers: McpServer[]; onCreated: () => void }) {
   const { providers, projects, mcpServers } = props;
   const [pref, setPref] = useStored("workbench.chatNew", { providerId: 0, model: "", projectId: 0 });
-  /** MCP server không được nhớ sang phiên sau: mỗi phiên bạn tự tick lại. */
+  /** MCP server không được nhớ sang phiên sau: mỗi phiên mở ra với workbench tick sẵn, các server khác bạn tự tick lại. */
+  const [workbench, setWorkbench] = useState(true);
   const [mcpIds, setMcpIds] = useState<number[]>([]);
   const action = useAction();
   const provider = providers.find((p) => p.id === pref.providerId) ?? providers[0];
@@ -136,7 +160,7 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
     action.run(async () => {
       if (!provider) return;
       const chosen = byClaude ? mcpIds.filter((id) => mcpServers.some((m) => m.id === id)) : [];
-      const chat = await api.createChat({ providerId: provider.id, model: model ?? "", projectId, mcpIds: chosen });
+      const chat = await api.createChat({ providerId: provider.id, model: model ?? "", projectId, workbenchMcp: workbench, mcpIds: chosen });
       props.onCreated();
       window.location.hash = `#/chat/${chat.id}`;
     });
@@ -153,7 +177,8 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
         <h2>Phiên chat mới</h2>
         <p className="muted">
           Trò chuyện với agent để làm rõ công việc, đính kèm file và ảnh làm ngữ cảnh, rồi nhờ agent chốt danh sách task. Agent trong phiên chat không
-          sửa file hay chạy lệnh; nó xem được project, task và các dữ liệu khác của workbench, và tạo, sửa, cho chạy, dừng task khi bạn yêu cầu.
+          sửa file hay chạy lệnh; khi ô workbench bên dưới được tick, nó xem được project, task và các dữ liệu khác của workbench, và tạo, sửa, cho
+          chạy, dừng task khi bạn yêu cầu.
         </p>
         <label>
           Agent
@@ -198,12 +223,8 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
           chừng.
         </p>
         <fieldset className="pick">
-          <legend>MCP server được dùng (tùy chọn)</legend>
-          {byClaude ? (
-            <McpPicker servers={mcpServers} value={mcpIds} onChange={setMcpIds} />
-          ) : (
-            <p className="muted small">MCP server chỉ dùng được khi phiên chat chạy bằng Claude Code.</p>
-          )}
+          <legend>MCP server được dùng</legend>
+          <McpPicker workbench={workbench} onWorkbench={setWorkbench} own={byClaude} servers={mcpServers} value={mcpIds} onChange={setMcpIds} />
         </fieldset>
         <ErrorText>{action.error}</ErrorText>
         <div className="actions">
@@ -274,7 +295,7 @@ function group(messages: ChatMessage[]): Item[] {
 }
 
 /** Nút trên đầu phiên cho biết phiên đang nối MCP server nào, bấm vào để tick hoặc bỏ. Thay đổi có hiệu lực từ tin nhắn sau. */
-function ChatMcp(props: { chat: Chat; servers: McpServer[]; busy: boolean; onChange: (ids: number[]) => void }) {
+function ChatMcp(props: { chat: Chat; servers: McpServer[]; busy: boolean; onWorkbench: (on: boolean) => void; onChange: (ids: number[]) => void }) {
   const { chat, servers } = props;
   const box = useRef<HTMLDetailsElement>(null);
   /** Nút nằm sát mép phải thì bảng chọn mở về bên trái, để không tràn khỏi cửa sổ. */
@@ -293,10 +314,11 @@ function ChatMcp(props: { chat: Chat; servers: McpServer[]; busy: boolean; onCha
       document.removeEventListener("keydown", close);
     };
   }, []);
+  const own = chat.providerKind === "claude_cli";
   // Server đã bị xóa ở Cài đặt thì không còn được nối, nên không tính.
-  const chosen = servers.filter((m) => chat.mcpIds.includes(m.id));
+  const chosen = own ? servers.filter((m) => chat.mcpIds.includes(m.id)) : [];
   // Tick nhiều server thì nút chỉ hiện hai tên đầu và số còn lại, để đầu phiên không dài ra; rê chuột vào thấy đủ tên.
-  const names = chosen.map((m) => m.name);
+  const names = [...(chat.workbenchMcp ? ["workbench"] : []), ...chosen.map((m) => m.name)];
   const label = names.length === 0 ? "chưa chọn" : names.slice(0, 2).join(", ") + (names.length > 2 ? ` +${names.length - 2}` : "");
   return (
     <details
@@ -308,12 +330,20 @@ function ChatMcp(props: { chat: Chat; servers: McpServer[]; busy: boolean; onCha
         if (el.open) setEnd(el.getBoundingClientRect().left + Math.min(380, page * 0.8) > page - 12);
       }}
     >
-      <summary title={(names.length > 2 ? `Đang nối: ${names.join(", ")}. ` : "") + "MCP server của phiên này, dùng bên cạnh tool của workbench. Bấm để chọn."}>
+      <summary title={(names.length > 2 ? `Đang nối: ${names.join(", ")}. ` : "") + "MCP server của phiên này. Bấm để chọn."}>
         MCP: {label}
       </summary>
       <div className="chat-mcp-panel">
-        <McpPicker servers={servers} value={chosen.map((m) => m.id)} disabled={props.busy} onChange={props.onChange} />
-        {servers.length > 0 && <p className="muted small">Thay đổi có hiệu lực từ tin nhắn sau.</p>}
+        <McpPicker
+          workbench={chat.workbenchMcp}
+          onWorkbench={props.onWorkbench}
+          own={own}
+          servers={servers}
+          value={chosen.map((m) => m.id)}
+          disabled={props.busy}
+          onChange={props.onChange}
+        />
+        <p className="muted small">Thay đổi có hiệu lực từ tin nhắn sau.</p>
       </div>
     </details>
   );
@@ -376,7 +406,7 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
   const running = chat.status === "running";
   const provider = providers.find((p) => p.id === chat.providerId);
   const gone = chat.providerId === null || (chat.projectId === null && chat.projectName !== "");
-  const patch = (p: { title?: string; model?: string; mcpIds?: number[] }) =>
+  const patch = (p: { title?: string; model?: string; workbenchMcp?: boolean; mcpIds?: number[] }) =>
     action.run(async () => {
       feed.setChat(await api.updateChat(id, p));
       onChanged();
@@ -447,8 +477,14 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
             chat.model && <span>{chat.model}</span>
           )}
           <span>{chat.projectName ? `Project ${chat.projectName}` : "Không gắn project"}</span>
-          {chat.providerKind === "claude_cli" && !gone && (
-            <ChatMcp chat={chat} servers={mcpServers} busy={action.busy} onChange={(ids) => void patch({ mcpIds: ids })} />
+          {!gone && (
+            <ChatMcp
+              chat={chat}
+              servers={mcpServers}
+              busy={action.busy}
+              onWorkbench={(on) => void patch({ workbenchMcp: on })}
+              onChange={(ids) => void patch({ mcpIds: ids })}
+            />
           )}
           <span title="Token mới (vào + ra) của cả phiên, tính vào trần ngày">
             {num(chat.tokens)} token{chat.cost > 0 && ` · ${money(chat.cost)} USD`}

@@ -341,6 +341,10 @@ var migrations = []string{
 	// Chỉ chạy một lần: sau đó danh sách là của bạn, sửa ở Cài đặt, bỏ fable đi thì nó không tự quay lại.
 	`UPDATE providers SET models = CASE WHEN TRIM(models) = '' THEN 'fable' ELSE models || ',fable' END
 		WHERE kind = 'claude_cli' AND (',' || REPLACE(LOWER(models), ' ', '') || ',') NOT LIKE '%,fable,%'`,
+	// chats.workbench_mcp: phiên chat có được dùng tool của chính workbench hay không. Phiên cũ giữ như trước: có.
+	// chats.workbench_told: điều agent của phiên đang biết về việc đó, để báo cho nó khi bạn đổi giữa chừng.
+	`ALTER TABLE chats ADD COLUMN workbench_mcp INTEGER NOT NULL DEFAULT 1;
+	ALTER TABLE chats ADD COLUMN workbench_told INTEGER NOT NULL DEFAULT 1`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

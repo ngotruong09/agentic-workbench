@@ -204,11 +204,13 @@ func chatModel(p store.Provider, model string) (string, error) {
 
 func (s *server) createChat(r *http.Request) (any, error) {
 	var req struct {
-		Title      string  `json:"title"`
-		ProviderID int64   `json:"providerId"`
-		Model      string  `json:"model"`
-		ProjectID  int64   `json:"projectId"`
-		MCPIDs     []int64 `json:"mcpIds"`
+		Title      string `json:"title"`
+		ProviderID int64  `json:"providerId"`
+		Model      string `json:"model"`
+		ProjectID  int64  `json:"projectId"`
+		// WorkbenchMCP: phiên được dùng tool của chính workbench. Bỏ trống là có.
+		WorkbenchMCP *bool   `json:"workbenchMcp"`
+		MCPIDs       []int64 `json:"mcpIds"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -241,7 +243,7 @@ func (s *server) createChat(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	chat, err := s.store.CreateChat(ctx, title, provider, model, project, mcp)
+	chat, err := s.store.CreateChat(ctx, title, provider, model, project, req.WorkbenchMCP == nil || *req.WorkbenchMCP, mcp)
 	if err != nil {
 		return nil, err
 	}
@@ -287,9 +289,10 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 		return nil, err
 	}
 	var req struct {
-		Title  *string  `json:"title"`
-		Model  *string  `json:"model"`
-		MCPIDs *[]int64 `json:"mcpIds"`
+		Title        *string  `json:"title"`
+		Model        *string  `json:"model"`
+		WorkbenchMCP *bool    `json:"workbenchMcp"`
+		MCPIDs       *[]int64 `json:"mcpIds"`
 	}
 	if err := decode(r, &req); err != nil {
 		return nil, err
@@ -325,6 +328,11 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 	}
 	if err := s.store.UpdateChat(ctx, id, title, model); err != nil {
 		return nil, err
+	}
+	if req.WorkbenchMCP != nil {
+		if err := s.store.SetChatWorkbench(ctx, id, *req.WorkbenchMCP); err != nil {
+			return nil, err
+		}
 	}
 	if req.MCPIDs != nil {
 		if err := s.store.SetChatMCP(ctx, id, mcp); err != nil {

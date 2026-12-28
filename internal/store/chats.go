@@ -36,6 +36,9 @@ type Chat struct {
 	Model        string `json:"model"`
 	ProjectID    *int64 `json:"projectId"`
 	ProjectName  string `json:"projectName"` // khác rỗng mà ProjectID nil: project của phiên đã bị xóa
+	// WorkbenchMCP: phiên được dùng tool của chính workbench (xem và làm việc với task, project, lịch…), trong phạm vi
+	// các nhóm tool đang bật ở Cài đặt. Tắt thì agent của phiên không thấy gì trong workbench.
+	WorkbenchMCP bool `json:"workbenchMcp"`
 	// MCPIDs là các MCP server bạn chọn cho phiên, dùng bên cạnh tool của chính workbench. Id của server đã bị xóa có
 	// thể còn nằm lại; lượt trả lời bỏ qua chúng.
 	MCPIDs []int64 `json:"mcpIds"`
@@ -63,7 +66,7 @@ type ChatMessage struct {
 }
 
 const chatSelect = `SELECT c.id, c.title, c.provider_id, COALESCE(p.name, c.provider_name), COALESCE(p.kind, ''), c.model,
-	c.project_id, COALESCE(j.name, c.project_name), c.mcp_ids, c.status, c.error,
+	c.project_id, COALESCE(j.name, c.project_name), c.workbench_mcp, c.mcp_ids, c.status, c.error,
 	(SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE chat_id = c.id),
 	(SELECT COALESCE(SUM(cost), 0) FROM chat_turns WHERE chat_id = c.id),
 	c.context_tokens, c.context_limit, c.session_id <> '' OR c.session_data <> '',
@@ -76,7 +79,7 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 	var created, updated int64
 	var mcp string
 	err := row.Scan(&c.ID, &c.Title, &providerID, &c.ProviderName, &c.ProviderKind, &c.Model, &projectID, &c.ProjectName,
-		&mcp, &c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
+		&c.WorkbenchMCP, &mcp, &c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Chat{}, ErrNotFound
 	}
@@ -85,9 +88,9 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 	return c, err
 }
 
-// CreateChat tạo phiên chat với provider và project (nil = không có) đã được kiểm tra là tồn tại. mcpIDs là các MCP
-// server của phiên.
-func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project, mcpIDs []int64) (Chat, error) {
+// CreateChat tạo phiên chat với provider và project (nil = không có) đã được kiểm tra là tồn tại. workbench: phiên
+// được dùng tool của chính workbench; mcpIDs là các MCP server bạn chọn thêm cho phiên.
+func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project, workbench bool, mcpIDs []int64) (Chat, error) {
 	now := nowMs()
 	var projectID int64
 	projectName := ""
@@ -95,9 +98,9 @@ func (s *Store) CreateChat(ctx context.Context, title string, provider Provider,
 		projectID, projectName = project.ID, project.Name
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, mcp_ids, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		title, provider.ID, provider.Name, model, nullID(projectID), projectName, IDList(mcpIDs), now, now)
+		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, workbench_mcp, mcp_ids, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		title, provider.ID, provider.Name, model, nullID(projectID), projectName, workbench, IDList(mcpIDs), now, now)
 	if err != nil {
 		return Chat{}, err
 	}
@@ -165,6 +168,18 @@ func (s *Store) SetChatMCP(ctx context.Context, id int64, mcpIDs []int64) error 
 	return nil
 }
 
+// SetChatWorkbench bật hoặc tắt tool của chính workbench cho phiên; lượt trả lời sau theo lựa chọn mới.
+func (s *Store) SetChatWorkbench(ctx context.Context, id int64, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE chats SET workbench_mcp = ? WHERE id = ?`, on, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) DeleteChat(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM chats WHERE id = ?`, id)
 	if err != nil {
@@ -202,6 +217,22 @@ func (s *Store) ChatSession(ctx context.Context, id int64) (sessionID, sessionDa
 		err = ErrNotFound
 	}
 	return sessionID, sessionData, err
+}
+
+// ChatWorkbenchTold cho biết agent của phiên đang hiểu là nó có tool của workbench hay không: điều nó được dặn ở lượt
+// gần nhất mà phiên làm việc được lưu lại.
+func (s *Store) ChatWorkbenchTold(ctx context.Context, id int64) (bool, error) {
+	var told bool
+	err := s.db.QueryRowContext(ctx, `SELECT workbench_told FROM chats WHERE id = ?`, id).Scan(&told)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return told, err
+}
+
+func (s *Store) SetChatWorkbenchTold(ctx context.Context, id int64, told bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE chats SET workbench_told = ? WHERE id = ?`, told, id)
+	return err
 }
 
 // SetChatSession lưu phiên làm việc của agent. Bỏ phiên (cả hai rỗng) thì mức đầy ngữ cảnh cũng về 0.

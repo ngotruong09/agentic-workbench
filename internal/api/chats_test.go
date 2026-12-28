@@ -697,3 +697,102 @@ func TestChatUsesChosenMCPServers(t *testing.T) {
 		t.Errorf("runner chuẩn OpenAI không được gọi: %d lần", len(other.reqs))
 	}
 }
+
+// Tool của chính workbench là một lựa chọn của từng phiên chat: tick sẵn, bỏ tick thì phiên không còn thấy gì trong
+// workbench, đổi được giữa chừng và agent được báo ở tin nhắn kế tiếp.
+func TestChatWorkbenchOption(t *testing.T) {
+	agent := &chatRunner{reply: say("Chào bạn.")}
+	other := &chatRunner{reply: say("Chào bạn.")}
+	e := newEnvRunners(t, map[string]runner.Runner{store.KindClaudeCLI: agent, store.KindOpenAI: other, store.KindCrew: fakeRunner{}})
+	_, claudeID, _ := e.seed()
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, &hub)
+	var k8s store.MCPServer
+	e.call("POST", "/api/mcp-servers", map[string]any{"name": "k8s", "kind": "stdio", "command": "npx"}, &k8s)
+	send := func(chatID int64, r *chatRunner) runner.Request {
+		t.Helper()
+		if code := e.call("POST", "/api/chats/"+itoa(chatID)+"/messages", map[string]any{"text": "chào"}, nil); code != http.StatusCreated {
+			t.Fatalf("gửi tin nhắn: HTTP %d", code)
+		}
+		e.waitChat(chatID)
+		return r.last()
+	}
+	names := func(req runner.Request) []string {
+		out := []string{}
+		for _, m := range req.MCPServers {
+			out = append(out, m.Name)
+		}
+		return out
+	}
+
+	// Không nói gì lúc tạo thì phiên có tool của workbench, như trước giờ.
+	var on store.Chat
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": claudeID}, &on); code != http.StatusCreated || !on.WorkbenchMCP {
+		t.Fatalf("phiên mặc định: HTTP %d %+v", code, on)
+	}
+	if req := send(on.ID, agent); !slices.Equal(names(req), []string{MCPName}) || !strings.Contains(req.System, "tool của Workbench") {
+		t.Fatalf("phiên mặc định: %v\n%s", names(req), req.System)
+	}
+
+	// Bỏ tick lúc tạo: không nối workbench, lời dặn không nhắc tới tool của nó; MCP server bạn chọn vẫn được nối.
+	var off store.Chat
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": claudeID, "workbenchMcp": false, "mcpIds": []int64{k8s.ID}}, &off); code != http.StatusCreated ||
+		off.WorkbenchMCP || !slices.Equal(off.MCPIDs, []int64{k8s.ID}) {
+		t.Fatalf("tạo phiên bỏ tick workbench: HTTP %d %+v", code, off)
+	}
+	req := send(off.ID, agent)
+	if !slices.Equal(names(req), []string{"k8s"}) || strings.Contains(req.System, "tool của Workbench") || !strings.Contains(req.System, "Chốt danh sách task") ||
+		strings.Contains(req.Prompt, "[Workbench: từ tin nhắn này") {
+		t.Fatalf("phiên bỏ tick workbench: %v\n%s\n%s", names(req), req.System, req.Prompt)
+	}
+
+	// Tick lại giữa chừng: tin nhắn kế tiếp có tool và mang lời báo kèm quy tắc; tin sau đó thì không nhắc lại. Sửa tên
+	// không đụng tới lựa chọn này.
+	base := "/api/chats/" + itoa(off.ID)
+	if code := e.call("PATCH", base, map[string]any{"workbenchMcp": true}, &off); code != http.StatusOK || !off.WorkbenchMCP || len(off.MCPIDs) != 1 {
+		t.Fatalf("tick lại workbench: HTTP %d %+v", code, off)
+	}
+	if code := e.call("PATCH", base, map[string]any{"title": "Xem cụm"}, &off); code != http.StatusOK || !off.WorkbenchMCP {
+		t.Fatalf("đổi tên: HTTP %d %+v", code, off)
+	}
+	if req = send(off.ID, agent); !slices.Equal(names(req), []string{MCPName, "k8s"}) || !strings.Contains(req.Prompt, "bạn có các tool của Workbench") ||
+		!strings.Contains(req.Prompt, "khi người dùng yêu cầu rõ") {
+		t.Fatalf("sau khi tick lại: %v\n%s", names(req), req.Prompt)
+	}
+	if req = send(off.ID, agent); !slices.Equal(names(req), []string{MCPName, "k8s"}) || strings.Contains(req.Prompt, "[Workbench: từ tin nhắn này") {
+		t.Errorf("lời báo chỉ đi một lần: %v\n%s", names(req), req.Prompt)
+	}
+
+	// Bỏ tick giữa chừng: tin nhắn kế tiếp không còn tool và agent được báo lý do.
+	if code := e.call("PATCH", base, map[string]any{"workbenchMcp": false}, &off); code != http.StatusOK || off.WorkbenchMCP {
+		t.Fatalf("bỏ tick workbench: HTTP %d %+v", code, off)
+	}
+	if req = send(off.ID, agent); !slices.Equal(names(req), []string{"k8s"}) || !strings.Contains(req.Prompt, "bỏ tick workbench cho phiên này") {
+		t.Errorf("sau khi bỏ tick: %v\n%s", names(req), req.Prompt)
+	}
+	if req = send(off.ID, agent); strings.Contains(req.Prompt, "[Workbench: từ tin nhắn này") {
+		t.Errorf("lời báo chỉ đi một lần:\n%s", req.Prompt)
+	}
+
+	// Cài đặt vẫn là trần: tick mà mọi nhóm tool đều tắt thì phiên không có tool, và agent được báo đúng lý do.
+	e.allowGroups()
+	if req = send(on.ID, agent); len(req.MCPServers) != 0 || !strings.Contains(req.Prompt, "mọi nhóm tool đang tắt") {
+		t.Errorf("tắt hết nhóm tool: %v\n%s", names(req), req.Prompt)
+	}
+	e.allowGroups("view")
+
+	// Phiên chạy bằng provider chuẩn OpenAI cũng có lựa chọn này: bỏ tick thì không nhận tool nào của workbench.
+	var plain store.Chat
+	if code := e.call("POST", "/api/chats", map[string]any{"providerId": hub.ID, "model": "m1", "workbenchMcp": false}, &plain); code != http.StatusCreated || plain.WorkbenchMCP {
+		t.Fatalf("phiên chuẩn OpenAI bỏ tick: HTTP %d %+v", code, plain)
+	}
+	if req = send(plain.ID, other); len(req.Extra) != 0 || req.MCPServers != nil || strings.Contains(req.System, "tool của Workbench") {
+		t.Fatalf("phiên chuẩn OpenAI bỏ tick: %d tool\n%s", len(req.Extra), req.System)
+	}
+	if code := e.call("PATCH", "/api/chats/"+itoa(plain.ID), map[string]any{"workbenchMcp": true}, &plain); code != http.StatusOK || !plain.WorkbenchMCP {
+		t.Fatalf("phiên chuẩn OpenAI tick lại: HTTP %d %+v", code, plain)
+	}
+	if req = send(plain.ID, other); len(req.Extra) == 0 || !strings.Contains(req.Prompt, "bạn có các tool của Workbench") {
+		t.Errorf("phiên chuẩn OpenAI sau khi tick lại: %d tool\n%s", len(req.Extra), req.Prompt)
+	}
+}

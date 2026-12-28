@@ -100,7 +100,7 @@ func TestUpgradeFillsStatusAt(t *testing.T) {
 			t.Errorf("task %d: status_at %d, muốn %d (%v)", id, got.StatusAt.UnixMilli(), want, err)
 		}
 	}
-	if chat, err := st.GetChat(context.Background(), 1); err != nil || chat.Title != "phiên cũ" || chat.MCPIDs == nil || len(chat.MCPIDs) != 0 {
+	if chat, err := st.GetChat(context.Background(), 1); err != nil || chat.Title != "phiên cũ" || !chat.WorkbenchMCP || chat.MCPIDs == nil || len(chat.MCPIDs) != 0 {
 		t.Errorf("phiên chat cũ: %+v (%v)", chat, err)
 	}
 }
@@ -131,7 +131,7 @@ func TestBetweenQueries(t *testing.T) {
 
 	provider, _ := st.GetProvider(ctx, providerID)
 	project, _ := st.GetProject(ctx, projectID)
-	chat, err := st.CreateChat(ctx, "hỏi đáp", provider, "haiku", &project, nil)
+	chat, err := st.CreateChat(ctx, "hỏi đáp", provider, "haiku", &project, true, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

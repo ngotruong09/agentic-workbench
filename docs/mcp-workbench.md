@@ -4,7 +4,7 @@
 
 Workbench tự là một MCP server. Agent nối vào thì hỏi thẳng được workbench đang có gì và làm việc trong đó (task, cụm agent, skill, lịch, …), thay vì bạn phải mở giao diện. Hai nơi dùng nó:
 
-- **Agent trong trang Chat** được nối sẵn, không cần làm gì.
+- **Agent trong trang Chat** được nối sẵn, không cần làm gì. Phiên nào không cần thì bỏ tick **workbench** ở phiên đó, xem [Chat với agent](su-dung.md#chat-với-agent).
 - **Agent ngoài** như Codex hay Claude Code chạy ở terminal: nối theo hướng dẫn trong **Cài đặt**, mục **Nối agent khác vào workbench**. Mục đó có sẵn lệnh và đoạn cấu hình đúng với máy của bạn để chép.
 
 | Cách nối | Dùng khi | Cấu hình |
@@ -20,7 +20,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 
 - Lựa chọn này áp dụng chung cho agent trong trang Chat và mọi agent ngoài (Codex, Claude Code ở terminal, …), có hiệu lực ngay. Agent ngoài đang nối sẵn phải nối lại mới thấy tool của nhóm vừa bật.
 - Chỉ bạn đổi được lựa chọn này, trên giao diện. Không có tool nào cho agent tự bật thêm nhóm.
-- Bỏ tick hết thì phiên Chat không còn tool nào của workbench.
+- Bỏ tick hết thì phiên Chat không còn tool nào của workbench. Ô **workbench** của từng phiên chat chỉ bật tắt trong phạm vi này: nhóm đang tắt ở đây thì phiên có tick cũng không dùng được.
 
 | Nhóm | Mặc định | Tool | Việc |
 |---|---|---|---|
