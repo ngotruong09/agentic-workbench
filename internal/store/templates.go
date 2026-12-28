@@ -124,6 +124,53 @@ func (s *Store) DeleteTaskTemplate(ctx context.Context, id int64) error {
 	return nil
 }
 
+// TaskChoice là phần chọn lại khi dùng một mẫu task: project, người nhận và ưu tiên. Giá trị rỗng (0, "") nghĩa là
+// không chọn, tức là giữ theo mẫu.
+type TaskChoice struct {
+	ProjectID  int64  `json:"projectId"`
+	Assignee   string `json:"assignee"` // me, agent hoặc crew; rỗng là không chọn người nhận
+	ProviderID int64  `json:"providerId"`
+	CrewID     int64  `json:"crewId"`
+	Model      string `json:"model"`
+	Priority   string `json:"priority"`
+}
+
+// Empty cho biết lựa chọn không chọn gì.
+func (c TaskChoice) Empty() bool { return c == TaskChoice{} }
+
+// Tidy bỏ những phần không thuộc về người nhận đã chọn: provider và model chỉ đi với agent, cụm chỉ đi với crew.
+func (c TaskChoice) Tidy() TaskChoice {
+	if c.Assignee != AssigneeAgent {
+		c.ProviderID, c.Model = 0, ""
+	}
+	if c.Assignee != AssigneeCrew {
+		c.CrewID = 0
+	}
+	return c
+}
+
+// assign giao f cho người nhận của lựa chọn. Chọn đúng provider mẫu đang dùng mà không nói model thì giữ model của mẫu.
+func (c TaskChoice) assign(f *TaskFields) {
+	model := c.Model
+	if model == "" && c.Assignee == AssigneeAgent && f.Assignee == AssigneeAgent && f.ProviderID == c.ProviderID {
+		model = f.Model
+	}
+	f.Assignee, f.ProviderID, f.CrewID, f.Model = c.Assignee, c.ProviderID, c.CrewID, model
+}
+
+// Over đè lựa chọn lên f: thứ nào đã chọn thì thay giá trị của mẫu, thứ không chọn thì giữ nguyên.
+func (c TaskChoice) Over(f *TaskFields) {
+	if c.ProjectID != 0 {
+		f.ProjectID = c.ProjectID
+	}
+	if c.Assignee != "" {
+		c.assign(f)
+	}
+	if c.Priority != "" {
+		f.Priority = c.Priority
+	}
+}
+
 // TaskChain là một chuỗi task tuần tự: dãy mẫu task nối đuôi nhau. Tạo task từ chuỗi là tạo mỗi bước một task, task
 // sau chờ task trước xong.
 type TaskChain struct {
@@ -132,26 +179,67 @@ type TaskChain struct {
 	Steps []int64 `json:"steps"` // id các mẫu task theo thứ tự chạy; một mẫu có thể lặp lại
 	// AutoAccept: chạy liền mạch. Các bước trước bước cuối tự nhận kết quả khi agent chạy xong, để bước sau chạy tiếp
 	// mà không chờ bạn duyệt.
-	AutoAccept bool      `json:"autoAccept"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	AutoAccept bool `json:"autoAccept"`
+	// Choice là project, người nhận và ưu tiên chọn chung cho cả chuỗi. Project và người nhận chỉ điền vào bước còn
+	// trống thứ đó; ưu tiên áp cho mọi bước không chọn ưu tiên riêng.
+	Choice TaskChoice `json:"choice"`
+	// StepChoices là phần chọn riêng của từng bước, cùng thứ tự và cùng độ dài với Steps. Chọn riêng thì đè lên mẫu.
+	StepChoices []TaskChoice `json:"stepChoices"`
+	CreatedAt   time.Time    `json:"createdAt"`
+	UpdatedAt   time.Time    `json:"updatedAt"`
 }
 
-const chainSelect = `SELECT id, name, steps, auto_accept, created_at, updated_at FROM task_chains`
+// StepFields trả về các trường của task sẽ tạo ở bước i từ mẫu t, khi cả chuỗi dùng lựa chọn chung wide (thường là
+// c.Choice, hoặc thứ bạn chọn lại lúc tạo task). Thứ tự ưu tiên: chọn riêng của bước, rồi mẫu, rồi lựa chọn chung.
+func (c TaskChain) StepFields(i int, t TaskTemplate, wide TaskChoice) TaskFields {
+	f := t.Fields()
+	var own TaskChoice
+	if i < len(c.StepChoices) {
+		own = c.StepChoices[i]
+	}
+	own.Over(&f)
+	if f.ProjectID == 0 {
+		f.ProjectID = wide.ProjectID
+	}
+	if f.Assignee == AssigneeNone && wide.Assignee != "" {
+		wide.assign(&f)
+	}
+	// Mẫu nào cũng có sẵn ưu tiên, nên ưu tiên chung áp cho mọi bước, trừ bước đã chọn riêng.
+	if own.Priority == "" && wide.Priority != "" {
+		f.Priority = wide.Priority
+	}
+	return f
+}
+
+const chainSelect = `SELECT id, name, steps, auto_accept, choice, step_choices, created_at, updated_at FROM task_chains`
 
 func scanChain(row interface{ Scan(...any) error }) (TaskChain, error) {
 	var c TaskChain
-	var steps string
+	var steps, choice, stepChoices string
 	var created, updated int64
-	err := row.Scan(&c.ID, &c.Name, &steps, &c.AutoAccept, &created, &updated)
+	err := row.Scan(&c.ID, &c.Name, &steps, &c.AutoAccept, &choice, &stepChoices, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TaskChain{}, ErrNotFound
 	}
 	if json.Unmarshal([]byte(steps), &c.Steps) != nil || c.Steps == nil {
 		c.Steps = []int64{}
 	}
+	if json.Unmarshal([]byte(choice), &c.Choice) != nil {
+		c.Choice = TaskChoice{}
+	}
+	if json.Unmarshal([]byte(stepChoices), &c.StepChoices) != nil {
+		c.StepChoices = nil
+	}
+	c.StepChoices = fitChoices(c.StepChoices, len(c.Steps))
 	c.CreatedAt, c.UpdatedAt = fromMs(created), fromMs(updated)
 	return c, err
+}
+
+// fitChoices trả về đúng n lựa chọn: thiếu thì thêm lựa chọn rỗng, thừa thì bỏ.
+func fitChoices(list []TaskChoice, n int) []TaskChoice {
+	out := make([]TaskChoice, n)
+	copy(out, list)
+	return out
 }
 
 func chainSteps(steps []int64) string {
@@ -160,6 +248,12 @@ func chainSteps(steps []int64) string {
 	}
 	b, _ := json.Marshal(steps)
 	return string(b)
+}
+
+func chainChoices(c TaskChain) (choice, steps string) {
+	a, _ := json.Marshal(c.Choice)
+	b, _ := json.Marshal(fitChoices(c.StepChoices, len(c.Steps)))
+	return string(a), string(b)
 }
 
 // ListTaskChains trả về các chuỗi theo tên.
@@ -187,9 +281,10 @@ func (s *Store) GetTaskChain(ctx context.Context, id int64) (TaskChain, error) {
 // CreateTaskChain lưu một chuỗi mới. Tên trùng thì trả ErrDuplicate.
 func (s *Store) CreateTaskChain(ctx context.Context, c TaskChain) (TaskChain, error) {
 	now := nowMs()
+	choice, stepChoices := chainChoices(c)
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO task_chains (name, steps, auto_accept, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
-		c.Name, chainSteps(c.Steps), c.AutoAccept, now, now)
+		`INSERT INTO task_chains (name, steps, auto_accept, choice, step_choices, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		c.Name, chainSteps(c.Steps), c.AutoAccept, choice, stepChoices, now, now)
 	if err != nil {
 		return TaskChain{}, duplicate(err)
 	}
@@ -200,11 +295,12 @@ func (s *Store) CreateTaskChain(ctx context.Context, c TaskChain) (TaskChain, er
 	return s.GetTaskChain(ctx, id)
 }
 
-// UpdateTaskChain ghi lại tên, các bước và lựa chọn chạy liền mạch của chuỗi.
+// UpdateTaskChain ghi lại tên, các bước, các lựa chọn và cách chạy của chuỗi.
 func (s *Store) UpdateTaskChain(ctx context.Context, c TaskChain) (TaskChain, error) {
+	choice, stepChoices := chainChoices(c)
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE task_chains SET name = ?, steps = ?, auto_accept = ?, updated_at = ? WHERE id = ?`,
-		c.Name, chainSteps(c.Steps), c.AutoAccept, nowMs(), c.ID)
+		`UPDATE task_chains SET name = ?, steps = ?, auto_accept = ?, choice = ?, step_choices = ?, updated_at = ? WHERE id = ?`,
+		c.Name, chainSteps(c.Steps), c.AutoAccept, choice, stepChoices, nowMs(), c.ID)
 	if err != nil {
 		return TaskChain{}, duplicate(err)
 	}

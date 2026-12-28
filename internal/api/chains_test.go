@@ -149,22 +149,22 @@ func TestTemplatesForOtherChannels(t *testing.T) {
 		t.Fatalf("tạo chuỗi thứ hai: HTTP %d", c)
 	}
 	ts := NewTemplates(e.st, e.eng)
-	if err := ts.CheckTemplate(ctx, code); err != nil {
+	if err := ts.CheckTemplate(ctx, code, store.TaskChoice{}); err != nil {
 		t.Errorf("mẫu lành: %v", err)
 	}
-	if err := ts.CheckChain(ctx, chain.TaskChain); err != nil {
+	if err := ts.CheckChain(ctx, chain.TaskChain, chain.Choice); err != nil {
 		t.Errorf("chuỗi lành: %v", err)
 	}
 
 	// Tạo và chạy: task của agent vào hàng chờ ngay; mẫu của việc tự làm thì run không có tác dụng.
-	task, err := ts.FromTemplate(ctx, code.ID, true)
+	task, err := ts.FromTemplate(ctx, code.ID, store.TaskChoice{}, true)
 	if err != nil || task.Title != "Viết code" || (task.Status != store.StatusQueued && task.Status != store.StatusRunning) {
 		t.Fatalf("tạo và chạy từ mẫu: %v %+v", err, task)
 	}
-	if own, err := ts.FromTemplate(ctx, mine.ID, true); err != nil || own.Status != store.StatusTodo {
+	if own, err := ts.FromTemplate(ctx, mine.ID, store.TaskChoice{}, true); err != nil || own.Status != store.StatusTodo {
 		t.Fatalf("mẫu việc tự làm: %v %+v", err, own)
 	}
-	tasks, err := ts.FromChain(ctx, chain.ID, false)
+	tasks, err := ts.FromChain(ctx, chain.ID, chain.Choice, false)
 	if err != nil || len(tasks) != 2 || tasks[0].Status != store.StatusTodo || !slices.Equal(tasks[1].DependsOn, []int64{tasks[0].ID}) {
 		t.Fatalf("tạo task từ chuỗi: %v %+v", err, tasks)
 	}
@@ -175,16 +175,16 @@ func TestTemplatesForOtherChannels(t *testing.T) {
 	if c := e.call("DELETE", "/api/providers/"+itoa(hub.ID), nil, nil); c != http.StatusOK {
 		t.Fatalf("xóa provider: HTTP %d", c)
 	}
-	if err := ts.CheckTemplate(ctx, byHub); err == nil {
+	if err := ts.CheckTemplate(ctx, byHub, store.TaskChoice{}); err == nil {
 		t.Error("mẫu mất provider mà vẫn báo dùng được")
 	}
-	if err := ts.CheckChain(ctx, hubChain.TaskChain); err == nil || !strings.Contains(err.Error(), "Bước 1") {
+	if err := ts.CheckChain(ctx, hubChain.TaskChain, hubChain.Choice); err == nil || !strings.Contains(err.Error(), "Bước 1") {
 		t.Errorf("chuỗi có bước hỏng: %v", err)
 	}
-	if _, err := ts.FromTemplate(ctx, byHub.ID, true); err == nil || !strings.Contains(err.Error(), "chưa dùng được") {
+	if _, err := ts.FromTemplate(ctx, byHub.ID, store.TaskChoice{}, true); err == nil || !strings.Contains(err.Error(), "chưa dùng được") {
 		t.Errorf("tạo task từ mẫu hỏng: %v", err)
 	}
-	if _, err := ts.FromChain(ctx, hubChain.ID, true); err == nil || !strings.Contains(err.Error(), "chưa dùng được") {
+	if _, err := ts.FromChain(ctx, hubChain.ID, hubChain.Choice, true); err == nil || !strings.Contains(err.Error(), "chưa dùng được") {
 		t.Errorf("tạo task từ chuỗi hỏng: %v", err)
 	}
 	e.call("GET", "/api/tasks", nil, &after)

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Priority, type Task, type TaskChain, type TaskTemplate } from "../api";
+import { api, type Priority, type Task, type TaskChain, type TaskChoice, type TaskTemplate } from "../api";
 import { TaskDialog } from "../TaskDialog";
+import { ChoiceFields, NO_CHOICE, UseChainDialog, UseTemplateDialog, choiceLabel, isEmpty, planLabel, stepPlan, type Lists } from "../TemplateUse";
 import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, Pager, useAction, usePoll, useStored, when } from "../ui";
 
 type Tab = "templates" | "chains";
@@ -67,23 +68,16 @@ export default function TemplatesPage() {
   const [dialog, setDialog] = useState<{ template: TaskTemplate | null } | null>(null);
   /** Hộp thoại chuỗi đang mở: chuỗi mới (null) hoặc chuỗi đang sửa. */
   const [chainDialog, setChainDialog] = useState<{ chain: TaskChain | null } | null>(null);
+  /** Hộp thoại tạo task đang mở: từ một mẫu hoặc từ một chuỗi, để chọn lại project, người nhận, ưu tiên trước khi tạo. */
+  const [use, setUse] = useState<{ template: TaskTemplate } | { chain: TaskChain } | null>(null);
   /** Các task vừa tạo từ một mẫu hoặc một chuỗi, để bạn mở xem ngay. */
   const [made, setMade] = useState<{ tasks: Task[]; ran: boolean } | null>(null);
+  const lists: Lists = { projects: projects.data ?? [], providers: providers.data ?? [], crews: crews.data?.crews ?? [] };
 
   const reload = () => {
     void templates.reload();
     void chains.reload(); // sửa hay xóa một mẫu có thể làm chuỗi dùng nó hỏng hoặc hết hỏng
   };
-  const create = (t: TaskTemplate) =>
-    action.run(async () => {
-      setMade(null);
-      setMade({ tasks: [await api.createTaskFromTemplate(t.id)], ran: false });
-    });
-  const createChain = (c: TaskChain, run: boolean) =>
-    action.run(async () => {
-      setMade(null);
-      setMade({ tasks: await api.createTasksFromChain(c.id, run), ran: run });
-    });
   const remove = (run: () => Promise<unknown>) =>
     action.run(async () => {
       await run();
@@ -175,7 +169,8 @@ export default function TemplatesPage() {
             </span>
           ))}
           {made.tasks.length === 1 && ` “${made.tasks[0].title}”`}
-          {made.ran ? ". Chuỗi đang chạy: bước sau tự chạy khi bước trước xong." : " ở Cần làm."} <a href="#/tasks">Mở bảng task</a>
+          {!made.ran ? " ở Cần làm." : made.tasks.length === 1 ? ". Agent đã vào hàng chờ." : ". Chuỗi đang chạy: bước sau tự chạy khi bước trước xong."}{" "}
+          <a href="#/tasks">Mở bảng task</a>
         </p>
       )}
       <ErrorText>{action.error ?? templates.error ?? chains.error}</ErrorText>
@@ -219,9 +214,9 @@ export default function TemplatesPage() {
       {onChains ? (
         <>
           <p className="muted small">
-            Một chuỗi là các mẫu độc lập nối đuôi nhau. “Tạo chuỗi” tạo mỗi bước một task ở Cần làm, task sau đặt chạy sau task trước. “Tạo và chạy”
-            cho bước đầu chạy ngay; các bước sau nằm hàng chờ và tự chạy khi bước trước đã Xong. Các bước làm chung thư mục project nên bước sau thấy
-            file bước trước đã sửa.
+            Một chuỗi là các mẫu độc lập nối đuôi nhau. “Tạo task” mở hộp chọn lại project, người nhận, ưu tiên chung, rồi tạo mỗi bước một task ở
+            Cần làm, task sau đặt chạy sau task trước. “Tạo và chạy” trong hộp đó cho bước đầu chạy ngay; các bước sau nằm hàng chờ và tự chạy khi
+            bước trước đã Xong. Các bước làm chung một project thì bước sau thấy file bước trước đã sửa.
           </p>
           <div className="table-wrap">
             <table className="grid">
@@ -231,6 +226,7 @@ export default function TemplatesPage() {
                     <SortHeader key={c.key} title={c.title} active={cv.sort === c.key} dir={cv.dir} onSort={() => setChains({ sort: c.key, dir: nextDir(cv.sort === c.key, cv.dir, c.key), page: 1 })} />
                   ))}
                   <th>Các bước</th>
+                  <th>Chọn chung</th>
                   {CHAIN_COLUMNS.slice(1).map((c) => (
                     <SortHeader
                       key={c.key}
@@ -263,23 +259,17 @@ export default function TemplatesPage() {
                       <td className="grid-steps" title={names.map((n, i) => `${i + 1}. ${n}`).join("\n")}>
                         {names.join(" → ")}
                       </td>
+                      <td className="grid-clip small" title="Project, người nhận, ưu tiên chọn chung cho cả chuỗi">
+                        {choiceLabel(c.choice, lists)}
+                      </td>
                       <td className="num">{c.steps.length}</td>
                       <td className="nowrap" title={c.autoAccept ? "Các bước trước bước cuối tự nhận kết quả" : "Dừng ở từng bước chờ bạn nhận kết quả rồi mới chạy bước sau"}>
                         {mode(c)}
                       </td>
                       <td className="nowrap">{when(c.updatedAt)}</td>
                       <td className="grid-actions">
-                        <button type="button" disabled={action.busy || c.problem !== ""} onClick={() => void createChain(c, false)}>
-                          Tạo chuỗi
-                        </button>
-                        <button
-                          type="button"
-                          className="ghost"
-                          disabled={action.busy || c.problem !== ""}
-                          title="Tạo các task rồi cho chạy luôn: agent sẽ sửa file thật trong project."
-                          onClick={() => void createChain(c, true)}
-                        >
-                          Tạo và chạy
+                        <button type="button" disabled={action.busy} title="Chọn lại project, người nhận, ưu tiên rồi tạo các task của chuỗi" onClick={() => setUse({ chain: c })}>
+                          Tạo task
                         </button>
                         <button type="button" className="ghost" disabled={action.busy} onClick={() => setChainDialog({ chain: c })}>
                           Sửa
@@ -297,7 +287,7 @@ export default function TemplatesPage() {
                 })}
                 {chains.data && chainRows.length === 0 && (
                   <tr>
-                    <td colSpan={CHAIN_COLUMNS.length + 2} className="muted grid-empty">
+                    <td colSpan={CHAIN_COLUMNS.length + 3} className="muted grid-empty">
                       {cq !== ""
                         ? "Không có chuỗi nào khớp từ đang tìm."
                         : all.length === 0
@@ -308,7 +298,7 @@ export default function TemplatesPage() {
                 )}
                 {!chains.data && !chains.error && (
                   <tr>
-                    <td colSpan={CHAIN_COLUMNS.length + 2} className="muted grid-empty">
+                    <td colSpan={CHAIN_COLUMNS.length + 3} className="muted grid-empty">
                       Đang tải…
                     </td>
                   </tr>
@@ -329,9 +319,9 @@ export default function TemplatesPage() {
       ) : (
         <>
           <p className="muted small">
-            Bấm “Tạo task” là có ngay một task mới giống hệt mẫu ở cột Cần làm; task không tự chạy. Muốn đổi vài chỗ trước khi tạo thì mở “Task mới” ở
-            trang Task rồi chọn “Dùng mẫu”. Một task có sẵn lưu được thành mẫu bằng nút “Lưu thành mẫu” trong trang của task đó. Rê chuột lên tên mẫu
-            để xem nội dung giao việc.
+            “Tạo task” mở hộp chọn lại project, người nhận, ưu tiên cho riêng task đó, rồi tạo một task mới ở cột Cần làm; mẫu giữ nguyên. Muốn đổi cả
+            tiêu đề hay nội dung thì mở “Task mới” ở trang Task rồi chọn “Dùng mẫu”. Một task có sẵn lưu được thành mẫu bằng nút “Lưu thành mẫu” trong
+            trang của task đó. Rê chuột lên tên mẫu để xem nội dung giao việc.
           </p>
           <div className="table-wrap">
             <table className="grid">
@@ -372,7 +362,7 @@ export default function TemplatesPage() {
                     </td>
                     <td className="nowrap">{when(t.updatedAt)}</td>
                     <td className="grid-actions">
-                      <button type="button" disabled={action.busy || t.problem !== ""} onClick={() => void create(t)}>
+                      <button type="button" disabled={action.busy} title="Chọn lại project, người nhận, ưu tiên rồi tạo task" onClick={() => setUse({ template: t })}>
                         Tạo task
                       </button>
                       <button type="button" className="ghost" disabled={action.busy} onClick={() => setDialog({ template: t })}>
@@ -430,7 +420,13 @@ export default function TemplatesPage() {
         />
       )}
       {chainDialog && (
-        <ChainDialog key={chainDialog.chain?.id ?? "new"} chain={chainDialog.chain} templates={all} onClose={() => setChainDialog(null)} onSaved={reload} />
+        <ChainDialog key={chainDialog.chain?.id ?? "new"} chain={chainDialog.chain} templates={all} lists={lists} onClose={() => setChainDialog(null)} onSaved={reload} />
+      )}
+      {use && "template" in use && (
+        <UseTemplateDialog key={`t${use.template.id}`} template={use.template} {...lists} onClose={() => setUse(null)} onDone={(tasks, ran) => setMade({ tasks, ran })} />
+      )}
+      {use && "chain" in use && (
+        <UseChainDialog key={`c${use.chain.id}`} chain={use.chain} templates={all} {...lists} onClose={() => setUse(null)} onDone={(tasks, ran) => setMade({ tasks, ran })} />
       )}
     </div>
   );
@@ -448,13 +444,28 @@ function SortHeader(props: { title: string; active: boolean; dir: Dir; numeric?:
   );
 }
 
-/** Hộp thoại soạn một chuỗi: tên, các bước (mỗi bước là một mẫu độc lập, xếp lên xuống được) và lựa chọn chạy liền mạch. */
-function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]; onClose: () => void; onSaved: () => void }) {
-  const { chain, templates } = props;
+/** Một bước đang soạn: mẫu của bước, phần chọn riêng, và ô chỉnh riêng có đang mở không. key giữ bước đúng chỗ khi xếp lại. */
+interface DraftStep {
+  key: number;
+  templateId: number;
+  choice: TaskChoice;
+  open: boolean;
+}
+
+/**
+ * Hộp thoại soạn một chuỗi: tên, lựa chọn chung cho cả chuỗi (project, người nhận, ưu tiên), các bước (mỗi bước là một
+ * mẫu độc lập, xếp lên xuống được, chỉnh riêng được ba thứ trên) và lựa chọn chạy liền mạch.
+ */
+function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]; lists: Lists; onClose: () => void; onSaved: () => void }) {
+  const { chain, templates, lists } = props;
   const ref = useRef<HTMLDialogElement>(null);
   const action = useAction();
+  const nextKey = useRef(0);
   const [name, setName] = useState(chain?.name ?? "");
-  const [steps, setSteps] = useState<number[]>(chain?.steps ?? []);
+  const [wide, setWide] = useState<TaskChoice>(chain?.choice ?? NO_CHOICE);
+  const [steps, setSteps] = useState<DraftStep[]>(() =>
+    (chain?.steps ?? []).map((templateId, i) => ({ key: nextKey.current++, templateId, choice: chain?.stepChoices[i] ?? NO_CHOICE, open: false })),
+  );
   const [autoAccept, setAutoAccept] = useState(chain?.autoAccept ?? false);
   /** Mẫu đang chọn ở ô thêm bước. */
   const [next, setNext] = useState(0);
@@ -470,7 +481,8 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
       [out[i], out[i + by]] = [out[i + by], out[i]];
       return out;
     });
-  const missing = steps.some((id) => !templates.some((t) => t.id === id));
+  const patch = (key: number, change: Partial<DraftStep>) => setSteps((prev) => prev.map((s) => (s.key === key ? { ...s, ...change } : s)));
+  const missing = steps.some((s) => !templates.some((t) => t.id === s.templateId));
   let problem = "";
   if (steps.length < 2) problem = "Chuỗi cần ít nhất 2 bước.";
   else if (missing) problem = "Có bước trỏ tới mẫu đã bị xóa. Hãy bỏ bước đó.";
@@ -479,7 +491,7 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready) return;
-    const input = { name, steps, autoAccept };
+    const input = { name, steps: steps.map((s) => s.templateId), autoAccept, choice: wide, stepChoices: steps.map((s) => s.choice) };
     const ok = await action.run(() => (chain ? api.updateTaskChain(chain.id, input) : api.createTaskChain(input)));
     if (ok) {
       props.onSaved();
@@ -488,7 +500,7 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
   }
 
   return (
-    <dialog ref={ref} className="dialog" aria-labelledby="chain-dialog-heading" onClose={props.onClose}>
+    <dialog ref={ref} className="dialog dialog-mid" aria-labelledby="chain-dialog-heading" onClose={props.onClose}>
       <form className="dialog-form" onSubmit={submit}>
         <h2 id="chain-dialog-heading">{chain ? "Sửa chuỗi tuần tự" : "Chuỗi tuần tự mới"}</h2>
         <label>
@@ -496,29 +508,63 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
           <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} required autoFocus />
         </label>
         <fieldset className="pick">
+          <legend>Chọn chung cho cả chuỗi</legend>
+          <ChoiceFields value={wide} onChange={setWide} {...lists} blank={{ project: "Không chọn", who: "Không chọn", priority: "Theo từng bước" }} />
+          <p className="muted small">
+            Project và người nhận chọn ở đây chỉ điền vào bước còn trống thứ đó; bước mà mẫu đã có sẵn, hoặc bạn đã chỉnh riêng, thì giữ nguyên. Ưu tiên
+            áp cho mọi bước, trừ bước chỉnh ưu tiên riêng. Lúc tạo task bạn còn chọn lại được.
+          </p>
+        </fieldset>
+        <fieldset className="pick">
           <legend>Các bước, chạy từ trên xuống</legend>
           {steps.length === 0 && <p className="muted small">Chưa có bước nào. Chọn mẫu bên dưới rồi bấm Thêm bước.</p>}
           <ol className="chain-edit">
-            {steps.map((id, i) => {
-              const t = templates.find((x) => x.id === id);
+            {steps.map((step, i) => {
+              const t = templates.find((x) => x.id === step.templateId);
+              const own = !isEmpty(step.choice);
               return (
-                <li key={i}>
-                  <span className="chain-edit-name">{t ? t.name : <span className="muted">(mẫu đã bị xóa)</span>}</span>
-                  <button type="button" className="ghost icon-btn" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Đưa bước ${i + 1} lên`}>
-                    <Icon name="up" size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost icon-btn"
-                    disabled={i === steps.length - 1}
-                    onClick={() => move(i, 1)}
-                    aria-label={`Đưa bước ${i + 1} xuống`}
-                  >
-                    <Icon name="down" size={14} />
-                  </button>
-                  <button type="button" className="ghost" onClick={() => setSteps((prev) => prev.filter((_, j) => j !== i))} aria-label={`Bỏ bước ${i + 1}`}>
-                    Bỏ
-                  </button>
+                <li key={step.key}>
+                  <div className="chain-step-head">
+                    <span className="chain-edit-name">{t ? t.name : <span className="muted">(mẫu đã bị xóa)</span>}</span>
+                    {t && (
+                      <button
+                        type="button"
+                        className="ghost"
+                        aria-expanded={step.open}
+                        title="Chọn project, người nhận, ưu tiên cho riêng bước này"
+                        onClick={() => patch(step.key, { open: !step.open })}
+                      >
+                        {own ? "Đang chỉnh riêng" : "Chỉnh riêng"}
+                      </button>
+                    )}
+                    <button type="button" className="ghost icon-btn" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Đưa bước ${i + 1} lên`}>
+                      <Icon name="up" size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ghost icon-btn"
+                      disabled={i === steps.length - 1}
+                      onClick={() => move(i, 1)}
+                      aria-label={`Đưa bước ${i + 1} xuống`}
+                    >
+                      <Icon name="down" size={14} />
+                    </button>
+                    <button type="button" className="ghost" onClick={() => setSteps((prev) => prev.filter((s) => s.key !== step.key))} aria-label={`Bỏ bước ${i + 1}`}>
+                      Bỏ
+                    </button>
+                  </div>
+                  {t && <span className="chain-step-plan">Task sẽ tạo: {planLabel(stepPlan(t, step.choice, wide), lists)}</span>}
+                  {t && step.open && (
+                    <div className="chain-step-own">
+                      <ChoiceFields
+                        value={step.choice}
+                        onChange={(choice) => patch(step.key, { choice })}
+                        {...lists}
+                        blank={{ project: "Theo mẫu hoặc chọn chung", who: "Theo mẫu hoặc chọn chung", priority: "Theo mẫu hoặc chọn chung" }}
+                      />
+                      <p className="muted small">Thứ chọn ở đây thay cho giá trị của mẫu, chỉ trong chuỗi này; mẫu “{t.name}” giữ nguyên.</p>
+                    </div>
+                  )}
                 </li>
               );
             })}
@@ -532,7 +578,12 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
                 </option>
               ))}
             </select>
-            <button type="button" className="ghost" disabled={next === 0 || steps.length >= 20} onClick={() => setSteps((prev) => [...prev, next])}>
+            <button
+              type="button"
+              className="ghost"
+              disabled={next === 0 || steps.length >= 20}
+              onClick={() => setSteps((prev) => [...prev, { key: nextKey.current++, templateId: next, choice: NO_CHOICE, open: false }])}
+            >
               Thêm bước
             </button>
           </div>

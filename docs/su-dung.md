@@ -77,24 +77,26 @@ Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu
 Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** và **Chuỗi tuần tự** ở đầu trang. Mỗi lưới có ô tìm kiếm, bấm tiêu đề cột để sắp xếp, và lật trang ở dưới, nên trang không dài ra khi có nhiều mẫu. Bấm tên một dòng để sửa; rê chuột lên tên mẫu để xem nội dung giao việc, lên cột **Các bước** để xem đủ các bước của chuỗi.
 
 - **Mẫu giữ gì.** Tiêu đề, nội dung, người nhận (bạn, một agent hoặc một cụm agent), model, project, độ ưu tiên và các tùy chọn cho agent: duyệt plan trước, tự nhận kết quả, skill, MCP server. Mẫu không giữ giờ bắt đầu, hạn chót và thứ tự giữa các task, vì mỗi lần mỗi khác.
-- **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu là có ngay một task mới giống hệt mẫu ở cột `Cần làm`. Task không tự chạy; bạn cho chạy như mọi task khác.
-- **Đổi vài chỗ trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
+- **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu thì hiện một hộp nhỏ có ba ô **Project**, **Người nhận**, **Ưu tiên**, điền sẵn theo mẫu. Giữ nguyên hoặc đổi rồi bấm **Tạo task**: task mới nằm ở cột `Cần làm` và không tự chạy. Giao cho agent hoặc cụm agent thì có thêm nút **Tạo và chạy**. Thứ bạn đổi chỉ áp cho task đó, mẫu giữ nguyên.
+- **Đổi cả tiêu đề, nội dung trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
 - **Lưu task có sẵn thành mẫu.** Trong trang của task, bấm **Lưu thành mẫu**.
-- **Nhờ agent tạo.** Trong Chat, nói “tạo task từ mẫu …” là agent tạo giúp, đổi được tiêu đề và nội dung riêng cho lần đó. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được. Agent chỉ xem và dùng mẫu; soạn, sửa, xóa mẫu thì bạn làm trên giao diện.
+- **Nhờ agent tạo.** Trong Chat, nói “tạo task từ mẫu …” là agent tạo giúp, đổi được tiêu đề, nội dung, project, người nhận và ưu tiên riêng cho lần đó. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được. Agent chỉ xem và dùng mẫu; soạn, sửa, xóa mẫu thì bạn làm trên giao diện.
 - Sửa hay xóa mẫu không đụng tới các task đã tạo từ nó. Tên mẫu không được trùng nhau; để trống thì mẫu lấy tên theo tiêu đề.
-- Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa** và không tạo được task cho tới khi bạn bấm **Sửa** để chọn lại.
+- Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa**. Bấm **Sửa** để chọn lại cho mẫu, hoặc bấm **Tạo task** rồi chọn lại trong hộp tạo task cho riêng lần đó.
 
 **Chuỗi tuần tự.** Việc gồm nhiều bước nối nhau (ví dụ viết code, rồi review, rồi tự kiểm tra) thì ghép các mẫu thành một chuỗi, ở phần **Chuỗi tuần tự** của trang Mẫu task.
 
 - **Soạn chuỗi.** Bấm **Chuỗi mới**, đặt tên, rồi thêm từng bước: mỗi bước là một mẫu độc lập đã có, xếp lên xuống được. Một chuỗi có từ 2 tới 20 bước; một mẫu dùng được trong nhiều chuỗi và lặp lại trong một chuỗi.
-- **Tạo chuỗi.** Mỗi bước thành một task ở `Cần làm`, task sau đặt chạy sau task trước. Không task nào tự chạy.
-- **Tạo và chạy.** Như trên, rồi cho chạy luôn: bước đầu chạy ngay, các bước sau nằm hàng chờ và tự chạy khi bước trước đã `Xong`. Bước bạn tự làm thì chuỗi chờ bạn đánh dấu xong.
+- **Chọn chung cho cả chuỗi.** Trong hộp soạn chuỗi có ba ô **Project**, **Người nhận**, **Ưu tiên** cho cả chuỗi. Project và người nhận chọn ở đây chỉ điền vào bước còn trống thứ đó; bước mà mẫu đã có sẵn thì giữ nguyên. Ví dụ chọn chung project B cho ba bước đang có project A, trống, trống thì kết quả là A, B, B. Riêng ưu tiên thì mẫu nào cũng có sẵn, nên ưu tiên chung áp cho mọi bước, trừ bước chỉnh ưu tiên riêng.
+- **Chỉnh riêng từng bước.** Bấm **Chỉnh riêng** ở một bước để chọn project, người nhận, ưu tiên cho riêng bước đó. Thứ chọn ở đây thay cho giá trị của mẫu, chỉ trong chuỗi này; mẫu gốc không đổi. Dưới mỗi bước có dòng **Task sẽ tạo** ghi người nhận, project và ưu tiên sau khi tính cả hai mức.
+- **Tạo task.** Bấm **Tạo task** trên chuỗi thì hiện hộp cho chọn lại ba ô chung (mở ra theo lựa chọn đã lưu trong chuỗi), kèm danh sách task sẽ tạo. Bấm **Tạo N task**: mỗi bước thành một task ở `Cần làm`, task sau đặt chạy sau task trước, không task nào tự chạy. Thứ chọn lại chỉ dùng cho lần tạo đó, chuỗi đã lưu không đổi. Muốn đổi riêng từng bước thì sửa chuỗi.
+- **Tạo và chạy.** Nút thứ hai trong hộp đó: tạo như trên, rồi cho chạy luôn. Bước đầu chạy ngay, các bước sau nằm hàng chờ và tự chạy khi bước trước đã `Xong`. Bước bạn tự làm thì chuỗi chờ bạn đánh dấu xong.
 - **Chạy liền mạch.** Mặc định bước sau chỉ chạy khi bạn đã nhận kết quả của bước trước, tức là chuỗi dừng ở từng bước chờ bạn duyệt. Tick **Chạy liền mạch** trên chuỗi thì các bước của agent trước bước cuối tự nhận kết quả và chuỗi chạy một mạch; bước cuối vẫn theo cài đặt của mẫu.
-- **Bước sau thấy gì.** Các bước làm chung thư mục project nên bước sau thấy file bước trước đã sửa, nhưng không thấy cuộc trò chuyện của bước trước. Cần gì thì viết rõ trong nội dung của mẫu.
-- **Trong form Task mới.** Ô **Dùng mẫu** chia hai nhóm: *Mẫu độc lập* điền sẵn form; *Chuỗi tuần tự* đổi form thành danh sách các bước sẽ tạo, kèm nút **Tạo N task** và **Tạo và chạy**.
-- Một bước trỏ tới mẫu đã bị xóa hoặc đang hỏng thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
+- **Bước sau thấy gì.** Các bước làm chung một thư mục project thì bước sau thấy file bước trước đã sửa, nhưng không thấy cuộc trò chuyện của bước trước. Cần gì thì viết rõ trong nội dung của mẫu. Các bước đặt ở project khác nhau thì không thấy file của nhau.
+- **Trong form Task mới.** Ô **Dùng mẫu** chia hai nhóm: *Mẫu độc lập* điền sẵn form; *Chuỗi tuần tự* đổi form thành ba ô chọn chung và danh sách task sẽ tạo, kèm nút **Tạo N task** và **Tạo và chạy**.
+- Một bước trỏ tới mẫu đã bị xóa, hoặc giao cho agent mà không có project, thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa chuỗi hoặc chọn lại lúc tạo. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
 
-**Qua Telegram.** Gửi `/mau` cho bot để chọn một mẫu hoặc một chuỗi, xem trước rồi tạo task (và cho chạy luôn nếu muốn). Xem [Telegram](telegram.md).
+**Qua Telegram.** Gửi `/mau` cho bot để chọn một mẫu hoặc một chuỗi, xem trước, chọn lại project, người nhận, ưu tiên nếu cần, rồi tạo task (và cho chạy luôn nếu muốn). Xem [Telegram](telegram.md).
 
 Việc lặp lại theo giờ cố định thì dùng [lịch định kỳ](#điều-khiển-việc-chạy) thay cho mẫu: lịch tự tạo task và cho chạy khi tới giờ.
 

@@ -3668,6 +3668,43 @@ td.grid-actions .confirm button + button {
   min-width: 0;
 }
 
+/* Một bước trong hộp soạn chuỗi: tên và các nút trên một dòng, bên dưới là task sẽ tạo và ô chỉnh riêng. */
+.chain-step-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.chain-step-head .chain-edit-name {
+  flex: 1;
+  width: auto;
+}
+
+.chain-step-plan {
+  display: block;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.chain-step-own {
+  margin: 6px 0 8px;
+  padding: 10px 12px 2px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.chain-step-own p {
+  margin: 8px 0;
+}
+
+fieldset.pick .pair {
+  margin-bottom: 8px;
+}
+
+.dialog-mid {
+  width: min(760px, calc(100vw - 32px));
+}
+
 /* Ô chọn giờ nằm ngay trong dòng chữ của một ô tick. */
 .inline-time {
   display: inline-block;

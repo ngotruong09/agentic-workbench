@@ -376,6 +376,10 @@ var migrations = []string{
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
 	)`,
+	// task_chains.choice: project, người nhận và ưu tiên chọn chung cho cả chuỗi (JSON của TaskChoice).
+	// task_chains.step_choices: phần chọn riêng của từng bước, mảng JSON cùng thứ tự với steps.
+	`ALTER TABLE task_chains ADD COLUMN choice TEXT NOT NULL DEFAULT '{}';
+	ALTER TABLE task_chains ADD COLUMN step_choices TEXT NOT NULL DEFAULT '[]'`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

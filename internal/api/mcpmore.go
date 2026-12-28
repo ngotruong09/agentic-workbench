@@ -100,12 +100,15 @@ func mcpMoreTools() []mcpTool {
 		// ---------- Task ----------
 		{
 			name: "create_task_from_template", group: store.MCPGroupTask, title: "Tạo task từ mẫu",
-			desc: "Tạo một task mới ở cột Cần làm từ một mẫu task (xem list_templates): người nhận, project và các tùy chọn lấy theo mẫu. Mặc định task chưa chạy; đặt run là true để đưa ngay vào hàng chờ cho agent hoặc cụm agent làm (agent sẽ sửa file thật trong project).",
+			desc: "Tạo một task mới ở cột Cần làm từ một mẫu task (xem list_templates): người nhận, project, ưu tiên và các tùy chọn lấy theo mẫu, trừ thứ nào được chọn lại bằng assignee, project, priority cho riêng task này (mẫu không đổi). Mặc định task chưa chạy; đặt run là true để đưa ngay vào hàng chờ cho agent hoặc cụm agent làm (agent sẽ sửa file thật trong project).",
 			props: map[string]any{
 				"template": pStr("Tên mẫu, đúng như trường name của list_templates."),
 				"title":    pStr("Tiêu đề riêng cho task này. Bỏ trống thì lấy tiêu đề của mẫu."),
 				"prompt":   pStr("Nội dung giao việc riêng cho task này, thay cho nội dung của mẫu. Bỏ trống thì lấy nội dung của mẫu."),
-				"run":      pBool("true: đưa task vào hàng chờ chạy ngay sau khi tạo. Chỉ dùng khi mẫu giao cho agent hoặc cụm agent."),
+				"assignee": pStr(`Người nhận riêng cho task này, đúng như trường assignee của list_assignees: "Tôi", "Cụm <tên cụm>", hoặc "<tên provider> · <model>". Bỏ trống thì theo mẫu.`),
+				"project":  pStr("Tên project riêng cho task này (xem list_projects). Bỏ trống thì theo mẫu."),
+				"priority": pStr("Độ ưu tiên riêng cho task này: high, normal hoặc low. Bỏ trống thì theo mẫu."),
+				"run":      pBool("true: đưa task vào hàng chờ chạy ngay sau khi tạo. Chỉ dùng khi task giao cho agent hoặc cụm agent."),
 			},
 			required: []string{"template"},
 			verb:     "tạo",

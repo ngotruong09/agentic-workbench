@@ -11,10 +11,12 @@ import {
   type Skill,
   type Task,
   type TaskChain,
+  type TaskChoice,
   type TaskInput,
   type TaskTemplate,
   type TemplateFields,
 } from "./api";
+import { ChainUse, NO_CHOICE, chainProblem } from "./TemplateUse";
 import { ErrorText, PRIORITY_LABELS, localStamp, toggle, useAction } from "./ui";
 
 const PHASES: { value: ManualStatus; label: string }[] = [
@@ -100,6 +102,8 @@ export function TaskDialog(props: {
   const [chains, setChains] = useState<TaskChain[]>([]);
   /** "" không dùng mẫu, "t:<id>" một mẫu độc lập, "c:<id>" một chuỗi tuần tự. */
   const [used, setUsed] = useState("");
+  /** Project, người nhận, ưu tiên chọn chung cho chuỗi đang chọn; mở ra theo lựa chọn đã lưu trong chuỗi. */
+  const [wide, setWide] = useState<TaskChoice>(NO_CHOICE);
   const pickTemplate = task === null && !tpl && !starting;
   useEffect(() => {
     // Không tải được thì chỉ thiếu các danh sách chọn thêm; phần còn lại của hộp thoại vẫn dùng được.
@@ -117,6 +121,7 @@ export function TaskDialog(props: {
   function fillFrom(value: string) {
     setUsed(value);
     action.setError(null);
+    if (value.startsWith("c:")) setWide(chains.find((c) => c.id === Number(value.slice(2)))?.choice ?? NO_CHOICE);
     const t = value.startsWith("t:") ? templates.find((x) => x.id === Number(value.slice(2))) : undefined;
     if (!t) return;
     // Agent, cụm hay project của mẫu đã bị xóa thì để trống cho bạn chọn lại.
@@ -225,7 +230,7 @@ export function TaskDialog(props: {
 
   async function createChain(run: boolean) {
     if (!chain) return;
-    const ok = await action.run(() => api.createTasksFromChain(chain.id, run));
+    const ok = await action.run(() => api.createTasksFromChain(chain.id, run, wide));
     if (ok) {
       props.onSaved();
       props.onClose();
@@ -265,7 +270,8 @@ export function TaskDialog(props: {
   );
 
   if (chain) {
-    const blocked = action.busy || chain.problem !== "";
+    const chainIssue = chainProblem(chain, templates, wide, { projects, providers, crews });
+    const blocked = action.busy || chainIssue !== "";
     return (
       <dialog ref={ref} className="dialog" aria-labelledby="task-dialog-heading" onClose={props.onClose}>
         <form
@@ -277,22 +283,14 @@ export function TaskDialog(props: {
         >
           <h2 id="task-dialog-heading">Task mới</h2>
           {picker}
-          <p className="muted small">
-            Chuỗi này tạo {chain.steps.length} task ở Cần làm, mỗi bước một task, task sau đặt chạy sau task trước:
-          </p>
-          <ol className="chain-steps">
-            {chain.steps.map((id, i) => {
-              const t = templates.find((x) => x.id === id);
-              return <li key={i}>{t ? (t.title === t.name ? t.title : `${t.name}: ${t.title}`) : <span className="muted">(mẫu đã bị xóa)</span>}</li>;
-            })}
-          </ol>
+          <ChainUse chain={chain} templates={templates} wide={wide} onWide={setWide} projects={projects} providers={providers} crews={crews} />
           <p className="muted small">
             {chain.autoAccept
               ? "Chuỗi đặt chạy liền mạch: các bước của agent trước bước cuối tự nhận kết quả, nên bước sau chạy tiếp mà không chờ bạn duyệt."
               : "Bước sau chỉ chạy khi bước trước đã Xong, tức là bạn đã nhận kết quả của nó."}{" "}
             “Tạo và chạy” cho bước đầu chạy ngay, các bước sau nằm hàng chờ. Muốn đổi các bước thì sửa chuỗi ở trang <a href="#/templates">Mẫu task</a>.
           </p>
-          {chain.problem && <p className="banner banner-warn">Chuỗi chưa dùng được: {chain.problem}</p>}
+          {chainIssue && <p className="banner banner-warn">Chưa tạo được: {chainIssue} Hãy chọn lại ở trên, hoặc sửa chuỗi.</p>}
           <ErrorText>{action.error}</ErrorText>
           <div className="actions">
             <button type="submit" disabled={blocked}>

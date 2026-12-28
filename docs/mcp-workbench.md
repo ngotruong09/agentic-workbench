@@ -33,7 +33,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | | | `get_report` | Báo cáo của một tuần, tháng hoặc năm, kèm số của kỳ trước (xem [Báo cáo](su-dung.md#báo-cáo)) |
 | | | `get_logs` | Log chi tiết của workbench để tìm lỗi: lọc theo ngày, mức, từ khóa, số task (xem [Log chi tiết](log-bao-mat.md#log-chi-tiết)) |
 | **Task** | Bật | `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
-| | | `create_task_from_template` | Tạo task ở Cần làm từ một mẫu task, gọi theo tên mẫu; đổi được tiêu đề và nội dung riêng cho lần này (kèm `run` thì chạy ngay) |
+| | | `create_task_from_template` | Tạo task ở Cần làm từ một mẫu task, gọi theo tên mẫu; đổi được tiêu đề, nội dung, người nhận (`assignee`), project và ưu tiên (`priority`) riêng cho lần này, mẫu không đổi (kèm `run` thì chạy ngay) |
 | | | `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
 | **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |
 | | | `discard_task`, `delete_task` | Bỏ task; xóa hẳn task chưa từng chạy. Cả hai không làm lại được |

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -25,9 +26,9 @@ type chainView struct {
 	Problem string `json:"problem"`
 }
 
-// chainFields trả về các trường của từng task sẽ tạo từ chuỗi, theo thứ tự, đã kiểm tra như task mới. Lỗi badRequest
-// nói rõ bước nào hỏng và vì sao.
-func (s *server) chainFields(ctx context.Context, c store.TaskChain) ([]store.TaskFields, error) {
+// chainFields trả về các trường của từng task sẽ tạo từ chuỗi, theo thứ tự, đã kiểm tra như task mới. wide là lựa
+// chọn chung cho cả chuỗi: c.Choice, hoặc thứ bạn chọn lại lúc tạo task. Lỗi badRequest nói rõ bước nào hỏng và vì sao.
+func (s *server) chainFields(ctx context.Context, c store.TaskChain, wide store.TaskChoice) ([]store.TaskFields, error) {
 	if len(c.Steps) < minChainSteps {
 		return nil, badRequest("Chuỗi cần ít nhất " + strconv.Itoa(minChainSteps) + " bước.")
 	}
@@ -40,7 +41,8 @@ func (s *server) chainFields(ctx context.Context, c store.TaskChain) ([]store.Ta
 		if err != nil {
 			return nil, err
 		}
-		f, err := s.templateFields(ctx, t)
+		f := c.StepFields(i, t, wide)
+		err = s.cleanTask(ctx, &f)
 		var bad badRequest
 		if errors.As(err, &bad) {
 			return nil, badRequest(fmt.Sprintf("Bước %d (mẫu %q) chưa dùng được: %s", i+1, t.Name, bad.Error()))
@@ -60,7 +62,7 @@ func (s *server) chainFields(ctx context.Context, c store.TaskChain) ([]store.Ta
 func (s *server) chainView(ctx context.Context, c store.TaskChain) (chainView, error) {
 	v := chainView{TaskChain: c}
 	var bad badRequest
-	switch _, err := s.chainFields(ctx, c); {
+	switch _, err := s.chainFields(ctx, c, c.Choice); {
 	case errors.As(err, &bad):
 		v.Problem = bad.Error()
 	case err != nil:
@@ -90,18 +92,37 @@ type chainReq struct {
 	Name       *string  `json:"name"`
 	Steps      *[]int64 `json:"steps"`
 	AutoAccept *bool    `json:"autoAccept"`
+	// Choice: project, người nhận, ưu tiên chọn chung cho cả chuỗi. StepChoices: phần chọn riêng của từng bước, đúng
+	// thứ tự và số lượng của Steps.
+	Choice      *store.TaskChoice   `json:"choice"`
+	StepChoices *[]store.TaskChoice `json:"stepChoices"`
 }
 
-// applyChain áp các trường gửi lên vào c rồi kiểm tra: tên, số bước, và từng bước phải là một mẫu có thật.
+// applyChain áp các trường gửi lên vào c rồi kiểm tra: tên, số bước, từng bước phải là một mẫu có thật, và các lựa
+// chọn phải trỏ tới thứ có thật.
 func (s *server) applyChain(ctx context.Context, req chainReq, c *store.TaskChain) error {
 	if req.Name != nil {
 		c.Name = strings.TrimSpace(*req.Name)
 	}
 	if req.Steps != nil {
 		c.Steps = *req.Steps
+		// Các bước đổi mà không gửi lại phần chọn riêng: phần cũ không còn khớp bước nào nên bỏ.
+		c.StepChoices = nil
 	}
 	if req.AutoAccept != nil {
 		c.AutoAccept = *req.AutoAccept
+	}
+	if req.Choice != nil {
+		c.Choice = *req.Choice
+	}
+	if req.StepChoices != nil {
+		if len(*req.StepChoices) != len(c.Steps) {
+			return badRequest("stepChoices phải có đúng một mục cho mỗi bước của steps.")
+		}
+		c.StepChoices = slices.Clone(*req.StepChoices)
+	}
+	if len(c.StepChoices) != len(c.Steps) {
+		c.StepChoices = make([]store.TaskChoice, len(c.Steps))
 	}
 	switch {
 	case c.Name == "":
@@ -116,6 +137,19 @@ func (s *server) applyChain(ctx context.Context, req chainReq, c *store.TaskChai
 	for i, id := range c.Steps {
 		if _, err := s.store.GetTaskTemplate(ctx, id); errors.Is(err, store.ErrNotFound) {
 			return badRequest(fmt.Sprintf("Bước %d: hãy chọn một mẫu có sẵn.", i+1))
+		} else if err != nil {
+			return err
+		}
+	}
+	var bad badRequest
+	if err := s.checkChoice(ctx, &c.Choice); errors.As(err, &bad) {
+		return badRequest("Lựa chọn cho cả chuỗi: " + bad.Error())
+	} else if err != nil {
+		return err
+	}
+	for i := range c.StepChoices {
+		if err := s.checkChoice(ctx, &c.StepChoices[i]); errors.As(err, &bad) {
+			return badRequest(fmt.Sprintf("Lựa chọn riêng của bước %d: %s", i+1, bad.Error()))
 		} else if err != nil {
 			return err
 		}
@@ -184,11 +218,12 @@ func (s *server) deleteTaskChain(r *http.Request) (any, error) {
 	return map[string]bool{"ok": true}, nil
 }
 
-// newChainTasks tạo mỗi bước của chuỗi một task ở Cần làm, task sau chờ task trước xong. Mọi bước được kiểm tra trước
-// khi tạo task đầu tiên, nên chuỗi hỏng thì không task nào được tạo. run là đưa các task của agent và cụm agent vào
-// hàng chờ ngay: bước đầu chạy, các bước sau tự chạy khi bước trước xong.
-func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, run bool) ([]store.Task, error) {
-	fields, err := s.chainFields(ctx, c)
+// newChainTasks tạo mỗi bước của chuỗi một task ở Cần làm, task sau chờ task trước xong. wide là lựa chọn chung cho
+// cả chuỗi ở lần tạo này. Mọi bước được kiểm tra trước khi tạo task đầu tiên, nên chuỗi hỏng thì không task nào được
+// tạo. run là đưa các task của agent và cụm agent vào hàng chờ ngay: bước đầu chạy, các bước sau tự chạy khi bước
+// trước xong.
+func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, wide store.TaskChoice, run bool) ([]store.Task, error) {
+	fields, err := s.chainFields(ctx, c, wide)
 	var bad badRequest
 	if errors.As(err, &bad) {
 		return nil, badRequest(fmt.Sprintf("Chuỗi %q chưa dùng được: %s Hãy sửa rồi thử lại.", c.Name, bad.Error()))
@@ -232,16 +267,15 @@ func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, run bool)
 	return tasks, nil
 }
 
-// createTasksFromChain tạo các task của một chuỗi. Body `{"run": true}` là cho chạy luôn.
+// createTasksFromChain tạo các task của một chuỗi. Body (không bắt buộc): `run` là cho chạy luôn; project, người
+// nhận, ưu tiên gửi kèm thì thay cho lựa chọn chung đã lưu trong chuỗi, chỉ ở lần tạo này.
 func (s *server) createTasksFromChain(r *http.Request) (any, error) {
 	id, err := pathID(r)
 	if err != nil {
 		return nil, err
 	}
-	var req struct {
-		Run bool `json:"run"`
-	}
-	if err := decode(r, &req); err != nil {
+	var req choiceReq
+	if err := decodeOptional(r, &req); err != nil {
 		return nil, err
 	}
 	ctx := r.Context()
@@ -249,7 +283,7 @@ func (s *server) createTasksFromChain(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := s.newChainTasks(ctx, c, req.Run)
+	tasks, err := s.newChainTasks(ctx, c, req.wide(c.Choice), req.Run)
 	if err != nil {
 		return nil, err
 	}

@@ -152,10 +152,119 @@ func (s *server) deleteTaskTemplate(r *http.Request) (any, error) {
 	return map[string]bool{"ok": true}, nil
 }
 
-// createTaskFromTemplate tạo một task mới giống hệt mẫu, ở Cần làm. Task không tự chạy.
+// choiceReq là phần chọn lại gửi kèm lúc tạo task từ một mẫu hoặc một chuỗi: project, người nhận và ưu tiên. Trường
+// không gửi là không chọn lại. Run là cho chạy ngay.
+type choiceReq struct {
+	ProjectID  *int64  `json:"projectId"`
+	Assignee   *string `json:"assignee"`
+	ProviderID *int64  `json:"providerId"`
+	CrewID     *int64  `json:"crewId"`
+	Model      *string `json:"model"`
+	Priority   *string `json:"priority"`
+	Run        bool    `json:"run"`
+}
+
+// onTemplate áp phần chọn lại vào các trường của một mẫu. Trường gửi lên thay hẳn giá trị của mẫu, kể cả khi rỗng
+// (không project, chưa gán); riêng ưu tiên rỗng là giữ theo mẫu.
+func (q choiceReq) onTemplate(f *store.TaskFields) {
+	provider := f.ProviderID
+	if q.ProjectID != nil {
+		f.ProjectID = *q.ProjectID
+	}
+	if q.ProviderID != nil {
+		f.ProviderID = *q.ProviderID
+	}
+	if q.CrewID != nil {
+		f.CrewID = *q.CrewID
+	}
+	if q.Priority != nil && *q.Priority != "" {
+		f.Priority = *q.Priority
+	}
+	switch {
+	case q.Assignee != nil:
+		f.Assignee = *q.Assignee
+	case q.CrewID != nil && f.CrewID != 0:
+		f.Assignee = store.AssigneeCrew
+	case q.ProviderID != nil && f.ProviderID != 0:
+		f.Assignee = store.AssigneeAgent
+	}
+	switch {
+	case q.Model != nil:
+		f.Model = *q.Model
+	case f.ProviderID != provider:
+		f.Model = "" // sang provider khác mà không nói model: dùng model đầu của provider đó, không mang model của mẫu sang
+	}
+}
+
+// wide trả về lựa chọn chung của một chuỗi sau khi thay bằng những gì gửi lên. Người nhận đi cả cụm: gửi người nhận
+// thì provider, cụm và model cũng lấy theo request.
+func (q choiceReq) wide(c store.TaskChoice) store.TaskChoice {
+	if q.ProjectID != nil {
+		c.ProjectID = *q.ProjectID
+	}
+	if q.Priority != nil {
+		c.Priority = *q.Priority
+	}
+	if q.Assignee != nil || q.ProviderID != nil || q.CrewID != nil {
+		c.Assignee, c.ProviderID, c.CrewID, c.Model = "", 0, 0, ""
+		if q.ProviderID != nil {
+			c.ProviderID = *q.ProviderID
+		}
+		if q.CrewID != nil {
+			c.CrewID = *q.CrewID
+		}
+		if q.Model != nil {
+			c.Model = strings.TrimSpace(*q.Model)
+		}
+		switch {
+		case q.Assignee != nil:
+			c.Assignee = *q.Assignee
+		case c.CrewID != 0:
+			c.Assignee = store.AssigneeCrew
+		case c.ProviderID != 0:
+			c.Assignee = store.AssigneeAgent
+		}
+	}
+	return c.Tidy()
+}
+
+// checkChoice chuẩn hóa một lựa chọn sắp lưu và kiểm tra những thứ nó trỏ tới còn đó.
+func (s *server) checkChoice(ctx context.Context, c *store.TaskChoice) error {
+	c.Model = strings.TrimSpace(c.Model)
+	*c = c.Tidy()
+	switch {
+	case c.Priority != "" && !store.ValidPriority(c.Priority):
+		return badRequest("độ ưu tiên phải là low, normal, high hoặc để trống.")
+	case c.Assignee != "" && c.Assignee != store.AssigneeMe && !store.Automated(c.Assignee):
+		return badRequest("người nhận phải là me, agent, crew hoặc để trống.")
+	}
+	if c.ProjectID != 0 {
+		if _, err := s.store.GetProject(ctx, c.ProjectID); err != nil {
+			return badRequest("hãy chọn một project có sẵn.")
+		}
+	}
+	switch c.Assignee {
+	case store.AssigneeAgent:
+		if _, err := s.store.GetProvider(ctx, c.ProviderID); err != nil {
+			return badRequest("hãy chọn một provider có sẵn.")
+		}
+	case store.AssigneeCrew:
+		if _, err := s.store.GetCrew(ctx, c.CrewID); err != nil {
+			return badRequest("hãy chọn một cụm agent có sẵn.")
+		}
+	}
+	return nil
+}
+
+// createTaskFromTemplate tạo một task mới từ mẫu, ở Cần làm. Body (không bắt buộc) chọn lại project, người nhận, ưu
+// tiên cho riêng task này và có thể cho chạy luôn; không gửi gì thì task giống hệt mẫu và không tự chạy.
 func (s *server) createTaskFromTemplate(r *http.Request) (any, error) {
 	id, err := pathID(r)
 	if err != nil {
+		return nil, err
+	}
+	var req choiceReq
+	if err := decodeOptional(r, &req); err != nil {
 		return nil, err
 	}
 	ctx := r.Context()
@@ -163,7 +272,9 @@ func (s *server) createTaskFromTemplate(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.templateTask(ctx, t, false)
+	f := t.Fields()
+	req.onTemplate(&f)
+	task, err := s.templateTask(ctx, t, f, req.Run)
 	if err != nil {
 		return nil, err
 	}
@@ -171,15 +282,19 @@ func (s *server) createTaskFromTemplate(r *http.Request) (any, error) {
 	return created{v}, err
 }
 
-// templateTask tạo một task ở Cần làm từ mẫu. run là cho chạy ngay; mẫu của việc bạn tự làm thì run không có tác dụng.
-func (s *server) templateTask(ctx context.Context, t store.TaskTemplate, run bool) (store.Task, error) {
-	f := t.Fields()
+// templateTask tạo một task ở Cần làm từ mẫu t với các trường f (là t.Fields(), có thể đã chọn lại vài thứ). run là
+// cho chạy ngay; việc bạn tự làm thì run không có tác dụng.
+func (s *server) templateTask(ctx context.Context, t store.TaskTemplate, f store.TaskFields, run bool) (store.Task, error) {
 	task, err := s.newTask(ctx, f, store.StatusTodo, run && store.Automated(f.Assignee), nil)
 	var bad badRequest
-	if errors.As(err, &bad) {
-		return store.Task{}, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Hãy sửa mẫu rồi thử lại.", t.Name, bad.Error()))
+	switch {
+	case !errors.As(err, &bad):
+		return task, err
+	case f != t.Fields():
+		// Đã chọn lại thứ gì đó: lỗi có thể do lựa chọn, nên chỉ nói lỗi, không bảo sửa mẫu.
+		return store.Task{}, badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: %s", t.Name, bad.Error()))
 	}
-	return task, err
+	return store.Task{}, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Hãy sửa mẫu rồi thử lại.", t.Name, bad.Error()))
 }
 
 // ---------- Mẫu và chuỗi cho kênh khác ngoài HTTP ----------
@@ -191,34 +306,41 @@ func NewTemplates(st *store.Store, eng *engine.Engine) Templates {
 	return Templates{&server{store: st, engine: eng}}
 }
 
-// CheckTemplate trả lỗi nói vì sao mẫu chưa dùng được (thứ nó trỏ tới đã bị xóa); nil là dùng được.
-func (t Templates) CheckTemplate(ctx context.Context, tpl store.TaskTemplate) error {
-	_, err := t.s.templateFields(ctx, tpl)
+// CheckTemplate trả lỗi nói vì sao chưa tạo được task từ mẫu với phần chọn lại pick (thứ mẫu hoặc lựa chọn trỏ tới
+// đã bị xóa, giao cho agent mà thiếu project); nil là tạo được.
+func (t Templates) CheckTemplate(ctx context.Context, tpl store.TaskTemplate, pick store.TaskChoice) error {
+	f := tpl.Fields()
+	pick.Tidy().Over(&f)
+	return t.s.cleanTask(ctx, &f)
+}
+
+// CheckChain trả lỗi nói bước nào của chuỗi chưa dùng được và vì sao, khi cả chuỗi dùng lựa chọn chung wide; nil là
+// dùng được.
+func (t Templates) CheckChain(ctx context.Context, c store.TaskChain, wide store.TaskChoice) error {
+	_, err := t.s.chainFields(ctx, c, wide.Tidy())
 	return err
 }
 
-// CheckChain trả lỗi nói bước nào của chuỗi chưa dùng được và vì sao; nil là dùng được.
-func (t Templates) CheckChain(ctx context.Context, c store.TaskChain) error {
-	_, err := t.s.chainFields(ctx, c)
-	return err
-}
-
-// FromTemplate tạo một task từ mẫu, như POST /api/task-templates/{id}/tasks. run là cho chạy ngay.
-func (t Templates) FromTemplate(ctx context.Context, id int64, run bool) (store.Task, error) {
+// FromTemplate tạo một task từ mẫu, như POST /api/task-templates/{id}/tasks: thứ nào có trong pick thì thay cho giá
+// trị của mẫu. run là cho chạy ngay.
+func (t Templates) FromTemplate(ctx context.Context, id int64, pick store.TaskChoice, run bool) (store.Task, error) {
 	tpl, err := t.s.store.GetTaskTemplate(ctx, id)
 	if err != nil {
 		return store.Task{}, err
 	}
-	return t.s.templateTask(ctx, tpl, run)
+	f := tpl.Fields()
+	pick.Tidy().Over(&f)
+	return t.s.templateTask(ctx, tpl, f, run)
 }
 
-// FromChain tạo các task của một chuỗi, như POST /api/task-chains/{id}/tasks. run là cho chạy ngay.
-func (t Templates) FromChain(ctx context.Context, id int64, run bool) ([]store.Task, error) {
+// FromChain tạo các task của một chuỗi, như POST /api/task-chains/{id}/tasks, với lựa chọn chung wide thay cho lựa
+// chọn chung đã lưu trong chuỗi. run là cho chạy ngay.
+func (t Templates) FromChain(ctx context.Context, id int64, wide store.TaskChoice, run bool) ([]store.Task, error) {
 	c, err := t.s.store.GetTaskChain(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return t.s.newChainTasks(ctx, c, run)
+	return t.s.newChainTasks(ctx, c, wide.Tidy(), run)
 }
 
 // ---------- Mẫu task qua cổng MCP ----------
@@ -295,13 +417,48 @@ func (s *server) mcpCreateFromTemplate(ctx context.Context, a mcpArgs) (any, int
 	if v := a.text("prompt"); v != "" {
 		f.Prompt = v
 	}
+	// Chọn lại project, người nhận, ưu tiên cho riêng task này; bỏ trống thì theo mẫu.
+	im, err := s.newImporter(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	picked := false
+	if v := a.text("assignee"); v != "" {
+		picked = true
+		f.Assignee, f.ProviderID, f.CrewID, f.Model = store.AssigneeNone, 0, 0, ""
+		if _, problem := im.assignee(v, &f); problem != "" {
+			return nil, 0, badRequest(problem + " Gọi list_assignees để xem người nhận đang có.")
+		}
+	}
+	if v := a.text("project"); v != "" {
+		picked = true
+		p, n := named(im.projects, v, func(p store.Project) string { return p.Name })
+		switch n {
+		case 0:
+			return nil, 0, badRequest(fmt.Sprintf("Không có project tên %q. Gọi list_projects để xem các project đang có.", v))
+		case 1:
+			f.ProjectID = p.ID
+		default:
+			return nil, 0, badRequest(fmt.Sprintf("Có %d project cùng tên %q.", n, v))
+		}
+	}
+	if v := a.text("priority"); v != "" {
+		p, ok := importPriorities[fold(v)]
+		if !ok {
+			return nil, 0, badRequest(fmt.Sprintf("Ưu tiên %q không hợp lệ: hãy ghi high, normal hoặc low.", v))
+		}
+		f.Priority = p
+	}
 	run := a.flag("run")
 	if run && !store.Automated(f.Assignee) {
-		return nil, 0, badRequest("run chỉ dùng khi mẫu giao cho agent hoặc cụm agent. Hãy bỏ run.")
+		return nil, 0, badRequest("run chỉ dùng khi task giao cho agent hoặc cụm agent. Hãy bỏ run, hoặc chọn assignee là agent hay cụm agent.")
 	}
 	task, err := s.newTask(ctx, f, store.StatusTodo, run, nil)
 	var bad badRequest
-	if errors.As(err, &bad) {
+	switch {
+	case errors.As(err, &bad) && picked:
+		return nil, 0, badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: %s", tpl.Name, bad.Error()))
+	case errors.As(err, &bad):
 		return nil, 0, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Chỉ người dùng sửa được mẫu, ở trang Mẫu task.", tpl.Name, bad.Error()))
 	}
 	if err != nil {

@@ -136,6 +136,16 @@ export interface TaskTemplate extends TemplateFields {
   updatedAt: string;
 }
 
+/** Phần chọn lại khi dùng một mẫu task: project, người nhận và ưu tiên. Giá trị rỗng (0, "") là không chọn. */
+export interface TaskChoice {
+  projectId: number;
+  assignee: Assignee;
+  providerId: number;
+  crewId: number;
+  model: string;
+  priority: Priority | "";
+}
+
 /** Chuỗi task tuần tự: một dãy mẫu task nối đuôi nhau. Tạo từ chuỗi là tạo mỗi bước một task, task sau chờ task trước. */
 export interface TaskChain {
   id: number;
@@ -144,13 +154,17 @@ export interface TaskChain {
   steps: number[];
   /** Chạy liền mạch: các bước trước bước cuối tự nhận kết quả, không chờ bạn duyệt. */
   autoAccept: boolean;
+  /** Chọn chung cho cả chuỗi: project và người nhận chỉ điền vào bước còn trống, ưu tiên áp cho bước không chọn riêng. */
+  choice: TaskChoice;
+  /** Chọn riêng của từng bước, cùng thứ tự với steps; thứ đã chọn thì đè lên mẫu của bước. */
+  stepChoices: TaskChoice[];
   /** Lý do chuỗi chưa dùng được (một bước trỏ tới mẫu đã xóa hoặc mẫu đang hỏng); rỗng là dùng được. */
   problem: string;
   createdAt: string;
   updatedAt: string;
 }
 
-export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept">;
+export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "choice" | "stepChoices">;
 
 export interface Comment {
   id: number;
@@ -783,14 +797,16 @@ export const api = {
   createTaskTemplate: (input: TemplateFields & { name: string }) => request<TaskTemplate>("POST", "/api/task-templates", input),
   updateTaskTemplate: (id: number, input: TemplateFields & { name: string }) => request<TaskTemplate>("PUT", `/api/task-templates/${id}`, input),
   deleteTaskTemplate: (id: number) => request<unknown>("DELETE", `/api/task-templates/${id}`),
-  /** Tạo một task mới giống hệt mẫu, ở Cần làm. */
-  createTaskFromTemplate: (id: number) => request<Task>("POST", `/api/task-templates/${id}/tasks`, {}),
+  /** Tạo một task mới từ mẫu, ở Cần làm. choice thay cho project, người nhận, ưu tiên của mẫu; run là cho chạy luôn. */
+  createTaskFromTemplate: (id: number, choice?: TaskChoice, run = false) => request<Task>("POST", `/api/task-templates/${id}/tasks`, { ...choice, run }),
   taskChains: () => get<{ chains: TaskChain[] }>("/api/task-chains").then((d) => d.chains),
   createTaskChain: (input: ChainInput) => request<TaskChain>("POST", "/api/task-chains", input),
   updateTaskChain: (id: number, input: ChainInput) => request<TaskChain>("PUT", `/api/task-chains/${id}`, input),
   deleteTaskChain: (id: number) => request<unknown>("DELETE", `/api/task-chains/${id}`),
-  /** Tạo mỗi bước của chuỗi một task ở Cần làm; run là cho chạy luôn (bước sau tự chạy khi bước trước xong). */
-  createTasksFromChain: (id: number, run: boolean) => request<{ tasks: Task[] }>("POST", `/api/task-chains/${id}/tasks`, { run }).then((d) => d.tasks),
+  /** Tạo mỗi bước của chuỗi một task ở Cần làm; run là cho chạy luôn (bước sau tự chạy khi bước trước xong). choice
+   * thay cho lựa chọn chung đã lưu trong chuỗi, chỉ ở lần tạo này. */
+  createTasksFromChain: (id: number, run: boolean, choice?: TaskChoice) =>
+    request<{ tasks: Task[] }>("POST", `/api/task-chains/${id}/tasks`, { ...choice, run }).then((d) => d.tasks),
   schedules: () => get<{ schedules: Schedule[] }>("/api/schedules").then((d) => d.schedules),
   createSchedule: (input: ScheduleInput) => request<Schedule>("POST", "/api/schedules", input),
   updateSchedule: (id: number, input: ScheduleInput) => request<Schedule>("PUT", `/api/schedules/${id}`, input),

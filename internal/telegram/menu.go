@@ -15,13 +15,14 @@ import (
 
 // Templates là cách dùng mẫu task và chuỗi tuần tự theo đúng quy tắc của API.
 type Templates interface {
-	// CheckTemplate và CheckChain trả lỗi nói vì sao mẫu hoặc chuỗi chưa dùng được; nil là dùng được.
-	CheckTemplate(ctx context.Context, t store.TaskTemplate) error
-	CheckChain(ctx context.Context, c store.TaskChain) error
+	// CheckTemplate và CheckChain trả lỗi nói vì sao mẫu hoặc chuỗi chưa dùng được; nil là dùng được. pick là project,
+	// người nhận, ưu tiên chọn lại cho task tạo từ mẫu; wide là lựa chọn chung cho cả chuỗi.
+	CheckTemplate(ctx context.Context, t store.TaskTemplate, pick store.TaskChoice) error
+	CheckChain(ctx context.Context, c store.TaskChain, wide store.TaskChoice) error
 	// FromTemplate tạo một task từ mẫu. FromChain tạo mỗi bước của chuỗi một task, task sau chờ task trước xong.
 	// run là cho các task của agent và cụm agent vào hàng chờ ngay.
-	FromTemplate(ctx context.Context, id int64, run bool) (store.Task, error)
-	FromChain(ctx context.Context, id int64, run bool) ([]store.Task, error)
+	FromTemplate(ctx context.Context, id int64, pick store.TaskChoice, run bool) (store.Task, error)
+	FromChain(ctx context.Context, id int64, wide store.TaskChoice, run bool) ([]store.Task, error)
 }
 
 const (
@@ -37,6 +38,24 @@ const (
 	menuSchedule = "s"
 )
 
+// Ô đang chọn lại trước khi tạo task từ một mẫu hoặc một chuỗi.
+const (
+	subProject  = "p"
+	subWho      = "w"
+	subModel    = "wm"
+	subPriority = "u"
+)
+
+var priorityNames = map[string]string{store.PriorityHigh: "Cao", store.PriorityNormal: "Thường", store.PriorityLow: "Thấp"}
+
+// priorityName là tên một mức ưu tiên; mức không ghi là Thường.
+func priorityName(p string) string {
+	if name := priorityNames[p]; name != "" {
+		return name
+	}
+	return priorityNames[store.PriorityNormal]
+}
+
 // menu là một danh sách đang mở trong Telegram: mẫu task và chuỗi (lệnh /mau), hoặc lịch định kỳ (lệnh /lich). Mỗi lúc
 // chỉ có một danh sách; id của nó nằm trong dữ liệu của các nút, nên nút của danh sách cũ và nút bấm lần hai không tạo
 // thêm task.
@@ -50,6 +69,23 @@ type menu struct {
 	// stamp là dấu của nội dung bạn đang xem. Lúc bấm tạo mà dấu đã khác (mẫu vừa được sửa trên web) thì bot cho xem
 	// lại, thay vì tạo task từ thứ bạn chưa đọc.
 	stamp string
+	// pick là project, người nhận, ưu tiên bạn chọn lại cho lần tạo này. Với một mẫu, thứ đã chọn thay cho giá trị
+	// của mẫu; với một chuỗi, đó là lựa chọn chung của cả chuỗi (lúc mở lấy theo chuỗi đã lưu).
+	pick store.TaskChoice
+	sub  string // ô đang chọn lại (subProject, subWho, ...); rỗng là đang ở phần xem trước
+}
+
+// toList đưa danh sách về trạng thái chưa xem mục nào.
+func (m *menu) toList() {
+	m.kind, m.item, m.name, m.stamp, m.pick, m.sub = "", 0, "", "", store.TaskChoice{}, ""
+}
+
+// picks là hàng nút mở các ô chọn lại; wide là đang xem một chuỗi (chọn chung cho cả chuỗi).
+func picks(m *menu, wide bool) []button {
+	if wide {
+		return []button{{Text: "Project chung", Data: menuData(m, subProject)}, {Text: "Người nhận chung", Data: menuData(m, subWho)}, {Text: "Ưu tiên chung", Data: menuData(m, subPriority)}}
+	}
+	return []button{{Text: "Đổi project", Data: menuData(m, subProject)}, {Text: "Đổi người nhận", Data: menuData(m, subWho)}, {Text: "Đổi ưu tiên", Data: menuData(m, subPriority)}}
 }
 
 func newID() string {
@@ -132,7 +168,7 @@ func (s *session) menuList(ctx context.Context, m *menu) (string, keyboard) {
 			break
 		}
 		label := "Mẫu: " + short(t.Name, 50)
-		if b.templates.CheckTemplate(ctx, t) != nil {
+		if b.templates.CheckTemplate(ctx, t, store.TaskChoice{}) != nil {
 			label = "⚠️ " + label
 		}
 		kb = append(kb, []button{{Text: label, Data: menuData(m, menuTemplate, strconv.FormatInt(t.ID, 10))}})
@@ -143,7 +179,7 @@ func (s *session) menuList(ctx context.Context, m *menu) (string, keyboard) {
 			break
 		}
 		label := fmt.Sprintf("Chuỗi: %s (%d bước)", short(c.Name, 40), len(c.Steps))
-		if b.templates.CheckChain(ctx, c) != nil {
+		if b.templates.CheckChain(ctx, c, c.Choice) != nil {
 			label = "⚠️ " + label
 		}
 		kb = append(kb, []button{{Text: label, Data: menuData(m, menuChain, strconv.FormatInt(c.ID, 10))}})
@@ -155,10 +191,30 @@ func (s *session) menuList(ctx context.Context, m *menu) (string, keyboard) {
 	return text, append(kb, []button{{Text: "Đóng", Data: menuData(m, "x")}})
 }
 
-// templateWho là người nhận của một mẫu, viết ngắn.
-func (s *session) templateWho(ctx context.Context, t store.TaskTemplate) string {
-	c := store.TelegramChoice{Assignee: t.Assignee, ProviderID: t.ProviderID, CrewID: t.CrewID, Model: t.Model}
-	return strings.TrimPrefix(s.whoLabel(ctx, c), "Người nhận: ")
+// fieldsWho là người nhận của một task sắp tạo, viết ngắn; kèm tên project nếu có.
+func (s *session) fieldsWho(ctx context.Context, f store.TaskFields) string {
+	c := store.TelegramChoice{Assignee: f.Assignee, ProviderID: f.ProviderID, CrewID: f.CrewID, Model: f.Model}
+	who := strings.TrimPrefix(s.whoLabel(ctx, c), "Người nhận: ")
+	if p, err := s.b.st.GetProject(ctx, f.ProjectID); err == nil {
+		who += " · " + p.Name
+	}
+	return who
+}
+
+// pickLabel viết một lựa chọn thành chữ, ví dụ "project demo, người nhận tôi, ưu tiên Cao"; rỗng khi không chọn gì.
+func (s *session) pickLabel(ctx context.Context, c store.TaskChoice) string {
+	var parts []string
+	if p, err := s.b.st.GetProject(ctx, c.ProjectID); err == nil {
+		parts = append(parts, "project "+p.Name)
+	}
+	if c.Assignee != "" {
+		who := s.whoLabel(ctx, store.TelegramChoice{Assignee: c.Assignee, ProviderID: c.ProviderID, CrewID: c.CrewID, Model: c.Model})
+		parts = append(parts, "người nhận "+strings.TrimPrefix(who, "Người nhận: "))
+	}
+	if name := priorityNames[c.Priority]; name != "" {
+		parts = append(parts, "ưu tiên "+name)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // templateView dựng phần xem trước của một mẫu; ok là false khi mẫu không còn.
@@ -169,19 +225,22 @@ func (s *session) templateView(ctx context.Context, m *menu) (text string, kb ke
 		return "", nil, false
 	}
 	m.name, m.stamp = t.Name, stampOf(t)
-	auto := store.Automated(t.Assignee)
+	// Task sẽ tạo: theo mẫu, trừ những thứ bạn vừa chọn lại.
+	f := t.Fields()
+	m.pick.Over(&f)
+	auto := store.Automated(f.Assignee)
 
 	var sb strings.Builder
 	sb.WriteString("Mẫu: " + t.Name)
 	if t.Title != t.Name {
 		sb.WriteString("\nTask sẽ tạo: " + t.Title)
 	}
-	line := "Người nhận: " + s.templateWho(ctx, t)
-	if p, err := b.st.GetProject(ctx, t.ProjectID); err == nil {
-		line += " · " + p.Name
+	sb.WriteString("\nNgười nhận: " + s.fieldsWho(ctx, f))
+	sb.WriteString("\nƯu tiên: " + priorityName(f.Priority))
+	if label := s.pickLabel(ctx, m.pick); label != "" {
+		sb.WriteString("\nBạn đã chọn lại cho task này: " + label + ". Mẫu không đổi.")
 	}
-	sb.WriteString("\n" + line)
-	if auto && t.PlanFirst {
+	if f.Assignee == store.AssigneeAgent && t.PlanFirst {
 		sb.WriteString("\nAgent lập plan cho bạn duyệt trước khi làm.")
 	}
 	if auto && t.AutoAccept {
@@ -194,9 +253,11 @@ func (s *session) templateView(ctx context.Context, m *menu) (text string, kb ke
 			sb.WriteString("\n\nNội dung giao việc không được gửi qua Telegram (đang tắt trong Cài đặt).")
 		}
 	}
-	switch err := b.templates.CheckTemplate(ctx, t); {
+	switch err := b.templates.CheckTemplate(ctx, t, m.pick); {
+	case err != nil && m.pick.Empty():
+		sb.WriteString("\n\n⚠️ Mẫu chưa dùng được: " + err.Error() + " Hãy sửa ở trang Mẫu task của workbench, hoặc chọn lại bằng các nút bên dưới.")
 	case err != nil:
-		sb.WriteString("\n\n⚠️ Mẫu chưa dùng được: " + err.Error() + " Hãy sửa ở trang Mẫu task của workbench.")
+		sb.WriteString("\n\n⚠️ Chưa tạo được task: " + err.Error() + " Hãy chọn lại bằng các nút bên dưới.")
 	case auto:
 		kb = keyboard{
 			{{Text: "▶️ Tạo và chạy ngay", Data: menuData(m, "go")}},
@@ -205,7 +266,7 @@ func (s *session) templateView(ctx context.Context, m *menu) (text string, kb ke
 	default:
 		kb = keyboard{{{Text: "Tạo task", Data: menuData(m, "todo")}}}
 	}
-	return sb.String(), kb, true
+	return sb.String(), append(kb, picks(m, false)), true
 }
 
 // chainView dựng phần xem trước của một chuỗi: các bước theo thứ tự và cách chuỗi chạy; ok là false khi chuỗi không còn.
@@ -226,19 +287,26 @@ func (s *session) chainView(ctx context.Context, m *menu) (text string, kb keybo
 			continue
 		}
 		seen = append(seen, t)
-		auto = auto || store.Automated(t.Assignee)
-		fmt.Fprintf(&sb, "\n%d. %s — %s", i+1, short(t.Title, 60), s.templateWho(ctx, t))
+		f := c.StepFields(i, t, m.pick)
+		auto = auto || store.Automated(f.Assignee)
+		fmt.Fprintf(&sb, "\n%d. %s — %s", i+1, short(t.Title, 60), s.fieldsWho(ctx, f))
+		if name := priorityName(f.Priority); name != priorityNames[store.PriorityNormal] {
+			sb.WriteString(" · ưu tiên " + name)
+		}
 	}
 	m.name, m.stamp = c.Name, stampOf(seen...)
+	if label := s.pickLabel(ctx, m.pick); label != "" {
+		sb.WriteString("\n\nChọn chung cho cả chuỗi: " + label + ". Project và người nhận chỉ điền vào bước còn trống; ưu tiên áp cho mọi bước chưa chọn riêng.")
+	}
 	if c.AutoAccept {
 		sb.WriteString("\n\nChạy liền mạch: agent xong bước nào là bước kế chạy luôn, không chờ bạn duyệt.")
 	} else {
 		sb.WriteString("\n\nSau mỗi bước của agent, bạn nhận kết quả thì bước kế mới chạy.")
 	}
 	n := len(c.Steps)
-	switch err := b.templates.CheckChain(ctx, c); {
+	switch err := b.templates.CheckChain(ctx, c, m.pick); {
 	case err != nil:
-		sb.WriteString("\n\n⚠️ Chuỗi chưa dùng được: " + err.Error() + " Hãy sửa ở trang Mẫu task của workbench.")
+		sb.WriteString("\n\n⚠️ Chuỗi chưa dùng được: " + err.Error() + " Hãy chọn lại bằng các nút bên dưới, hoặc sửa ở trang Mẫu task của workbench.")
 	case auto:
 		kb = keyboard{
 			{{Text: fmt.Sprintf("▶️ Tạo %d task và chạy", n), Data: menuData(m, "go")}},
@@ -247,7 +315,139 @@ func (s *session) chainView(ctx context.Context, m *menu) (text string, kb keybo
 	default:
 		kb = keyboard{{{Text: fmt.Sprintf("Tạo %d task", n), Data: menuData(m, "todo")}}}
 	}
-	return sb.String(), kb, true
+	return sb.String(), append(kb, picks(m, true)), true
+}
+
+// pickerView dựng ô chọn lại đang mở (m.sub): danh sách project, người nhận, model hoặc mức ưu tiên.
+func (s *session) pickerView(ctx context.Context, m *menu) (string, keyboard) {
+	st := s.b.st
+	wide := m.kind == menuChain
+	head, scope, keep := "Mẫu: "+m.name, "cho task này", "Theo mẫu"
+	if wide {
+		head, scope, keep = "Chuỗi: "+m.name, "chung cho cả chuỗi", "Không chọn chung"
+	}
+	var kb keyboard
+	var ask string
+	switch m.sub {
+	case subProject:
+		ask = "Chọn project " + scope + "."
+		if wide {
+			ask += " Project chung chỉ điền vào bước chưa có project."
+		}
+		projects, _ := st.ListProjects(ctx)
+		for i, p := range projects {
+			if i >= maxMenuItems {
+				break
+			}
+			kb = append(kb, []button{{Text: p.Name, Data: menuData(m, "pp", strconv.FormatInt(p.ID, 10))}})
+		}
+		kb = append(kb, []button{{Text: keep, Data: menuData(m, "pp", "0")}})
+	case subWho:
+		ask = "Chọn người nhận " + scope + "."
+		if wide {
+			ask += " Người nhận chung chỉ điền vào bước chưa gán ai."
+		}
+		kb = append(kb, []button{{Text: "Tôi tự làm", Data: menuData(m, "ww", "me")}})
+		providers, _ := st.ListProviders(ctx)
+		for _, p := range providers {
+			kb = append(kb, []button{{Text: "Agent: " + p.Name, Data: menuData(m, "ww", "a"+strconv.FormatInt(p.ID, 10))}})
+		}
+		crews, _ := st.ListCrews(ctx)
+		for _, c := range crews {
+			kb = append(kb, []button{{Text: "Cụm: " + c.Name, Data: menuData(m, "ww", "c"+strconv.FormatInt(c.ID, 10))}})
+		}
+		kb = append(kb, []button{{Text: keep, Data: menuData(m, "ww", "-")}})
+	case subModel:
+		ask = "Dùng model nào?"
+		if p, err := st.GetProvider(ctx, m.pick.ProviderID); err == nil {
+			var row []button
+			for i, name := range p.Models {
+				row = append(row, button{Text: name, Data: menuData(m, "wm", strconv.Itoa(i))})
+				if len(row) == 3 {
+					kb, row = append(kb, row), nil
+				}
+			}
+			if len(row) > 0 {
+				kb = append(kb, row)
+			}
+		}
+	case subPriority:
+		ask = "Chọn ưu tiên " + scope + "."
+		if wide {
+			ask += " Ưu tiên chung áp cho mọi bước chưa chọn ưu tiên riêng."
+		}
+		kb = append(kb, []button{
+			{Text: "Cao", Data: menuData(m, "uu", store.PriorityHigh)},
+			{Text: "Thường", Data: menuData(m, "uu", store.PriorityNormal)},
+			{Text: "Thấp", Data: menuData(m, "uu", store.PriorityLow)},
+		}, []button{{Text: keep, Data: menuData(m, "uu", "-")}})
+	}
+	return head + "\n\n" + ask, append(kb, []button{{Text: "◀️ Quay lại", Data: menuData(m, "b")}})
+}
+
+// pickAction ghi một lựa chọn vừa bấm trong ô chọn lại vào m. Trả về lời nhắc khi nút không còn dùng được.
+func (s *session) pickAction(ctx context.Context, m *menu, act, arg string) string {
+	const gone = "Nút này không còn dùng được."
+	st := s.b.st
+	switch act {
+	case "pp":
+		id, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil {
+			return gone
+		}
+		if _, err := st.GetProject(ctx, id); err != nil && id != 0 {
+			return "Project này không còn nữa."
+		}
+		m.pick.ProjectID, m.sub = id, ""
+	case "ww":
+		m.pick.Assignee, m.pick.ProviderID, m.pick.CrewID, m.pick.Model, m.sub = "", 0, 0, "", ""
+		switch {
+		case arg == "-":
+		case arg == "me":
+			m.pick.Assignee = store.AssigneeMe
+		case strings.HasPrefix(arg, "a"):
+			id, _ := strconv.ParseInt(arg[1:], 10, 64)
+			p, err := st.GetProvider(ctx, id)
+			if err != nil {
+				return "Agent này không còn nữa."
+			}
+			m.pick.Assignee, m.pick.ProviderID = store.AssigneeAgent, p.ID
+			switch len(p.Models) {
+			case 0:
+			case 1:
+				m.pick.Model = p.Models[0]
+			default:
+				m.sub = subModel
+			}
+		case strings.HasPrefix(arg, "c"):
+			id, _ := strconv.ParseInt(arg[1:], 10, 64)
+			c, err := st.GetCrew(ctx, id)
+			if err != nil {
+				return "Cụm agent này không còn nữa."
+			}
+			m.pick.Assignee, m.pick.CrewID = store.AssigneeCrew, c.ID
+		default:
+			return gone
+		}
+	case "wm":
+		p, perr := st.GetProvider(ctx, m.pick.ProviderID)
+		i, ierr := strconv.Atoi(arg)
+		if perr != nil || ierr != nil || i < 0 || i >= len(p.Models) || m.pick.Assignee != store.AssigneeAgent {
+			return "Model này không còn trong danh sách."
+		}
+		m.pick.Model, m.sub = p.Models[i], ""
+	case "uu":
+		switch {
+		case arg == "-":
+			m.pick.Priority = ""
+		case priorityNames[arg] != "":
+			m.pick.Priority = arg
+		default:
+			return gone
+		}
+		m.sub = ""
+	}
+	return ""
 }
 
 // menuView dựng nội dung và các nút cho thứ đang xem: một mẫu, một chuỗi, hoặc cả danh sách. Mục đang xem không còn
@@ -266,6 +466,9 @@ func (s *session) menuView(ctx context.Context, m *menu) (string, keyboard) {
 	case menuSchedule:
 		text, kb, ok = s.scheduleView(ctx, m)
 	}
+	if ok && m.sub != "" {
+		return s.pickerView(ctx, m)
+	}
 	if ok {
 		return text, append(kb, []button{{Text: "◀️ Danh sách", Data: menuData(m, "l")}, {Text: "Đóng", Data: menuData(m, "x")}})
 	}
@@ -273,7 +476,7 @@ func (s *session) menuView(ctx context.Context, m *menu) (string, keyboard) {
 	if m.kind != "" {
 		note = "Mục vừa chọn không còn nữa.\n\n"
 	}
-	m.kind, m.item, m.name, m.stamp = "", 0, "", ""
+	m.toList()
 	text, kb = s.menuList(ctx, m)
 	return note + text, kb
 }
@@ -291,7 +494,7 @@ func (s *session) menuAction(ctx context.Context, msgID int64, menuID string, ar
 		s.edit(ctx, msgID, "Đã đóng danh sách.", nil)
 		return result{}
 	case "l":
-		m.kind, m.item, m.name, m.stamp = "", 0, "", ""
+		m.toList()
 	case menuTemplate, menuChain, menuSchedule:
 		if len(args) < 2 || m.lich != (args[0] == menuSchedule) {
 			return result{toast: "Nút này không còn dùng được."}
@@ -300,7 +503,26 @@ func (s *session) menuAction(ctx context.Context, msgID int64, menuID string, ar
 		if err != nil {
 			return result{toast: "Nút này không còn dùng được."}
 		}
+		m.toList()
 		m.kind, m.item = args[0], id
+		// Một chuỗi mở ra với lựa chọn chung đã lưu sẵn trong nó, để bạn đổi nếu muốn.
+		if c, err := b.st.GetTaskChain(ctx, id); err == nil && m.kind == menuChain {
+			m.pick = c.Choice
+		}
+	case subProject, subWho, subPriority, "b":
+		if m.kind != menuTemplate && m.kind != menuChain {
+			return result{toast: "Nút này không còn dùng được."}
+		}
+		if m.sub = args[0]; m.sub == "b" {
+			m.sub = ""
+		}
+	case "pp", "ww", "wm", "uu":
+		if len(args) < 2 || (m.kind != menuTemplate && m.kind != menuChain) {
+			return result{toast: "Nút này không còn dùng được."}
+		}
+		if toast := s.pickAction(ctx, m, args[0], args[1]); toast != "" {
+			return result{toast: toast}
+		}
 	case "go", "todo":
 		return s.menuCreate(ctx, msgID, m, args[0] == "go")
 	default:
@@ -314,7 +536,8 @@ func (s *session) menuAction(ctx context.Context, msgID int64, menuID string, ar
 // menuCreate tạo task từ mẫu hoặc chuỗi đang xem rồi thay tin nhắn chứa các nút bằng kết quả.
 func (s *session) menuCreate(ctx context.Context, msgID int64, m *menu, run bool) result {
 	b := s.b
-	kind, seen := m.kind, m.stamp
+	kind, seen, pick := m.kind, m.stamp, m.pick
+	m.sub = ""
 	text, kb := s.menuView(ctx, m)
 	if m.kind == "" {
 		s.edit(ctx, msgID, text, kb)
@@ -341,7 +564,7 @@ func (s *session) menuCreate(ctx context.Context, msgID int64, m *menu, run bool
 		return result{toast: "Đã cho lịch chạy"}
 	}
 	if kind == menuTemplate {
-		t, err := b.templates.FromTemplate(ctx, m.item, run)
+		t, err := b.templates.FromTemplate(ctx, m.item, pick, run)
 		if err != nil {
 			return fail(err)
 		}
@@ -361,7 +584,7 @@ func (s *session) menuCreate(ctx context.Context, msgID int64, m *menu, run bool
 		return result{toast: "Đã tạo task"}
 	}
 
-	tasks, err := b.templates.FromChain(ctx, m.item, run)
+	tasks, err := b.templates.FromChain(ctx, m.item, pick, run)
 	if err != nil {
 		return fail(err)
 	}

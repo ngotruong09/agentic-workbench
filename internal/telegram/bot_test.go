@@ -267,28 +267,35 @@ type fakeTemplates struct {
 	eng *engine.Engine
 }
 
-func (f fakeTemplates) CheckTemplate(ctx context.Context, t store.TaskTemplate) error {
-	if _, err := f.st.GetProject(ctx, t.ProjectID); err != nil && store.Automated(t.Assignee) {
+// check là quy tắc duy nhất của bản giả: việc giao cho agent hoặc cụm thì project phải còn đó.
+func (f fakeTemplates) check(ctx context.Context, fields store.TaskFields) error {
+	if _, err := f.st.GetProject(ctx, fields.ProjectID); err != nil && store.Automated(fields.Assignee) {
 		return Error("Project của mẫu không còn nữa.")
 	}
 	return nil
 }
 
-func (f fakeTemplates) CheckChain(ctx context.Context, c store.TaskChain) error {
-	for _, id := range c.Steps {
+func (f fakeTemplates) CheckTemplate(ctx context.Context, t store.TaskTemplate, pick store.TaskChoice) error {
+	fields := t.Fields()
+	pick.Over(&fields)
+	return f.check(ctx, fields)
+}
+
+func (f fakeTemplates) CheckChain(ctx context.Context, c store.TaskChain, wide store.TaskChoice) error {
+	for i, id := range c.Steps {
 		t, err := f.st.GetTaskTemplate(ctx, id)
 		if err != nil {
 			return Error("Một bước trỏ tới mẫu đã bị xóa.")
 		}
-		if err := f.CheckTemplate(ctx, t); err != nil {
+		if err := f.check(ctx, c.StepFields(i, t, wide)); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (f fakeTemplates) make(ctx context.Context, t store.TaskTemplate, run bool, deps []int64) (store.Task, error) {
-	task, err := f.st.CreateTask(ctx, store.NewTask{TaskFields: t.Fields(), DependsOn: deps})
+func (f fakeTemplates) make(ctx context.Context, fields store.TaskFields, run bool, deps []int64) (store.Task, error) {
+	task, err := f.st.CreateTask(ctx, store.NewTask{TaskFields: fields, DependsOn: deps})
 	if err != nil || !run || !store.Automated(task.Assignee) {
 		return task, err
 	}
@@ -298,27 +305,29 @@ func (f fakeTemplates) make(ctx context.Context, t store.TaskTemplate, run bool,
 	return f.st.GetTask(ctx, task.ID)
 }
 
-func (f fakeTemplates) FromTemplate(ctx context.Context, id int64, run bool) (store.Task, error) {
+func (f fakeTemplates) FromTemplate(ctx context.Context, id int64, pick store.TaskChoice, run bool) (store.Task, error) {
 	t, err := f.st.GetTaskTemplate(ctx, id)
 	if err != nil {
 		return store.Task{}, err
 	}
-	if err := f.CheckTemplate(ctx, t); err != nil {
+	if err := f.CheckTemplate(ctx, t, pick); err != nil {
 		return store.Task{}, err
 	}
-	return f.make(ctx, t, run, nil)
+	fields := t.Fields()
+	pick.Over(&fields)
+	return f.make(ctx, fields, run, nil)
 }
 
-func (f fakeTemplates) FromChain(ctx context.Context, id int64, run bool) ([]store.Task, error) {
+func (f fakeTemplates) FromChain(ctx context.Context, id int64, wide store.TaskChoice, run bool) ([]store.Task, error) {
 	c, err := f.st.GetTaskChain(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if err := f.CheckChain(ctx, c); err != nil {
+	if err := f.CheckChain(ctx, c, wide); err != nil {
 		return nil, err
 	}
 	var tasks []store.Task
-	for _, step := range c.Steps {
+	for i, step := range c.Steps {
 		t, err := f.st.GetTaskTemplate(ctx, step)
 		if err != nil {
 			return nil, err
@@ -327,7 +336,7 @@ func (f fakeTemplates) FromChain(ctx context.Context, id int64, run bool) ([]sto
 		if n := len(tasks); n > 0 {
 			deps = []int64{tasks[n-1].ID}
 		}
-		task, err := f.make(ctx, t, run, deps)
+		task, err := f.make(ctx, c.StepFields(i, t, wide), run, deps)
 		if err != nil {
 			return nil, err
 		}
@@ -953,6 +962,103 @@ func TestTemplateMenu(t *testing.T) {
 	}
 	e.tg.text(me, "/run 4")
 	e.tg.expect("Task sẽ chạy khi #3 xong.")
+}
+
+// Trước khi tạo task từ một mẫu hoặc một chuỗi, bạn chọn lại được project, người nhận và ưu tiên bằng nút. Với một
+// mẫu, thứ chọn lại thay cho giá trị của mẫu; với một chuỗi, đó là lựa chọn chung, chỉ điền vào bước còn trống.
+func TestTemplateMenuChoices(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	other, err := e.st.CreateProject(e.ctx, "khác", testutil.NewRepo(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := e.st.CreateTaskTemplate(e.ctx, "Báo cáo tuần", e.agentFields("Viết báo cáo", "Tổng hợp việc trong tuần."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	note, err := e.st.CreateTaskTemplate(e.ctx, "Ghi chú", store.TaskFields{Title: "Ghi chú lại", Priority: store.PriorityNormal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateTaskChain(e.ctx, store.TaskChain{Name: "Viết rồi ghi", Steps: []int64{report.ID, note.ID}, Choice: store.TaskChoice{ProjectID: other.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	get := func(id int64) store.Task {
+		t.Helper()
+		task, err := e.st.GetTask(e.ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	projectOf := func(task store.Task) int64 {
+		if task.ProjectID == nil {
+			return 0
+		}
+		return *task.ProjectID
+	}
+
+	// Một mẫu: đổi project, ưu tiên rồi người nhận; phần xem trước đổi theo từng lần chọn.
+	e.tg.text(me, "/mau")
+	list := e.tg.expect("Mẫu task và chuỗi tuần tự")
+	e.tg.click(me, list, list.button(t, "Mẫu: Báo cáo tuần"))
+	view := e.tg.expect("Ưu tiên: Thường")
+	e.tg.click(me, view, view.button(t, "Đổi project"))
+	picker := e.tg.expect("Chọn project cho task này")
+	e.tg.click(me, picker, picker.button(t, "khác"))
+	view = e.tg.expect("Bạn đã chọn lại cho task này: project khác")
+	if !strings.Contains(view.Text, "haiku · khác") {
+		t.Errorf("phần xem trước sau khi đổi project: %q", view.Text)
+	}
+	e.tg.click(me, view, view.button(t, "Đổi ưu tiên"))
+	picker = e.tg.expect("Chọn ưu tiên cho task này")
+	e.tg.click(me, picker, picker.button(t, "Cao"))
+	view = e.tg.expect("Ưu tiên: Cao")
+	e.tg.click(me, view, view.button(t, "Đổi người nhận"))
+	picker = e.tg.expect("Chọn người nhận cho task này")
+	e.tg.click(me, picker, picker.button(t, "Tôi tự làm"))
+	view = e.tg.expect("Người nhận: tôi · khác")
+	for _, row := range view.Buttons {
+		for _, b := range row {
+			if strings.Contains(b.Text, "chạy") {
+				t.Errorf("việc tự làm không được có nút chạy: %+v", view.Buttons)
+			}
+		}
+	}
+	e.tg.click(me, view, view.button(t, "Tạo task"))
+	e.tg.expect("Đã tạo #1 Viết báo cáo")
+	if task := get(1); projectOf(task) != other.ID || task.Assignee != store.AssigneeMe || task.Priority != store.PriorityHigh {
+		t.Errorf("task tạo từ mẫu có chọn lại: %+v", task)
+	}
+	if tpl, _ := e.st.GetTaskTemplate(e.ctx, report.ID); tpl.ProjectID != e.project.ID || tpl.Assignee != store.AssigneeAgent {
+		t.Errorf("mẫu bị đổi theo lựa chọn: %+v", tpl)
+	}
+
+	// Một chuỗi: mở ra với lựa chọn chung đã lưu (project khác); bước đã có project thì giữ, bước trống thì nhận.
+	e.tg.text(me, "/mau")
+	list = e.tg.expect("Mẫu task và chuỗi tuần tự")
+	e.tg.click(me, list, list.button(t, "Chuỗi: Viết rồi ghi (2 bước)"))
+	chain := e.tg.expect("Chọn chung cho cả chuỗi: project khác")
+	if !strings.Contains(chain.Text, "haiku · demo") || !strings.Contains(chain.Text, "2. Ghi chú lại — Chưa gán người nhận · khác") {
+		t.Errorf("phần xem trước của chuỗi: %q", chain.Text)
+	}
+	// Chọn người nhận chung là agent: provider có nhiều model nên bot hỏi model.
+	e.tg.click(me, chain, chain.button(t, "Người nhận chung"))
+	picker = e.tg.expect("Chọn người nhận chung cho cả chuỗi")
+	e.tg.click(me, picker, picker.button(t, "Agent: "+e.provider.Name))
+	picker = e.tg.expect("Dùng model nào?")
+	e.tg.click(me, picker, picker.button(t, "haiku"))
+	chain = e.tg.expect("2. Ghi chú lại — " + e.provider.Name + " · haiku · khác")
+	e.tg.click(me, chain, chain.button(t, "Tạo 2 task, chưa chạy"))
+	e.tg.expect("Đã tạo 2 task từ chuỗi")
+	first, second := get(2), get(3)
+	if projectOf(first) != e.project.ID || first.Assignee != store.AssigneeAgent {
+		t.Errorf("bước 1 phải giữ project và người nhận của mẫu: %+v", first)
+	}
+	if projectOf(second) != other.ID || second.Assignee != store.AssigneeAgent || second.Model != "haiku" || len(second.DependsOn) != 1 {
+		t.Errorf("bước 2 phải nhận project và người nhận chung: %+v", second)
+	}
 }
 
 func TestStartNoticeIsOptIn(t *testing.T) {

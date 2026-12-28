@@ -360,6 +360,14 @@ func decode(r *http.Request, v any) error {
 	return nil
 }
 
+// decodeOptional đọc body như decode, nhưng body trống thì coi như không gửi gì.
+func decodeOptional(r *http.Request, v any) error {
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes)).Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		return badRequest("body không phải JSON hợp lệ")
+	}
+	return nil
+}
+
 func pathID(r *http.Request) (int64, error) {
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	if err != nil {
