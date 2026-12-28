@@ -20,6 +20,9 @@ const helpText = `Workbench báo ở đây khi một task cần bạn, và nhậ
 /task 12 — xem task 12 kèm các nút thao tác
 /new tiêu đề — tạo task mới (xuống dòng để viết thêm nội dung)
 /mau — tạo task từ mẫu hoặc chuỗi đã soạn sẵn
+/lich — xem các lịch định kỳ, cho một lịch chạy ngay
+/homnay — tóm tắt hôm nay: việc xong, việc chờ bạn, mức dùng
+/report — báo cáo tuần này (thêm thang hoặc nam để đổi kỳ)
 /run 12 — cho agent chạy hoặc chạy tiếp
 /stop 12 — dừng agent, hoặc rút khỏi hàng chờ
 /approve 12 — duyệt plan
@@ -166,7 +169,13 @@ func (s *session) onCommand(ctx context.Context, text string) {
 		}
 		s.startDraft(ctx, rest)
 	case "mau", "templates":
-		s.openMenu(ctx)
+		s.openMenu(ctx, false)
+	case "lich", "schedules":
+		s.openMenu(ctx, true)
+	case "homnay", "today":
+		s.sendDigest(ctx)
+	case "report", "baocao":
+		s.sendReport(ctx, rest)
 	case "cancel":
 		s.b.setPending(nil)
 		if s.b.takeDraft() != nil {
@@ -267,6 +276,8 @@ func (s *session) onCallback(ctx context.Context, cb *tgCallback) {
 		res = s.draftAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
 	case len(parts) >= 3 && parts[0] == "m":
 		res = s.menuAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
+	case len(parts) >= 4 && parts[0] == "r":
+		res = s.reportAction(ctx, cb.Message.MessageID, parts[1:])
 	}
 	s.answer(ctx, cb.ID, res.toast)
 	if res.strip {

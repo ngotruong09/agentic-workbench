@@ -30,18 +30,21 @@ const (
 	maxMenuItems = 30
 )
 
-// Thứ đang xem trong danh sách mẫu.
+// Thứ đang xem trong một danh sách.
 const (
 	menuTemplate = "t"
 	menuChain    = "c"
+	menuSchedule = "s"
 )
 
-// menu là danh sách mẫu task và chuỗi đang mở trong Telegram (lệnh /mau). Mỗi lúc chỉ có một danh sách; id của nó nằm
-// trong dữ liệu của các nút, nên nút của danh sách cũ và nút bấm lần hai không tạo thêm task.
+// menu là một danh sách đang mở trong Telegram: mẫu task và chuỗi (lệnh /mau), hoặc lịch định kỳ (lệnh /lich). Mỗi lúc
+// chỉ có một danh sách; id của nó nằm trong dữ liệu của các nút, nên nút của danh sách cũ và nút bấm lần hai không tạo
+// thêm task.
 type menu struct {
 	id      string
 	expires time.Time
-	kind    string // menuTemplate, menuChain, hoặc rỗng khi đang ở danh sách
+	lich    bool   // danh sách lịch định kỳ, thay vì mẫu và chuỗi
+	kind    string // menuTemplate, menuChain, menuSchedule, hoặc rỗng khi đang ở danh sách
 	item    int64
 	name    string
 	// stamp là dấu của nội dung bạn đang xem. Lúc bấm tạo mà dấu đã khác (mẫu vừa được sửa trên web) thì bot cho xem
@@ -88,13 +91,13 @@ func short(name string, limit int) string {
 	return string(r[:limit-1]) + "…"
 }
 
-// openMenu gửi danh sách mẫu task và chuỗi tuần tự, mỗi mục một nút.
-func (s *session) openMenu(ctx context.Context) {
-	if s.b.templates == nil {
+// openMenu gửi danh sách mẫu task và chuỗi tuần tự, hoặc danh sách lịch định kỳ khi lich là true; mỗi mục một nút.
+func (s *session) openMenu(ctx context.Context, lich bool) {
+	if !lich && s.b.templates == nil {
 		s.say(ctx, "Bản workbench này chưa bật dùng mẫu task qua Telegram.")
 		return
 	}
-	m := &menu{id: newID(), expires: time.Now().Add(menuTTL)}
+	m := &menu{id: newID(), expires: time.Now().Add(menuTTL), lich: lich}
 	text, kb := s.menuList(ctx, m)
 	if kb == nil {
 		s.say(ctx, text)
@@ -104,9 +107,12 @@ func (s *session) openMenu(ctx context.Context) {
 	s.sayKB(ctx, text, kb)
 }
 
-// menuList dựng danh sách mẫu và chuỗi. Không có gì để chọn thì trả về lời giải thích và không có nút nào.
+// menuList dựng danh sách của m. Không có gì để chọn thì trả về lời giải thích và không có nút nào.
 func (s *session) menuList(ctx context.Context, m *menu) (string, keyboard) {
 	b := s.b
+	if m.lich {
+		return s.scheduleList(ctx, m)
+	}
 	templates, err := b.st.ListTaskTemplates(ctx)
 	if err != nil {
 		return "Không đọc được danh sách mẫu: " + err.Error(), nil
@@ -257,6 +263,8 @@ func (s *session) menuView(ctx context.Context, m *menu) (string, keyboard) {
 		text, kb, ok = s.templateView(ctx, m)
 	case menuChain:
 		text, kb, ok = s.chainView(ctx, m)
+	case menuSchedule:
+		text, kb, ok = s.scheduleView(ctx, m)
 	}
 	if ok {
 		return text, append(kb, []button{{Text: "◀️ Danh sách", Data: menuData(m, "l")}, {Text: "Đóng", Data: menuData(m, "x")}})
@@ -274,18 +282,18 @@ func (s *session) menuView(ctx context.Context, m *menu) (string, keyboard) {
 func (s *session) menuAction(ctx context.Context, msgID int64, menuID string, args []string) result {
 	b := s.b
 	m := b.currentMenu(menuID)
-	if m == nil || b.templates == nil {
-		return result{toast: "Danh sách này đã hết hạn. Gửi /mau để mở lại.", strip: true}
+	if m == nil || (!m.lich && b.templates == nil) {
+		return result{toast: "Danh sách này đã hết hạn. Gửi lại /mau hoặc /lich để mở.", strip: true}
 	}
 	switch args[0] {
 	case "x":
 		b.setMenu(nil)
-		s.edit(ctx, msgID, "Đã đóng danh sách mẫu.", nil)
+		s.edit(ctx, msgID, "Đã đóng danh sách.", nil)
 		return result{}
 	case "l":
 		m.kind, m.item, m.name, m.stamp = "", 0, "", ""
-	case menuTemplate, menuChain:
-		if len(args) < 2 {
+	case menuTemplate, menuChain, menuSchedule:
+		if len(args) < 2 || m.lich != (args[0] == menuSchedule) {
 			return result{toast: "Nút này không còn dùng được."}
 		}
 		id, err := strconv.ParseInt(args[1], 10, 64)
@@ -322,6 +330,16 @@ func (s *session) menuCreate(ctx context.Context, msgID int64, m *menu, run bool
 		return result{toast: "Chưa tạo được task"}
 	}
 
+	if kind == menuSchedule {
+		t, err := b.eng.FireSchedule(ctx, m.item)
+		if err != nil {
+			s.edit(ctx, msgID, fmt.Sprintf("Chưa cho lịch %q chạy được: %s", m.name, err.Error()), nil)
+			return result{toast: "Chưa chạy được"}
+		}
+		b.note(ctx, "telegram.action", &t.ID, fmt.Sprintf("Qua Telegram: cho lịch %q chạy ngay.", m.name))
+		s.edit(ctx, msgID, fmt.Sprintf("Đã cho lịch %q chạy ngay.\nTạo %s\n%s\nAgent vào hàng chờ; workbench sẽ báo khi có kết quả.\nXem task: /t%d", m.name, head(t), assigneeLabel(t), t.ID), nil)
+		return result{toast: "Đã cho lịch chạy"}
+	}
 	if kind == menuTemplate {
 		t, err := b.templates.FromTemplate(ctx, m.item, run)
 		if err != nil {
@@ -363,4 +381,89 @@ func (s *session) menuCreate(ctx context.Context, msgID int64, m *menu, run bool
 	}
 	s.edit(ctx, msgID, sb.String(), nil)
 	return result{toast: fmt.Sprintf("Đã tạo %d task", len(tasks))}
+}
+
+// ---------- Lịch định kỳ ----------
+
+func clock(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Local().Format("02/01 15:04")
+}
+
+// scheduleList dựng danh sách lịch định kỳ: mỗi lịch một nút, kèm giờ chạy kế tiếp.
+func (s *session) scheduleList(ctx context.Context, m *menu) (string, keyboard) {
+	schedules, err := s.b.st.ListSchedules(ctx)
+	if err != nil {
+		return "Không đọc được danh sách lịch: " + err.Error(), nil
+	}
+	if len(schedules) == 0 {
+		return "Chưa có lịch định kỳ nào. Tạo lịch ở trang Lịch của workbench.", nil
+	}
+	var kb keyboard
+	hidden := 0
+	for i, sc := range schedules {
+		if i >= maxMenuItems {
+			hidden = len(schedules) - i
+			break
+		}
+		label := short(sc.Name, 40)
+		switch next := clock(sc.NextRunAt); {
+		case !sc.Enabled:
+			label += " · đang tắt"
+		case next != "":
+			label += " · " + next
+		}
+		kb = append(kb, []button{{Text: label, Data: menuData(m, menuSchedule, strconv.FormatInt(sc.ID, 10))}})
+	}
+	text := "Lịch định kỳ, kèm giờ chạy kế tiếp. Bấm một lịch để xem rồi cho chạy ngay."
+	if hidden > 0 {
+		text += fmt.Sprintf("\nCòn %d lịch không hiện ở đây; hãy dùng trang Lịch của workbench.", hidden)
+	}
+	return text, append(kb, []button{{Text: "Đóng", Data: menuData(m, "x")}})
+}
+
+// scheduleView dựng phần xem trước của một lịch; ok là false khi lịch không còn.
+func (s *session) scheduleView(ctx context.Context, m *menu) (text string, kb keyboard, ok bool) {
+	b := s.b
+	sc, err := b.st.GetSchedule(ctx, m.item)
+	if err != nil {
+		return "", nil, false
+	}
+	// Dấu chỉ tính những gì quyết định task sẽ tạo; giờ chạy kế tiếp đổi thì không cần xem lại.
+	m.name, m.stamp = sc.Name, stampOf(sc.Name, sc.Cron, sc.ProjectID, sc.ProviderID, sc.CrewID, sc.Model, sc.Prompt, sc.Skills, sc.SkillsMust)
+
+	var sb strings.Builder
+	sb.WriteString("Lịch: " + sc.Name)
+	who := sc.ProviderName
+	if sc.Model != "" {
+		who += " · " + sc.Model
+	}
+	if sc.CrewID != 0 {
+		who = "cụm " + sc.CrewName
+	}
+	sb.WriteString("\nNgười nhận: " + who + " · " + sc.ProjectName)
+	sb.WriteString("\nGiờ chạy (cron): " + sc.Cron)
+	switch next := clock(sc.NextRunAt); {
+	case !sc.Enabled:
+		sb.WriteString("\nĐang tắt: lịch không tự chạy, nhưng vẫn cho chạy ngay được.")
+	case next != "":
+		sb.WriteString("\nLần chạy tới: " + next)
+	}
+	if last := clock(sc.LastRunAt); last != "" {
+		sb.WriteString("\nLần chạy gần nhất: " + last)
+	}
+	if busy, err := b.st.ScheduleBusy(ctx, sc.ID); err == nil && busy {
+		sb.WriteString("\n⚠️ Task của lần chạy trước chưa xong.")
+	}
+	if prompt := strings.TrimSpace(sc.Prompt); prompt != "" {
+		if b.config().Details {
+			sb.WriteString("\n\n" + clip(prompt, 600))
+		} else {
+			sb.WriteString("\n\nNội dung giao việc không được gửi qua Telegram (đang tắt trong Cài đặt).")
+		}
+	}
+	sb.WriteString("\n\nChạy ngay sẽ tạo một task mới và cho agent chạy luôn; giờ chạy kế tiếp của lịch không đổi.")
+	return sb.String(), keyboard{{{Text: "▶️ Chạy ngay", Data: menuData(m, "go")}}}, true
 }

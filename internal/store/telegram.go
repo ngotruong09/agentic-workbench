@@ -14,7 +14,11 @@ type Telegram struct {
 	Enabled bool   `json:"enabled"` // tắt thì workbench không nối tới Telegram
 	Details bool   `json:"details"` // gửi kèm nội dung: plan, câu hỏi, trả lời của agent, diff
 	Starts  bool   `json:"starts"`  // báo cả khi agent tự bắt đầu chạy: theo lịch, tới giờ hẹn, tới lượt sau task khác
-	BotName string `json:"botName"` // username của bot, do Telegram trả về
+	// DigestAt là giờ gửi tóm tắt trong ngày, dạng HH:MM theo giờ máy; rỗng là không gửi. DigestDay là ngày gần nhất
+	// đã gửi (YYYY-MM-DD), để mỗi ngày chỉ gửi một lần kể cả khi workbench mở lại.
+	DigestAt  string `json:"digestAt"`
+	DigestDay string `json:"digestDay"`
+	BotName   string `json:"botName"` // username của bot, do Telegram trả về
 
 	// Người duy nhất được nhận thông báo và ra lệnh. UserID bằng 0 là chưa ghép đôi.
 	UserID   int64  `json:"userId"`

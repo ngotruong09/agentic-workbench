@@ -4,6 +4,7 @@
 package telegram
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/subtle"
@@ -33,6 +34,7 @@ type Options struct {
 	APIBase     string        // địa chỉ Bot API; rỗng = https://api.telegram.org
 	PollTimeout time.Duration // thời gian mỗi lần chờ tin mới; 0 = 50 giây
 	Templates   Templates     // cách dùng mẫu task và chuỗi; nil thì lệnh /mau không dùng được
+	Reports     Reports       // cách đọc báo cáo theo kỳ; nil thì lệnh /report không dùng được
 }
 
 // Trạng thái kết nối tới Telegram.
@@ -64,6 +66,7 @@ type Bot struct {
 	create CreateFunc
 	// templates: cách dùng mẫu task và chuỗi; nil thì lệnh /mau không dùng được.
 	templates Templates
+	reports   Reports
 	base      string
 	poll      time.Duration
 	http      *http.Client
@@ -91,7 +94,7 @@ func New(st *store.Store, eng *engine.Engine, create CreateFunc, opt Options) *B
 		opt.PollTimeout = 50 * time.Second
 	}
 	return &Bot{
-		st: st, eng: eng, create: create, templates: opt.Templates,
+		st: st, eng: eng, create: create, templates: opt.Templates, reports: opt.Reports,
 		base: strings.TrimRight(opt.APIBase, "/"), poll: opt.PollTimeout,
 		// Không đặt Timeout chung: mỗi lần gọi tự đặt hạn qua context, vì chờ tin mới cần lâu hơn các lệnh khác.
 		http:   &http.Client{},
@@ -206,6 +209,7 @@ type View struct {
 	HasToken bool         `json:"hasToken"`
 	Details  bool         `json:"details"`
 	Starts   bool         `json:"starts"`
+	DigestAt string       `json:"digestAt"` // giờ gửi tóm tắt trong ngày (HH:MM); rỗng là không gửi
 	BotName  string       `json:"botName"`
 	Paired   bool         `json:"paired"`
 	UserName string       `json:"userName"`
@@ -225,7 +229,7 @@ func (b *Bot) View() View {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	v := View{
-		Enabled: b.cfg.Enabled, HasToken: b.cfg.Token != "", Details: b.cfg.Details, Starts: b.cfg.Starts, BotName: b.cfg.BotName,
+		Enabled: b.cfg.Enabled, HasToken: b.cfg.Token != "", Details: b.cfg.Details, Starts: b.cfg.Starts, DigestAt: b.cfg.DigestAt, BotName: b.cfg.BotName,
 		Paired: b.cfg.UserID != 0, UserName: b.cfg.UserName, State: b.state, Error: b.errText,
 	}
 	if !v.Enabled || !v.HasToken {
@@ -246,7 +250,11 @@ type Input struct {
 	Enabled *bool   `json:"enabled"`
 	Details *bool   `json:"details"`
 	Starts  *bool   `json:"starts"`
+	// DigestAt là giờ gửi tóm tắt trong ngày, dạng HH:MM; chuỗi rỗng là tắt.
+	DigestAt *string `json:"digestAt"`
 }
+
+var clockRe = regexp.MustCompile(`^([01]\d|2[0-3]):[0-5]\d$`)
 
 var tokenRe = regexp.MustCompile(`^\d{5,}:[A-Za-z0-9_-]{30,}$`)
 
@@ -290,6 +298,12 @@ func (b *Bot) Save(ctx context.Context, in Input) (View, error) {
 		}
 		// Lỗi khác là chưa nối được Telegram: vẫn lưu, bot tự nối lại khi có mạng.
 	}
+	digestAt := ""
+	if in.DigestAt != nil {
+		if digestAt = strings.TrimSpace(*in.DigestAt); digestAt != "" && !clockRe.MatchString(digestAt) {
+			return View{}, Error("Giờ gửi tóm tắt phải có dạng HH:MM, ví dụ 18:00.")
+		}
+	}
 	old, cur, err := b.update(ctx, func(cfg *store.Telegram) error {
 		if token != "" {
 			// Bot khác thì phải ghép đôi lại.
@@ -303,6 +317,13 @@ func (b *Bot) Save(ctx context.Context, in Input) (View, error) {
 		}
 		if in.Starts != nil {
 			cfg.Starts = *in.Starts
+		}
+		if in.DigestAt != nil && digestAt != cfg.DigestAt {
+			cfg.DigestAt, cfg.DigestDay = digestAt, ""
+			// Giờ vừa đặt đã qua trong hôm nay thì bắt đầu từ ngày mai, để việc bấm Lưu không tự bắn ra một tin.
+			if now := time.Now(); digestAt != "" && now.Format("15:04") >= digestAt {
+				cfg.DigestDay = now.Format("2006-01-02")
+			}
 		}
 		if cfg.Enabled && cfg.Token == "" {
 			return Error("Cần dán token của bot trước khi bật.")
@@ -322,7 +343,7 @@ func (b *Bot) Save(ctx context.Context, in Input) (View, error) {
 		b.signalReload()
 	}
 	if cur != old {
-		b.note(ctx, "telegram.changed", nil, fmt.Sprintf("Đổi cài đặt Telegram: bật: %t, gửi kèm nội dung: %t, báo khi agent tự chạy: %t, bot: %s.", cur.Enabled, cur.Details, cur.Starts, botLabel(cur.BotName)))
+		b.note(ctx, "telegram.changed", nil, fmt.Sprintf("Đổi cài đặt Telegram: bật: %t, gửi kèm nội dung: %t, báo khi agent tự chạy: %t, tóm tắt cuối ngày: %s, bot: %s.", cur.Enabled, cur.Details, cur.Starts, cmp.Or(cur.DigestAt, "tắt"), botLabel(cur.BotName)))
 	}
 	return b.View(), nil
 }

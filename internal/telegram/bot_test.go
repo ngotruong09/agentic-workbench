@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -335,6 +336,22 @@ func (f fakeTemplates) FromChain(ctx context.Context, id int64, run bool) ([]sto
 	return tasks, nil
 }
 
+// fakeReports đóng vai phần API lập báo cáo: nhãn của kỳ nói rõ loại kỳ và lùi mấy kỳ, để bài thử nhận ra.
+type fakeReports struct{}
+
+func (fakeReports) Brief(_ context.Context, kind string, back int) (ReportBrief, error) {
+	return ReportBrief{
+		Label: fmt.Sprintf("%s lùi %d", kind, back), PrevLabel: fmt.Sprintf("%s lùi %d", kind, back+1), Current: back == 0,
+		Now:      ReportNumbers{Created: 5, Done: 3, Discarded: 1, Open: 4, Overdue: 2, Runs: 7, RunsOK: 6, RunsFailed: 1, Tokens: 1234567, Cost: 3.456, RunSeconds: 5400},
+		Prev:     ReportNumbers{Done: 2, Runs: 4, Tokens: 1000, Cost: 0.5},
+		Problems: 2,
+	}, nil
+}
+
+func (fakeReports) File(_ context.Context, kind string, back int) (string, []byte, error) {
+	return fmt.Sprintf("bao-cao-%s-%d.xlsx", kind, back), []byte("nội dung file " + kind), nil
+}
+
 // ---------- Môi trường thử ----------
 
 const me, stranger = int64(42), int64(666)
@@ -355,6 +372,7 @@ type env struct {
 func newEnv(t *testing.T, start bool) *env {
 	t.Helper()
 	retryDelay = 10 * time.Millisecond
+	digestEvery = 20 * time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	dataDir := t.TempDir()
 	st, err := store.Open(filepath.Join(dataDir, "workbench.db"))
@@ -376,7 +394,7 @@ func newEnv(t *testing.T, start bool) *env {
 		}
 		return st.GetTask(ctx, task.ID)
 	}
-	bot := New(st, eng, create, Options{APIBase: tg.srv.URL, PollTimeout: time.Second, Templates: fakeTemplates{st: st, eng: eng}})
+	bot := New(st, eng, create, Options{APIBase: tg.srv.URL, PollTimeout: time.Second, Templates: fakeTemplates{st: st, eng: eng}, Reports: fakeReports{}})
 	eng.SetNotify(bot.Notify)
 	if err := eng.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -999,5 +1017,147 @@ func TestStartNoticeIsOptIn(t *testing.T) {
 	mark("tin mốc hai")
 	if got := e.tg.sentTo(me) - before; got != 1 {
 		t.Errorf("task tự bấm chạy mà bot gửi %d tin, muốn 1 (tin mốc)", got)
+	}
+}
+
+func TestReportCommand(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	e.tg.text(me, "/report quy")
+	e.tg.expect("Cách dùng: /report")
+
+	e.tg.text(me, "/report")
+	week := e.tg.expect("Báo cáo week lùi 0")
+	for _, want := range []string{"Kỳ đang diễn ra", "Task: tạo 5, xong 3, bỏ 1", "Còn mở: 4 (quá hạn 2)", "Agent chạy: 7 lần, lỗi 1",
+		"Token mới: 1.234.567", "Chi phí: 3,46 USD", "Agent làm việc: 1,5 giờ", "Sự cố (lỗi, agent kẹt, chạm trần token): 2", "Kỳ trước, week lùi 1: xong 2 task"} {
+		if !strings.Contains(week.Text, want) {
+			t.Errorf("báo cáo tuần thiếu %q: %q", want, week.Text)
+		}
+	}
+	// Đổi loại kỳ và lùi kỳ: tin nhắn được sửa tại chỗ.
+	e.tg.click(me, week, week.button(t, "Tháng"))
+	month := e.tg.expect("Báo cáo month lùi 0")
+	if month.Method != "editMessageText" || month.MessageID != week.MessageID {
+		t.Errorf("đổi kỳ phải sửa tin cũ: %+v", month)
+	}
+	e.tg.click(me, month, month.button(t, "Kỳ trước"))
+	prev := e.tg.expect("Báo cáo month lùi 1")
+	if strings.Contains(prev.Text, "Kỳ đang diễn ra") || prev.button(t, "Kỳ sau") == "" {
+		t.Errorf("báo cáo kỳ trước: %+v", prev)
+	}
+	e.tg.click(me, prev, prev.button(t, "File Excel"))
+	if doc := e.tg.expect("Báo cáo đầy đủ"); doc.Method != "sendDocument" || doc.File != "nội dung file month" {
+		t.Errorf("file báo cáo: %+v", doc)
+	}
+	e.tg.text(me, "/report nam")
+	e.tg.expect("Báo cáo year lùi 0")
+
+	// Tắt gửi kèm nội dung: không có nút gửi file.
+	off := false
+	if _, err := e.bot.Save(e.ctx, Input{Details: &off}); err != nil {
+		t.Fatal(err)
+	}
+	e.tg.text(me, "/report")
+	bare := e.tg.expect("File Excel không gửi qua Telegram")
+	for _, row := range bare.Buttons {
+		for _, b := range row {
+			if strings.Contains(b.Text, "Excel") {
+				t.Errorf("đang tắt gửi kèm nội dung mà vẫn có nút gửi file: %+v", bare.Buttons)
+			}
+		}
+	}
+}
+
+func TestScheduleMenu(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	e.tg.text(me, "/lich")
+	e.tg.expect("Chưa có lịch định kỳ nào")
+
+	next := time.Now().Add(48 * time.Hour)
+	sc, err := e.st.CreateSchedule(e.ctx, store.Schedule{
+		Name: "Dọn dẹp sáng thứ hai", Cron: "0 8 * * 1", ProjectID: e.project.ID, ProviderID: e.provider.ID, Model: "haiku",
+		Prompt: "Dọn các file tạm.", Enabled: true, NextRunAt: &next,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.tg.text(me, "/lich")
+	list := e.tg.expect("Lịch định kỳ, kèm giờ chạy kế tiếp")
+	label := "Dọn dẹp sáng thứ hai · " + next.Format("02/01 15:04")
+	e.tg.click(me, list, list.button(t, label))
+	view := e.tg.expect("Lịch: Dọn dẹp sáng thứ hai")
+	for _, want := range []string{"haiku · demo", "Giờ chạy (cron): 0 8 * * 1", "Lần chạy tới: " + next.Format("02/01 15:04"), "Dọn các file tạm."} {
+		if !strings.Contains(view.Text, want) {
+			t.Errorf("phần xem trước của lịch thiếu %q: %q", want, view.Text)
+		}
+	}
+	e.tg.click(me, view, view.button(t, "Chạy ngay"))
+	e.tg.expect("Đã cho lịch \"Dọn dẹp sáng thứ hai\" chạy ngay")
+	// Bấm lần hai vào tin cũ không tạo thêm task.
+	e.tg.click(me, view, view.button(t, "Chạy ngay"))
+	e.tg.expect("Xong việc.")
+	task := e.waitStatus(1, store.StatusReview)
+	if task.ScheduleID == nil || *task.ScheduleID != sc.ID || task.Prompt != "Dọn các file tạm." {
+		t.Errorf("task do lịch tạo: %+v", task)
+	}
+	if n := e.taskCount(); n != 1 {
+		t.Errorf("có %d task, muốn 1", n)
+	}
+	// Chạy tay không đổi giờ chạy kế tiếp của lịch.
+	if got, _ := e.st.GetSchedule(e.ctx, sc.ID); got.NextRunAt == nil || !got.NextRunAt.Equal(next.Truncate(time.Millisecond)) {
+		t.Errorf("giờ chạy kế tiếp bị đổi: %v, muốn %v", got.NextRunAt, next)
+	}
+}
+
+func TestDailyDigest(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	e.tg.text(me, "/homnay")
+	e.tg.expect("Hôm nay chưa có gì")
+
+	// Một task agent làm xong đang chờ duyệt, một task đã xong hôm nay.
+	waiting := e.task(store.TaskFields{Title: "Việc chờ duyệt"})
+	e.run(waiting.ID)
+	e.waitStatus(waiting.ID, store.StatusReview)
+	finished := e.task(store.TaskFields{Title: "Việc đã xong"})
+	if err := e.st.SetTaskStatus(e.ctx, finished.ID, store.StatusDone, ""); err != nil {
+		t.Fatal(err)
+	}
+	e.tg.text(me, "/homnay")
+	day := e.tg.expect("Tóm tắt hôm nay")
+	for _, want := range []string{"Xong 1 task · agent chạy 1 lần", "120 token", "Xong hôm nay:\n/t2 Việc đã xong", "Chờ bạn:\n/t1 Việc chờ duyệt"} {
+		if !strings.Contains(day.Text, want) {
+			t.Errorf("tóm tắt thiếu %q: %q", want, day.Text)
+		}
+	}
+
+	// Giờ gửi phải đúng dạng. Giờ vừa đặt đã qua trong hôm nay thì bắt đầu từ ngày mai.
+	bad := "25:00"
+	if _, err := e.bot.Save(e.ctx, Input{DigestAt: &bad}); err == nil {
+		t.Error("giờ 25:00 mà vẫn lưu được")
+	}
+	at := "00:00"
+	if v, err := e.bot.Save(e.ctx, Input{DigestAt: &at}); err != nil || v.DigestAt != "00:00" {
+		t.Fatalf("đặt giờ gửi tóm tắt: %v %+v", err, v)
+	}
+	before := e.tg.sentTo(me)
+	time.Sleep(10 * digestEvery)
+	if got := e.tg.sentTo(me) - before; got != 0 {
+		t.Fatalf("vừa đặt giờ đã qua mà bot gửi ngay %d tin", got)
+	}
+
+	// Sang ngày mới (hôm nay chưa gửi): tới giờ thì bot tự gửi, và chỉ gửi một lần.
+	if _, _, err := e.bot.update(e.ctx, func(cfg *store.Telegram) error { cfg.DigestDay = "2000-01-01"; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.tg.expect("Tóm tắt hôm nay")
+	before = e.tg.sentTo(me)
+	time.Sleep(10 * digestEvery)
+	if got := e.tg.sentTo(me) - before; got != 0 {
+		t.Errorf("tóm tắt bị gửi lại %d lần trong cùng ngày", got)
+	}
+	if cfg, _ := e.st.GetTelegram(e.ctx); cfg.DigestDay != time.Now().Format("2006-01-02") {
+		t.Errorf("ngày đã gửi tóm tắt: %q", cfg.DigestDay)
 	}
 }

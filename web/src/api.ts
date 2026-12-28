@@ -412,6 +412,8 @@ export interface Telegram {
   details: boolean;
   /** Báo cả khi agent tự bắt đầu chạy: theo lịch, tới giờ hẹn, tới lượt sau task khác. */
   starts: boolean;
+  /** Giờ gửi tóm tắt trong ngày, dạng HH:MM theo giờ máy; rỗng là không gửi. */
+  digestAt: string;
   botName: string;
   paired: boolean;
   userName: string;
@@ -803,7 +805,7 @@ export const api = {
   activity: (page: number, pageSize: number) => get<ActivityPage>(`/api/activity?page=${page}&pageSize=${pageSize}`),
   telegram: () => get<Telegram>("/api/telegram"),
   /** Token rỗng là giữ token đang lưu. */
-  saveTelegram: (input: { token: string; enabled: boolean; details: boolean; starts: boolean }) => request<Telegram>("PUT", "/api/telegram", input),
+  saveTelegram: (input: { token: string; enabled: boolean; details: boolean; starts: boolean; digestAt: string }) => request<Telegram>("PUT", "/api/telegram", input),
   removeTelegram: () => request<Telegram>("DELETE", "/api/telegram"),
   pairTelegram: () => request<Telegram>("POST", "/api/telegram/pair"),
   unpairTelegram: () => request<Telegram>("POST", "/api/telegram/unpair"),

@@ -126,7 +126,7 @@ export default function App() {
   const s = status.data;
   // Bảng task và màn hình chat vừa khít chiều cao màn hình (bên trong tự cuộn); bảng, chat, Gantt và danh sách task dùng hết chiều ngang.
   const fit = !taskId && (current.path === "/tasks" || chat);
-  const wide = !taskId && ["/tasks", "/chat", "/gantt", "/list"].includes(current.path);
+  const wide = !taskId && ["/tasks", "/chat", "/gantt", "/list", "/templates"].includes(current.path);
 
   return (
     <div className="shell">

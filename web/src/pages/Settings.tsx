@@ -529,16 +529,26 @@ const TELEGRAM_STATE: Record<Telegram["state"], string> = {
   error: "Chưa nối được",
 };
 
+/** Giờ gợi ý cho tóm tắt cuối ngày khi bạn chưa đặt. */
+const DIGEST_DEFAULT = "18:00";
+
 function TelegramSection() {
   const view = usePoll(api.telegram, 3000);
   const action = useAction();
-  const [form, setForm] = useState<{ token: string; enabled: boolean; details: boolean; starts: boolean } | null>(null);
+  const [form, setForm] = useState<{ token: string; enabled: boolean; details: boolean; starts: boolean; digest: boolean; digestAt: string } | null>(null);
   const [note, setNote] = useState("");
   const data = view.data;
 
   // Điền form một lần từ cấu hình đang lưu; sau đó form là của bạn cho tới khi bấm Lưu.
   useEffect(() => {
-    if (data && !form) setForm({ token: "", enabled: data.enabled, details: data.details, starts: data.starts });
+    if (data && !form) setForm({
+        token: "",
+        enabled: data.enabled,
+        details: data.details,
+        starts: data.starts,
+        digest: data.digestAt !== "",
+        digestAt: data.digestAt || DIGEST_DEFAULT,
+      });
   }, [data, form]);
 
   /** Chạy một thao tác trả về tình trạng mới của kết nối rồi hiện ngay, không chờ lượt tải kế tiếp. */
@@ -553,7 +563,8 @@ function TelegramSection() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!form) return;
-    const ok = await act(() => api.saveTelegram(form), "Đã lưu.");
+    const { digest, digestAt, ...rest } = form;
+    const ok = await act(() => api.saveTelegram({ ...rest, digestAt: digest ? digestAt || DIGEST_DEFAULT : "" }), "Đã lưu.");
     if (ok) setForm({ ...form, token: "" });
   }
 
@@ -625,6 +636,24 @@ function TelegramSection() {
             </span>
           </span>
         </label>
+        <label className="check">
+          <input type="checkbox" checked={form.digest} onChange={(e) => setForm({ ...form, digest: e.target.checked })} />
+          <span>
+            Gửi tóm tắt cuối ngày lúc{" "}
+            <input
+              type="time"
+              className="inline-time"
+              value={form.digestAt}
+              disabled={!form.digest}
+              onChange={(e) => setForm({ ...form, digestAt: e.target.value })}
+              aria-label="Giờ gửi tóm tắt cuối ngày"
+            />
+            <span className="small">
+              Mỗi ngày một tin: task xong hôm nay, task đang chờ bạn, task lỗi, số lần agent chạy, token và chi phí. Ngày không có gì thì bot
+              không gửi. Workbench mở lại sau giờ này thì gửi bù trong cùng ngày. Muốn xem ngay thì gửi /homnay cho bot.
+            </span>
+          </span>
+        </label>
         <div className="actions">
           <button type="submit" disabled={action.busy || (!data.hasToken && !form.token.trim())}>
             Lưu
@@ -635,7 +664,11 @@ function TelegramSection() {
               label="Xóa token"
               confirmLabel="Xóa token và ghép đôi"
               disabled={action.busy}
-              onConfirm={() => void act(api.removeTelegram, "Đã xóa.").then(() => setForm({ token: "", enabled: false, details: true, starts: false }))}
+              onConfirm={() =>
+                void act(api.removeTelegram, "Đã xóa.").then(() =>
+                  setForm({ token: "", enabled: false, details: true, starts: false, digest: false, digestAt: DIGEST_DEFAULT }),
+                )
+              }
             />
           )}
         </div>

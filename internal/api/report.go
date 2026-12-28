@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"workbench/internal/store"
+	"workbench/internal/telegram"
 	"workbench/internal/xlsx"
 )
 
@@ -932,4 +933,57 @@ func (s *server) exportReport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
 	w.Header().Set("Cache-Control", "no-store")
 	w.Write(buf.Bytes())
+}
+
+// ---------- Báo cáo cho kênh khác ngoài HTTP ----------
+
+// Reports cho kênh khác ngoài HTTP (bot Telegram) đọc báo cáo theo kỳ: cùng số liệu với trang Báo cáo.
+type Reports struct{ s *server }
+
+func NewReports(st *store.Store) Reports { return Reports{&server{store: st}} }
+
+// load lập báo cáo của kỳ loại kind (week, month, year), lùi back kỳ so với kỳ đang diễn ra.
+func (r Reports) load(ctx context.Context, kind string, back int) (reportBody, reportPeriod, error) {
+	p, ok := periodOf(kind, time.Now())
+	if !ok || back < 0 {
+		return reportBody{}, reportPeriod{}, badRequest("Kỳ báo cáo phải là week, month hoặc year, và không nằm ở tương lai.")
+	}
+	q := url.Values{"period": {kind}, "date": {p.shift(-back).From.Format("2006-01-02")}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "/api/reports?"+q.Encode(), nil)
+	if err != nil {
+		return reportBody{}, reportPeriod{}, err
+	}
+	return r.s.loadReport(req)
+}
+
+func reportNumbers(r reportRow) telegram.ReportNumbers {
+	return telegram.ReportNumbers{
+		Created: r.Created, Done: r.Done, Discarded: r.Discarded, Open: r.Open, Overdue: r.Overdue,
+		Runs: r.Runs, RunsOK: r.RunsOK, RunsFailed: r.RunsFailed, Tokens: r.Tokens, Cost: r.Cost, RunSeconds: r.RunSeconds,
+	}
+}
+
+// Brief trả về các số tổng của một kỳ, đặt cạnh kỳ liền trước.
+func (r Reports) Brief(ctx context.Context, kind string, back int) (telegram.ReportBrief, error) {
+	b, _, err := r.load(ctx, kind, back)
+	if err != nil {
+		return telegram.ReportBrief{}, err
+	}
+	return telegram.ReportBrief{
+		Label: b.Period.Label, PrevLabel: b.Period.PrevLabel, Current: b.Period.Current,
+		Now: reportNumbers(b.Summary), Prev: reportNumbers(b.Previous), Problems: len(b.Problems),
+	}, nil
+}
+
+// File trả về file Excel của một kỳ, giống file tải từ trang Báo cáo.
+func (r Reports) File(ctx context.Context, kind string, back int) (name string, data []byte, err error) {
+	b, p, err := r.load(ctx, kind, back)
+	if err != nil {
+		return "", nil, err
+	}
+	var buf bytes.Buffer
+	if err := xlsx.WriteBook(&buf, reportSheets(b)...); err != nil {
+		return "", nil, err
+	}
+	return "workbench-bao-cao-" + p.slug() + ".xlsx", buf.Bytes(), nil
 }

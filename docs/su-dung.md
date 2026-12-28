@@ -74,6 +74,8 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết 
 
 Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu task**, lần sau không phải điền lại.
 
+Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** và **Chuỗi tuần tự** ở đầu trang. Mỗi lưới có ô tìm kiếm, bấm tiêu đề cột để sắp xếp, và lật trang ở dưới, nên trang không dài ra khi có nhiều mẫu. Bấm tên một dòng để sửa; rê chuột lên tên mẫu để xem nội dung giao việc, lên cột **Các bước** để xem đủ các bước của chuỗi.
+
 - **Mẫu giữ gì.** Tiêu đề, nội dung, người nhận (bạn, một agent hoặc một cụm agent), model, project, độ ưu tiên và các tùy chọn cho agent: duyệt plan trước, tự nhận kết quả, skill, MCP server. Mẫu không giữ giờ bắt đầu, hạn chót và thứ tự giữa các task, vì mỗi lần mỗi khác.
 - **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu là có ngay một task mới giống hệt mẫu ở cột `Cần làm`. Task không tự chạy; bạn cho chạy như mọi task khác.
 - **Đổi vài chỗ trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
@@ -210,7 +212,7 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Tự nhận kết quả.** Tùy chọn cho task của agent hoặc cụm: chạy xong thì task chuyển luôn sang `Xong`, không chờ bạn duyệt. Hợp với chuỗi task phụ thuộc nhau. Task đang chờ duyệt plan hoặc chờ trả lời thì chưa được nhận.
 
-**Lịch định kỳ.** Mỗi lịch có một biểu thức cron (5 trường, hoặc `@every 2h`, `@daily`), tính theo giờ của máy. Tới giờ, lịch tạo một task mới giao cho **người nhận** của lịch, là một agent (provider và model) hoặc một cụm agent, rồi đưa vào hàng chờ. Lịch cũng chọn được skill cho task của nó, giống hộp thoại task; skill bị xóa khỏi thư viện sau đó thì được bỏ qua. Lịch không chạy bù các lần bị lỡ khi workbench tắt, và bỏ lượt nếu task của lần trước chưa chạy xong.
+**Lịch định kỳ.** Mỗi lịch có một biểu thức cron (5 trường, hoặc `@every 2h`, `@daily`), tính theo giờ của máy. Tới giờ, lịch tạo một task mới giao cho **người nhận** của lịch, là một agent (provider và model) hoặc một cụm agent, rồi đưa vào hàng chờ. Lịch cũng chọn được skill cho task của nó, giống hộp thoại task; skill bị xóa khỏi thư viện sau đó thì được bỏ qua. Lịch không chạy bù các lần bị lỡ khi workbench tắt, và bỏ lượt nếu task của lần trước chưa chạy xong. Qua [Telegram](telegram.md), lệnh `/lich` liệt kê các lịch và cho một lịch chạy ngay.
 
 **Biểu đồ Gantt.** Vẽ kế hoạch (giờ bắt đầu tới hạn chót), lần agent chạy thực tế và mũi tên phụ thuộc. Xem theo giờ, ngày hoặc tuần, lọc theo project. Task chưa có mốc thời gian nào được liệt kê riêng bên dưới.
 
@@ -269,6 +271,8 @@ Trang **Báo cáo** tổng hợp kết quả của một kỳ để bạn xem l�
 **Xuất Excel.** Nút **Xuất Excel** tải file `.xlsx` của kỳ đang xem, mỗi phần ở trên là một sheet (8 sheet), sheet đầu đặt số của kỳ này cạnh kỳ trước và mức chênh lệch. Ngày giờ và con số là ô ngày, ô số thật của Excel nên lọc, sắp xếp và tính tiếp được.
 
 **Nhờ agent viết báo cáo.** Agent trong trang Chat và agent ngoài đã nối đọc được báo cáo bằng tool `get_report` (nhóm **Xem**, bật sẵn), với tham số `period` (`week`, `month`, `year`), `date` (một ngày trong kỳ) và `project` (tên project). Ví dụ hỏi trong Chat: “tổng kết tuần này giúp tôi, so với tuần trước” hay “viết báo cáo tháng 11 của project Demo”. Tool trả cùng số liệu với trang Báo cáo; danh sách task xong, task quá hạn và sự cố mỗi loại tối đa 50 dòng.
+
+**Qua Telegram.** Gửi `/report` cho bot để xem các số tổng của tuần này (hoặc `/report thang`, `/report nam`) và nhận file Excel; gửi `/homnay` để xem tóm tắt trong ngày, hoặc đặt giờ để bot tự gửi mỗi ngày. Xem [Telegram](telegram.md).
 
 Cần biết khi đọc số:
 

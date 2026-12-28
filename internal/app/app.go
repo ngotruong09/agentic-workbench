@@ -98,7 +98,7 @@ func Start(ctx context.Context, ln net.Listener, o Options) (*App, error) {
 	// Bot Telegram: báo khi task cần bạn và nhận lệnh từ người đã ghép đôi. Chưa cấu hình thì nó không nối đi đâu.
 	bot := telegram.New(st, eng, func(ctx context.Context, f store.TaskFields, run bool) (store.Task, error) {
 		return api.CreateTask(ctx, st, eng, f, run)
-	}, telegram.Options{Templates: api.NewTemplates(st, eng)})
+	}, telegram.Options{Templates: api.NewTemplates(st, eng), Reports: api.NewReports(st)})
 	eng.SetNotify(bot.Notify)
 
 	base := localURL(addr)

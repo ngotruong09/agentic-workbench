@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"io"
 	"math"
 	"net/http"
@@ -455,4 +456,41 @@ func TestReportOverMCP(t *testing.T) {
 			t.Errorf("%v phải bị từ chối, nhận %s", bad, text)
 		}
 	}
+}
+
+// Reports là lối vào cho kênh khác ngoài HTTP (bot Telegram): cùng số liệu và cùng file Excel với trang Báo cáo.
+func TestReportsForOtherChannels(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	var task taskView
+	e.call("POST", "/api/tasks", map[string]any{"title": "Việc một", "projectId": projectID, "providerId": providerID, "model": "haiku", "run": true}, &task)
+	e.waitStatus(task.ID, store.StatusReview)
+	ctx := context.Background()
+	r := NewReports(e.st)
+
+	week, err := r.Brief(ctx, periodWeek, 0)
+	if err != nil || !strings.HasPrefix(week.Label, "Tuần ") || !week.Current || week.Now.Created != 1 || week.Now.Runs != 1 || week.Now.Open != 1 {
+		t.Fatalf("báo cáo tuần này: %v %+v", err, week)
+	}
+	last, err := r.Brief(ctx, periodMonth, 1)
+	if err != nil || !strings.HasPrefix(last.Label, "Tháng ") || last.Current || last.Now.Created != 0 || last.Label != mustMonth(time.Now(), -1) {
+		t.Fatalf("báo cáo tháng trước: %v %+v", err, last)
+	}
+	if _, err := r.Brief(ctx, "quarter", 0); err == nil {
+		t.Error("loại kỳ lạ mà vẫn lập được báo cáo")
+	}
+	if _, err := r.Brief(ctx, periodWeek, -1); err == nil {
+		t.Error("kỳ ở tương lai mà vẫn lập được báo cáo")
+	}
+
+	name, data, err := r.File(ctx, periodYear, 0)
+	if err != nil || name != "workbench-bao-cao-nam-"+time.Now().Format("2006")+".xlsx" || !strings.HasPrefix(string(data), "PK") {
+		t.Fatalf("file báo cáo năm: %v %q, %d byte", err, name, len(data))
+	}
+}
+
+// mustMonth trả về nhãn của tháng cách tháng chứa day n tháng.
+func mustMonth(day time.Time, n int) string {
+	p, _ := periodOf(periodMonth, day)
+	return p.shift(n).label()
 }

@@ -3524,10 +3524,98 @@ path.chart-s2 {
   font-variant-numeric: tabular-nums;
 }
 
-/* Chuỗi task tuần tự: phần riêng dưới các mẫu độc lập; các bước đánh số trong thẻ chuỗi và trong hộp thoại soạn chuỗi. */
-.chain-section {
-  margin-top: 28px;
+/* Lưới mẫu task và chuỗi tuần tự: tên bấm được để sửa, chữ dài thì cắt bằng dấu ba chấm (xem đủ khi rê chuột), và một
+   cột nút thao tác ở cuối dòng. */
+table.grid td.grid-name {
+  min-width: 180px;
+  max-width: 300px;
 }
+
+.grid-name button.link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  text-align: left;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+.grid-name button.link:hover:not(:disabled) {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.grid-name .pill {
+  margin-left: 8px;
+}
+
+.grid-problem {
+  display: block;
+  margin-top: 2px;
+  color: var(--error);
+  font-size: 0.82rem;
+  white-space: normal;
+}
+
+table.grid td.grid-clip,
+table.grid td.grid-steps {
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+table.grid td.grid-steps {
+  max-width: 420px;
+}
+
+/* Cột nút thao tác dính ở mép phải: bảng hẹp phải cuộn ngang thì các nút vẫn luôn nằm trong tầm mắt. */
+table.grid th.grid-actions,
+table.grid td.grid-actions {
+  position: sticky;
+  right: 0;
+  background: var(--surface);
+  box-shadow: -1px 0 0 var(--border);
+  text-align: right;
+  white-space: nowrap;
+}
+
+table.grid th.grid-actions {
+  background: var(--sunken);
+}
+
+table.grid tbody tr:hover td.grid-actions {
+  background: color-mix(in srgb, var(--sunken) 55%, var(--surface));
+}
+
+td.grid-actions button {
+  padding: 4px 10px;
+  font-size: 0.85rem;
+}
+
+td.grid-actions button + button,
+td.grid-actions button + span,
+td.grid-actions span + button {
+  margin-left: 6px;
+}
+
+/* Nút Xóa lúc hỏi lại vẫn nằm cùng dòng với các nút khác. */
+td.grid-actions .confirm {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+td.grid-actions .confirm button + button {
+  margin-left: 0;
+}
+
+/* Các bước của một chuỗi, đánh số: trong form Task mới và trong hộp thoại soạn chuỗi. */
 
 .chain-steps {
   margin: 0;
@@ -3578,4 +3666,12 @@ path.chart-s2 {
 .chain-add select {
   flex: 1;
   min-width: 0;
+}
+
+/* Ô chọn giờ nằm ngay trong dòng chữ của một ô tick. */
+.inline-time {
+  display: inline-block;
+  width: auto;
+  padding: 2px 6px;
+  margin: 0 2px;
 }

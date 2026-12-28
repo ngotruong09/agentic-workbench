@@ -29,6 +29,9 @@ var commands = []map[string]string{
 	{"command": "tasks", "description": "Danh sách task còn mở"},
 	{"command": "new", "description": "Tạo task mới: /new tiêu đề, xuống dòng rồi nội dung"},
 	{"command": "mau", "description": "Tạo task từ mẫu hoặc chuỗi đã soạn sẵn"},
+	{"command": "lich", "description": "Xem các lịch định kỳ, cho một lịch chạy ngay"},
+	{"command": "homnay", "description": "Tóm tắt hôm nay"},
+	{"command": "report", "description": "Báo cáo tuần này; /report thang, /report nam"},
 	{"command": "task", "description": "Xem một task: /task 12"},
 	{"command": "run", "description": "Cho agent chạy hoặc chạy tiếp: /run 12"},
 	{"command": "stop", "description": "Dừng agent hoặc rút khỏi hàng chờ: /stop 12"},
@@ -80,12 +83,16 @@ func (s *session) run(ctx context.Context) {
 	go func() {
 		defer wg.Done()
 		sender := &session{b: b, c: s.c, patient: true}
+		tick := time.NewTicker(digestEvery)
+		defer tick.Stop()
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case ev := <-b.events:
 				sender.safely(func() { sender.notify(ctx, ev) })
+			case <-tick.C:
+				sender.safely(func() { sender.digestDue(ctx) })
 			}
 		}
 	}()
