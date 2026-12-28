@@ -3523,3 +3523,59 @@ path.chart-s2 {
 .chart-tip-row strong {
   font-variant-numeric: tabular-nums;
 }
+
+/* Chuỗi task tuần tự: phần riêng dưới các mẫu độc lập; các bước đánh số trong thẻ chuỗi và trong hộp thoại soạn chuỗi. */
+.chain-section {
+  margin-top: 28px;
+}
+
+.chain-steps {
+  margin: 0;
+  padding-left: 1.4em;
+  font-size: 0.93rem;
+}
+
+.chain-steps li + li {
+  margin-top: 2px;
+}
+
+.chain-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 0 10px;
+  padding-left: 1.6em;
+}
+
+.chain-edit li::marker {
+  color: var(--muted);
+}
+
+.chain-edit li > * {
+  vertical-align: middle;
+}
+
+.chain-edit-name {
+  display: inline-block;
+  width: calc(100% - 150px);
+  min-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chain-edit button {
+  margin-left: 4px;
+  padding: 4px 8px;
+}
+
+.chain-add {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.chain-add select {
+  flex: 1;
+  min-width: 0;
+}

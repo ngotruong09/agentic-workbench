@@ -10,6 +10,7 @@ import {
   type Provider,
   type Skill,
   type Task,
+  type TaskChain,
   type TaskInput,
   type TaskTemplate,
   type TemplateFields,
@@ -94,21 +95,29 @@ export function TaskDialog(props: {
 
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [library, setLibrary] = useState<Skill[]>([]);
-  /** Các mẫu để điền sẵn một task mới, và mẫu bạn vừa chọn. */
+  /** Các mẫu độc lập để điền sẵn một task mới, các chuỗi tuần tự để tạo cả dãy task, và thứ bạn vừa chọn. */
   const [templates, setTemplates] = useState<TaskTemplate[]>([]);
-  const [usedTemplate, setUsedTemplate] = useState(0);
+  const [chains, setChains] = useState<TaskChain[]>([]);
+  /** "" không dùng mẫu, "t:<id>" một mẫu độc lập, "c:<id>" một chuỗi tuần tự. */
+  const [used, setUsed] = useState("");
   const pickTemplate = task === null && !tpl && !starting;
   useEffect(() => {
     // Không tải được thì chỉ thiếu các danh sách chọn thêm; phần còn lại của hộp thoại vẫn dùng được.
     api.mcpServers().then(setMcpServers, () => undefined);
     api.skills().then(setLibrary, () => undefined);
-    if (pickTemplate) api.taskTemplates().then(setTemplates, () => undefined);
+    if (pickTemplate) {
+      api.taskTemplates().then(setTemplates, () => undefined);
+      api.taskChains().then(setChains, () => undefined);
+    }
   }, [pickTemplate]);
+  /** Chuỗi đang chọn: hộp thoại không soạn một task nữa mà tạo cả dãy task của chuỗi. */
+  const chain = used.startsWith("c:") ? chains.find((c) => c.id === Number(used.slice(2))) : undefined;
 
-  /** Điền các ô theo mẫu; thời gian, phase và thứ tự bạn đã chọn thì giữ nguyên. */
-  function fillFrom(id: number) {
-    setUsedTemplate(id);
-    const t = templates.find((x) => x.id === id);
+  /** Điền các ô theo mẫu độc lập vừa chọn; thời gian, phase và thứ tự bạn đã chọn thì giữ nguyên. */
+  function fillFrom(value: string) {
+    setUsed(value);
+    action.setError(null);
+    const t = value.startsWith("t:") ? templates.find((x) => x.id === Number(value.slice(2))) : undefined;
     if (!t) return;
     // Agent, cụm hay project của mẫu đã bị xóa thì để trống cho bạn chọn lại.
     const gone = (t.assignee === "agent" && !providers.some((p) => p.id === t.providerId)) || (t.assignee === "crew" && !crews.some((c) => c.id === t.crewId));
@@ -214,9 +223,98 @@ export function TaskDialog(props: {
     }
   }
 
+  async function createChain(run: boolean) {
+    if (!chain) return;
+    const ok = await action.run(() => api.createTasksFromChain(chain.id, run));
+    if (ok) {
+      props.onSaved();
+      props.onClose();
+    }
+  }
+
   const heading = tpl ? (tpl.id === null ? "Mẫu task mới" : "Sửa mẫu task") : task === null ? "Task mới" : starting ? `Ai làm task #${task.id}?` : `Sửa task #${task.id}`;
   const submitLabel = action.busy ? "Đang lưu…" : tpl ? "Lưu mẫu" : task === null ? (runsNow ? "Tạo và chạy ngay" : "Tạo task") : runsNow ? "Lưu và chạy" : "Lưu";
   const options = [planFirst && isAgent, autoAccept, mcpIds.length > 0 && byClaude, skills.length > 0].filter(Boolean).length;
+
+  // Khi tạo task mới, bạn chọn được một trong hai loại mẫu: mẫu độc lập (điền sẵn hộp thoại này) hoặc chuỗi tuần tự.
+  const picker = pickTemplate && (templates.length > 0 || chains.length > 0) && (
+    <label key="picker">
+      Dùng mẫu
+      <select value={used} onChange={(e) => fillFrom(e.target.value)}>
+        <option value="">Không dùng mẫu</option>
+        {templates.length > 0 && (
+          <optgroup label="Mẫu độc lập">
+            {templates.map((t) => (
+              <option key={t.id} value={`t:${t.id}`}>
+                {t.name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+        {chains.length > 0 && (
+          <optgroup label="Chuỗi tuần tự">
+            {chains.map((c) => (
+              <option key={c.id} value={`c:${c.id}`}>
+                {c.name} ({c.steps.length} bước)
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+    </label>
+  );
+
+  if (chain) {
+    const blocked = action.busy || chain.problem !== "";
+    return (
+      <dialog ref={ref} className="dialog" aria-labelledby="task-dialog-heading" onClose={props.onClose}>
+        <form
+          className="dialog-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!blocked) void createChain(false);
+          }}
+        >
+          <h2 id="task-dialog-heading">Task mới</h2>
+          {picker}
+          <p className="muted small">
+            Chuỗi này tạo {chain.steps.length} task ở Cần làm, mỗi bước một task, task sau đặt chạy sau task trước:
+          </p>
+          <ol className="chain-steps">
+            {chain.steps.map((id, i) => {
+              const t = templates.find((x) => x.id === id);
+              return <li key={i}>{t ? (t.title === t.name ? t.title : `${t.name}: ${t.title}`) : <span className="muted">(mẫu đã bị xóa)</span>}</li>;
+            })}
+          </ol>
+          <p className="muted small">
+            {chain.autoAccept
+              ? "Chuỗi đặt chạy liền mạch: các bước của agent trước bước cuối tự nhận kết quả, nên bước sau chạy tiếp mà không chờ bạn duyệt."
+              : "Bước sau chỉ chạy khi bước trước đã Xong, tức là bạn đã nhận kết quả của nó."}{" "}
+            “Tạo và chạy” cho bước đầu chạy ngay, các bước sau nằm hàng chờ. Muốn đổi các bước thì sửa chuỗi ở trang <a href="#/templates">Mẫu task</a>.
+          </p>
+          {chain.problem && <p className="banner banner-warn">Chuỗi chưa dùng được: {chain.problem}</p>}
+          <ErrorText>{action.error}</ErrorText>
+          <div className="actions">
+            <button type="submit" disabled={blocked}>
+              {action.busy ? "Đang tạo…" : `Tạo ${chain.steps.length} task`}
+            </button>
+            <button
+              type="button"
+              className="ghost"
+              disabled={blocked}
+              title="Tạo các task rồi cho chạy luôn: agent sẽ sửa file thật trong project."
+              onClick={() => void createChain(true)}
+            >
+              Tạo và chạy
+            </button>
+            <button type="button" className="ghost" onClick={() => ref.current?.close()}>
+              Thôi
+            </button>
+          </div>
+        </form>
+      </dialog>
+    );
+  }
 
   return (
     <dialog ref={ref} className="dialog" aria-labelledby="task-dialog-heading" onClose={props.onClose}>
@@ -229,19 +327,7 @@ export function TaskDialog(props: {
               : "Agent đã bắt đầu làm task này nên không đổi được nội dung, người nhận và project. Muốn đổi yêu cầu thì viết bình luận trong task."}
           </p>
         )}
-        {pickTemplate && templates.length > 0 && (
-          <label>
-            Dùng mẫu
-            <select value={usedTemplate} onChange={(e) => fillFrom(Number(e.target.value))}>
-              <option value={0}>Không dùng mẫu</option>
-              {templates.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        {picker}
         {tpl && (
           <>
             <p className="muted small">

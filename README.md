@@ -110,7 +110,7 @@ Chi tiết: [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md)
 
 ### Còn nữa
 
-- **Mẫu task**: soạn sẵn những task hay lặp lại, khi cần thì bấm một lần là có task mới. Xem [Mẫu task](docs/su-dung.md#mẫu-task).
+- **Mẫu task**: soạn sẵn những task hay lặp lại, khi cần thì bấm một lần là có task mới; ghép các mẫu thành chuỗi tuần tự để tạo cả dãy task chạy nối nhau. Xem [Mẫu task](docs/su-dung.md#mẫu-task).
 - **Bot Telegram**: báo khi agent chạy xong, hỏi lại hoặc gặp sự cố; duyệt và giao việc ngay trong Telegram. Xem [Telegram](docs/telegram.md).
 - **Cảnh báo agent kẹt**: báo khi một lần chạy im lặng quá lâu hoặc lặp mãi một thao tác.
 - **Log chi tiết**: mỗi ngày một file, tự che API key và token. Xem [Log chi tiết](docs/log-bao-mat.md#log-chi-tiết).

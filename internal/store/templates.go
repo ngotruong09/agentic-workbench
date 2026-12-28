@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -114,6 +115,107 @@ func (s *Store) UpdateTaskTemplate(ctx context.Context, id int64, name string, f
 
 func (s *Store) DeleteTaskTemplate(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM task_templates WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TaskChain là một chuỗi task tuần tự: dãy mẫu task nối đuôi nhau. Tạo task từ chuỗi là tạo mỗi bước một task, task
+// sau chờ task trước xong.
+type TaskChain struct {
+	ID    int64   `json:"id"`
+	Name  string  `json:"name"`
+	Steps []int64 `json:"steps"` // id các mẫu task theo thứ tự chạy; một mẫu có thể lặp lại
+	// AutoAccept: chạy liền mạch. Các bước trước bước cuối tự nhận kết quả khi agent chạy xong, để bước sau chạy tiếp
+	// mà không chờ bạn duyệt.
+	AutoAccept bool      `json:"autoAccept"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+}
+
+const chainSelect = `SELECT id, name, steps, auto_accept, created_at, updated_at FROM task_chains`
+
+func scanChain(row interface{ Scan(...any) error }) (TaskChain, error) {
+	var c TaskChain
+	var steps string
+	var created, updated int64
+	err := row.Scan(&c.ID, &c.Name, &steps, &c.AutoAccept, &created, &updated)
+	if errors.Is(err, sql.ErrNoRows) {
+		return TaskChain{}, ErrNotFound
+	}
+	if json.Unmarshal([]byte(steps), &c.Steps) != nil || c.Steps == nil {
+		c.Steps = []int64{}
+	}
+	c.CreatedAt, c.UpdatedAt = fromMs(created), fromMs(updated)
+	return c, err
+}
+
+func chainSteps(steps []int64) string {
+	if steps == nil {
+		steps = []int64{}
+	}
+	b, _ := json.Marshal(steps)
+	return string(b)
+}
+
+// ListTaskChains trả về các chuỗi theo tên.
+func (s *Store) ListTaskChains(ctx context.Context) ([]TaskChain, error) {
+	rows, err := s.db.QueryContext(ctx, chainSelect+` ORDER BY name COLLATE NOCASE, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []TaskChain{}
+	for rows.Next() {
+		c, err := scanChain(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetTaskChain(ctx context.Context, id int64) (TaskChain, error) {
+	return scanChain(s.db.QueryRowContext(ctx, chainSelect+` WHERE id = ?`, id))
+}
+
+// CreateTaskChain lưu một chuỗi mới. Tên trùng thì trả ErrDuplicate.
+func (s *Store) CreateTaskChain(ctx context.Context, c TaskChain) (TaskChain, error) {
+	now := nowMs()
+	res, err := s.db.ExecContext(ctx,
+		`INSERT INTO task_chains (name, steps, auto_accept, created_at, updated_at) VALUES (?, ?, ?, ?, ?)`,
+		c.Name, chainSteps(c.Steps), c.AutoAccept, now, now)
+	if err != nil {
+		return TaskChain{}, duplicate(err)
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return TaskChain{}, err
+	}
+	return s.GetTaskChain(ctx, id)
+}
+
+// UpdateTaskChain ghi lại tên, các bước và lựa chọn chạy liền mạch của chuỗi.
+func (s *Store) UpdateTaskChain(ctx context.Context, c TaskChain) (TaskChain, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE task_chains SET name = ?, steps = ?, auto_accept = ?, updated_at = ? WHERE id = ?`,
+		c.Name, chainSteps(c.Steps), c.AutoAccept, nowMs(), c.ID)
+	if err != nil {
+		return TaskChain{}, duplicate(err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return TaskChain{}, ErrNotFound
+	}
+	return s.GetTaskChain(ctx, c.ID)
+}
+
+func (s *Store) DeleteTaskChain(ctx context.Context, id int64) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM task_chains WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}

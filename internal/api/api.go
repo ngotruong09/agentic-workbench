@@ -155,6 +155,11 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("PUT /api/task-templates/{id}", s.updateTaskTemplate)
 	route("DELETE /api/task-templates/{id}", s.deleteTaskTemplate)
 	route("POST /api/task-templates/{id}/tasks", s.createTaskFromTemplate)
+	route("GET /api/task-chains", s.listTaskChains)
+	route("POST /api/task-chains", s.createTaskChain)
+	route("PUT /api/task-chains/{id}", s.updateTaskChain)
+	route("DELETE /api/task-chains/{id}", s.deleteTaskChain)
+	route("POST /api/task-chains/{id}/tasks", s.createTasksFromChain)
 
 	route("GET /api/schedules", s.listSchedules)
 	route("POST /api/schedules", s.createSchedule)

@@ -366,6 +366,16 @@ var migrations = []string{
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
 	)`,
+	// task_chains: chuỗi task tuần tự, là một dãy mẫu task nối đuôi nhau. steps là mảng JSON id của các mẫu theo đúng
+	// thứ tự chạy (một mẫu có thể xuất hiện nhiều lần). Mẫu bị xóa thì chuỗi vẫn còn, và báo là cần sửa.
+	`CREATE TABLE task_chains (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL UNIQUE,
+		steps TEXT NOT NULL DEFAULT '[]',
+		auto_accept INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

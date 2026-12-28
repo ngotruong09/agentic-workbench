@@ -136,6 +136,22 @@ export interface TaskTemplate extends TemplateFields {
   updatedAt: string;
 }
 
+/** Chuỗi task tuần tự: một dãy mẫu task nối đuôi nhau. Tạo từ chuỗi là tạo mỗi bước một task, task sau chờ task trước. */
+export interface TaskChain {
+  id: number;
+  name: string;
+  /** Id các mẫu task theo thứ tự chạy; một mẫu có thể lặp lại. */
+  steps: number[];
+  /** Chạy liền mạch: các bước trước bước cuối tự nhận kết quả, không chờ bạn duyệt. */
+  autoAccept: boolean;
+  /** Lý do chuỗi chưa dùng được (một bước trỏ tới mẫu đã xóa hoặc mẫu đang hỏng); rỗng là dùng được. */
+  problem: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept">;
+
 export interface Comment {
   id: number;
   author: "user" | "agent";
@@ -765,6 +781,12 @@ export const api = {
   deleteTaskTemplate: (id: number) => request<unknown>("DELETE", `/api/task-templates/${id}`),
   /** Tạo một task mới giống hệt mẫu, ở Cần làm. */
   createTaskFromTemplate: (id: number) => request<Task>("POST", `/api/task-templates/${id}/tasks`, {}),
+  taskChains: () => get<{ chains: TaskChain[] }>("/api/task-chains").then((d) => d.chains),
+  createTaskChain: (input: ChainInput) => request<TaskChain>("POST", "/api/task-chains", input),
+  updateTaskChain: (id: number, input: ChainInput) => request<TaskChain>("PUT", `/api/task-chains/${id}`, input),
+  deleteTaskChain: (id: number) => request<unknown>("DELETE", `/api/task-chains/${id}`),
+  /** Tạo mỗi bước của chuỗi một task ở Cần làm; run là cho chạy luôn (bước sau tự chạy khi bước trước xong). */
+  createTasksFromChain: (id: number, run: boolean) => request<{ tasks: Task[] }>("POST", `/api/task-chains/${id}/tasks`, { run }).then((d) => d.tasks),
   schedules: () => get<{ schedules: Schedule[] }>("/api/schedules").then((d) => d.schedules),
   createSchedule: (input: ScheduleInput) => request<Schedule>("POST", "/api/schedules", input),
   updateSchedule: (id: number, input: ScheduleInput) => request<Schedule>("PUT", `/api/schedules/${id}`, input),

@@ -82,6 +82,16 @@ Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu
 - Sửa hay xóa mẫu không đụng tới các task đã tạo từ nó. Tên mẫu không được trùng nhau; để trống thì mẫu lấy tên theo tiêu đề.
 - Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa** và không tạo được task cho tới khi bạn bấm **Sửa** để chọn lại.
 
+**Chuỗi tuần tự.** Việc gồm nhiều bước nối nhau (ví dụ viết code, rồi review, rồi tự kiểm tra) thì ghép các mẫu thành một chuỗi, ở phần **Chuỗi tuần tự** của trang Mẫu task.
+
+- **Soạn chuỗi.** Bấm **Chuỗi mới**, đặt tên, rồi thêm từng bước: mỗi bước là một mẫu độc lập đã có, xếp lên xuống được. Một chuỗi có từ 2 tới 20 bước; một mẫu dùng được trong nhiều chuỗi và lặp lại trong một chuỗi.
+- **Tạo chuỗi.** Mỗi bước thành một task ở `Cần làm`, task sau đặt chạy sau task trước. Không task nào tự chạy.
+- **Tạo và chạy.** Như trên, rồi cho chạy luôn: bước đầu chạy ngay, các bước sau nằm hàng chờ và tự chạy khi bước trước đã `Xong`. Bước bạn tự làm thì chuỗi chờ bạn đánh dấu xong.
+- **Chạy liền mạch.** Mặc định bước sau chỉ chạy khi bạn đã nhận kết quả của bước trước, tức là chuỗi dừng ở từng bước chờ bạn duyệt. Tick **Chạy liền mạch** trên chuỗi thì các bước của agent trước bước cuối tự nhận kết quả và chuỗi chạy một mạch; bước cuối vẫn theo cài đặt của mẫu.
+- **Bước sau thấy gì.** Các bước làm chung thư mục project nên bước sau thấy file bước trước đã sửa, nhưng không thấy cuộc trò chuyện của bước trước. Cần gì thì viết rõ trong nội dung của mẫu.
+- **Trong form Task mới.** Ô **Dùng mẫu** chia hai nhóm: *Mẫu độc lập* điền sẵn form; *Chuỗi tuần tự* đổi form thành danh sách các bước sẽ tạo, kèm nút **Tạo N task** và **Tạo và chạy**.
+- Một bước trỏ tới mẫu đã bị xóa hoặc đang hỏng thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
+
 Việc lặp lại theo giờ cố định thì dùng [lịch định kỳ](#điều-khiển-việc-chạy) thay cho mẫu: lịch tự tạo task và cho chạy khi tới giờ.
 
 ## Chat với agent

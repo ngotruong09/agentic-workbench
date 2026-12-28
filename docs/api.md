@@ -73,6 +73,9 @@ Các trường của `POST /tasks`:
 | GET, POST | `/task-templates` | Mẫu task. GET trả `{"templates"}` theo tên; mỗi mẫu có `problem`, khác rỗng khi project, provider hoặc cụm của mẫu đã bị xóa. POST `{"name", "title", "prompt", "assignee", "priority", "projectId", "providerId", "crewId", "model", "autoAccept", "planFirst", "mcpIds", "skills", "skillsRequired"}`, kiểm tra như một task mới; `name` bỏ trống thì lấy theo `title`, trùng tên trả 409 |
 | PUT, DELETE | `/task-templates/{id}` | PUT nhận các trường như POST, trường không gửi thì giữ nguyên |
 | POST | `/task-templates/{id}/tasks` | Tạo một task mới giống hệt mẫu ở `todo`, không tự chạy; trả task như POST `/tasks`. 400 nếu mẫu đang có `problem` |
+| GET, POST | `/task-chains` | Chuỗi task tuần tự. GET trả `{"chains"}` theo tên; mỗi chuỗi có `problem`, khác rỗng khi một bước trỏ tới mẫu đã xóa hoặc mẫu đang hỏng. POST `{"name", "steps", "autoAccept"}`: `steps` là id các mẫu task theo thứ tự chạy (2 tới 20, lặp lại được); `autoAccept` là chạy liền mạch (các bước của agent trước bước cuối tự nhận kết quả). Trùng tên trả 409 |
+| PUT, DELETE | `/task-chains/{id}` | PUT nhận các trường như POST, trường không gửi thì giữ nguyên |
+| POST | `/task-chains/{id}/tasks` | Tạo mỗi bước một task ở `todo`, task sau phụ thuộc task trước; trả `{"tasks"}` theo thứ tự. `{"run": true}` đưa các task của agent và cụm vào hàng chờ luôn. 400 và không tạo task nào nếu chuỗi đang có `problem` |
 | GET, POST | `/schedules` | POST `{"name", "cron", "prompt", "projectId", "providerId", "model", "crewId", "skills", "skillsRequired", "enabled"}`. Có `crewId` thì lịch giao cho cụm đó, bỏ qua `providerId` và `model`. `skills`: tên các skill trong thư viện |
 | PUT, DELETE | `/schedules/{id}` | |
 | POST | `/schedules/{id}/run` | Chạy ngay một lần |
