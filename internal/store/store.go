@@ -387,6 +387,23 @@ var migrations = []string{
 	ALTER TABLE tasks ADD COLUMN mcp_tools TEXT NOT NULL DEFAULT '';
 	ALTER TABLE task_templates ADD COLUMN mcp_tools TEXT NOT NULL DEFAULT '';
 	ALTER TABLE chats ADD COLUMN mcp_tools TEXT NOT NULL DEFAULT ''`,
+	// backlog_items: các ý tưởng, user story bạn ghi lại để sau này phân tích thành task; done_at khác 0 là đã đánh
+	// dấu xong. Project bị xóa thì mục còn lại, chỉ không gắn project nào nữa.
+	// backlog_tasks: task nào được tạo từ mục nào (nhiều - nhiều). Xóa mục hoặc xóa task thì mối liên hệ mất theo.
+	`CREATE TABLE backlog_items (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		content TEXT NOT NULL,
+		project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+		done_at INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE backlog_tasks (
+		item_id INTEGER NOT NULL REFERENCES backlog_items(id) ON DELETE CASCADE,
+		task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+		PRIMARY KEY (item_id, task_id)
+	);
+	CREATE INDEX backlog_tasks_task ON backlog_tasks(task_id)`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

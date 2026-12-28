@@ -19,6 +19,7 @@ const helpText = `Workbench báo ở đây khi một task cần bạn, và nhậ
 /tasks — danh sách task còn mở
 /task 12 — xem task 12 kèm các nút thao tác
 /new tiêu đề — tạo task mới (xuống dòng để viết thêm nội dung)
+/note nội dung — ghi một ý tưởng vào backlog (chưa phải task)
 /mau — tạo task từ mẫu hoặc chuỗi đã soạn sẵn
 /lich — xem các lịch định kỳ, cho một lịch chạy ngay
 /homnay — tóm tắt hôm nay: việc xong, việc chờ bạn, mức dùng
@@ -37,9 +38,9 @@ Muốn trả lời agent hoặc yêu cầu sửa: reply thẳng vào tin nhắn 
 // newTaskPrompt mở đầu tin nhắn hỏi nội dung task mới; reply vào tin đó là tạo task.
 const newTaskPrompt = "Task mới."
 
-// pendingInput là việc bot đang chờ bạn gõ tiếp: nội dung của một bình luận hoặc của một task mới.
+// pendingInput là việc bot đang chờ bạn gõ tiếp: nội dung của một bình luận, của một task mới, hoặc của một ghi chú.
 type pendingInput struct {
-	kind    string // "comment" hoặc "new"
+	kind    string // "comment", "new" hoặc "note"
 	taskID  int64
 	expires time.Time
 }
@@ -168,6 +169,14 @@ func (s *session) onCommand(ctx context.Context, text string) {
 			return
 		}
 		s.startDraft(ctx, rest)
+	case "note", "ghichu":
+		if rest == "" {
+			s.b.setPending(&pendingInput{kind: "note", expires: time.Now().Add(staleAfter)})
+			s.ask(ctx, notePrompt+" Gửi nội dung ý tưởng hoặc việc cần nhớ; workbench ghi vào backlog, chưa tạo task.", "Nội dung ghi chú")
+			return
+		}
+		s.b.setPending(nil)
+		s.addNote(ctx, rest)
 	case "mau", "templates":
 		s.openMenu(ctx, false)
 	case "lich", "schedules":
@@ -177,10 +186,13 @@ func (s *session) onCommand(ctx context.Context, text string) {
 	case "report", "baocao":
 		s.sendReport(ctx, rest)
 	case "cancel":
-		s.b.setPending(nil)
-		if s.b.takeDraft() != nil {
+		waiting := s.b.takePending() != nil
+		switch {
+		case s.b.takeDraft() != nil:
 			s.say(ctx, "Đã hủy việc tạo task đang dở.")
-		} else {
+		case waiting:
+			s.say(ctx, "Đã hủy việc đang nhập dở.")
+		default:
 			s.say(ctx, "Không có gì đang dở.")
 		}
 	default:
@@ -200,6 +212,11 @@ func (s *session) onText(ctx context.Context, m *tgMessage, text string) {
 			s.startDraft(ctx, text)
 			return
 		}
+		if strings.HasPrefix(src, notePrompt) {
+			s.b.setPending(nil)
+			s.addNote(ctx, text)
+			return
+		}
 		if id, ok := taskRef(src); ok {
 			s.b.setPending(nil)
 			s.comment(ctx, id, text)
@@ -207,14 +224,17 @@ func (s *session) onText(ctx context.Context, m *tgMessage, text string) {
 		}
 	}
 	if p := s.b.takePending(); p != nil {
-		if p.kind == "new" {
+		switch p.kind {
+		case "new":
 			s.startDraft(ctx, text)
-		} else {
+		case "note":
+			s.addNote(ctx, text)
+		default:
 			s.comment(ctx, p.taskID, text)
 		}
 		return
 	}
-	s.say(ctx, "Chưa rõ tin này dành cho task nào. Reply vào tin nhắn của task để trả lời agent, gửi /new để tạo task mới, hoặc /help để xem các lệnh.")
+	s.say(ctx, "Chưa rõ tin này dành cho task nào. Reply vào tin nhắn của task để trả lời agent, gửi /new để tạo task mới, /note để ghi vào backlog, hoặc /help để xem các lệnh.")
 }
 
 // comment ghi bình luận của bạn vào task; task đang chờ bạn (hoặc lỗi, bị hủy) thì cho agent chạy tiếp luôn.
@@ -278,6 +298,8 @@ func (s *session) onCallback(ctx context.Context, cb *tgCallback) {
 		res = s.menuAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
 	case len(parts) >= 4 && parts[0] == "r":
 		res = s.reportAction(ctx, cb.Message.MessageID, parts[1:])
+	case len(parts) >= 4 && parts[0] == "b":
+		res = s.noteAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
 	}
 	s.answer(ctx, cb.ID, res.toast)
 	if res.strip {

@@ -103,8 +103,21 @@ func (im *importer) item(ctx context.Context, line int, item map[string]json.Raw
 		cols[c] = c
 		cells[c] = xlsx.Value{Text: rawText(item[key])}
 	}
-	return im.row(ctx, xlsx.Row{Line: line, Cells: cells}, cols)
+	row, err := im.row(ctx, xlsx.Row{Line: line, Cells: cells}, cols)
+	if err != nil {
+		return row, err
+	}
+	// Agent có khi viết [3, 5], "3, 5" hoặc "#3": lấy mọi số trong đó.
+	for _, digits := range backlogNumber.FindAllString(rawText(item["backlog"]), -1) {
+		if id, perr := strconv.ParseInt(digits, 10, 64); perr == nil && id > 0 && !slices.Contains(row.Backlog, id) {
+			row.Backlog = append(row.Backlog, id)
+		}
+	}
+	slices.Sort(row.Backlog)
+	return row, nil
 }
+
+var backlogNumber = regexp.MustCompile(`\d+`)
 
 // parseProposal tìm khối danh sách task trong lời của agent. text là lời đó đã bỏ khối; p là nil nếu không có khối nào.
 func (s *server) parseProposal(ctx context.Context, content string) (text string, p *chatProposal, err error) {
@@ -137,6 +150,14 @@ func (s *server) parseProposal(ctx context.Context, content string) (text string
 		row, err := im.item(ctx, i+1, item)
 		if err != nil {
 			return text, nil, err
+		}
+		// Mục backlog không còn (đã xóa, hoặc agent ghi nhầm số) thì bỏ khỏi dòng, không chặn việc tạo task.
+		if len(row.Backlog) > 0 {
+			missing, err := s.store.MissingBacklog(ctx, row.Backlog)
+			if err != nil {
+				return text, nil, err
+			}
+			row.Backlog = slices.DeleteFunc(row.Backlog, func(id int64) bool { return slices.Contains(missing, id) })
 		}
 		if len(row.Errors) > 0 {
 			p.Invalid++
@@ -554,7 +575,7 @@ func (s *server) finalizePrompt(ctx context.Context) (string, error) {
 	sb.WriteString("Hãy chốt danh sách task từ những gì chúng ta đã thống nhất trong cuộc trò chuyện này.\n")
 	sb.WriteString("Viết vài dòng tóm tắt, rồi đưa danh sách trong đúng MỘT khối mã có nhãn workbench-tasks, nội dung là một mảng JSON theo mẫu:\n\n")
 	sb.WriteString("```workbench-tasks\n")
-	sb.WriteString(`[{"title": "", "prompt": "", "assignee": "", "project": "", "priority": "Thường", "startAt": "", "dueDate": "", "skills": []}]` + "\n")
+	sb.WriteString(`[{"title": "", "prompt": "", "assignee": "", "project": "", "priority": "Thường", "startAt": "", "dueDate": "", "skills": [], "backlog": []}]` + "\n")
 	sb.WriteString("```\n\nQuy tắc cho từng trường:\n")
 	sb.WriteString("- title: bắt buộc, ngắn gọn, tối đa 200 ký tự.\n")
 	sb.WriteString("- prompt: lời giao việc đầy đủ, tự đứng được một mình. Người hoặc agent nhận task KHÔNG đọc được cuộc trò chuyện này và không thấy file đính kèm, nên hãy ghi đủ bối cảnh, yêu cầu cụ thể và tiêu chí hoàn thành.\n")
@@ -564,6 +585,7 @@ func (s *server) finalizePrompt(ctx context.Context) (string, error) {
 	fmt.Fprintf(&sb, "- startAt: \"\" hoặc ngày giờ dạng \"dd/MM/yyyy HH:mm\", phải ở tương lai (bây giờ là %s). Chỉ điền khi người dùng muốn hẹn giờ: tới giờ đó task giao cho agent sẽ tự chạy.\n", im.now.Format("02/01/2006 15:04"))
 	sb.WriteString("- dueDate: \"\" hoặc \"dd/MM/yyyy\", có thể kèm \" HH:mm\".\n")
 	fmt.Fprintf(&sb, "- skills: mảng tên skill, chỉ dùng cho task giao cho cụm agent hoặc provider. Các skill đang có: %s.\n", list(skills))
+	sb.WriteString("- backlog: mảng số của các mục backlog mà task này được tạo ra từ đó (số lấy từ tool list_backlog). Một mục có thể nằm ở nhiều task và một task có thể gom nhiều mục. Task không đến từ backlog thì để [].\n")
 	sb.WriteString("\nBạn không tự tạo task: workbench sẽ hiện danh sách này cho người dùng xem lại rồi mới tạo. Khi người dùng muốn sửa, hãy đưa lại toàn bộ danh sách trong một khối workbench-tasks mới.")
 	return sb.String(), nil
 }
@@ -787,6 +809,9 @@ func (s *server) createChatTasks(r *http.Request) (any, error) {
 	out := chatCreated{MessageID: msg.ID}
 	refs := make([]string, len(ids))
 	for i, taskID := range ids {
+		if err := s.store.LinkBacklog(ctx, taskID, picked[i].Backlog); err != nil {
+			return nil, err
+		}
 		out.Tasks = append(out.Tasks, chatCreatedTask{Line: picked[i].Line, ID: taskID, Title: picked[i].fields.Title})
 		refs[i] = "#" + strconv.FormatInt(taskID, 10)
 	}

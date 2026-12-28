@@ -34,7 +34,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET | `/tasks/export` | File `.xlsx` gồm mọi task khớp bộ lọc; nhận các tham số lọc và sắp xếp của `/tasks/search`, bỏ qua `page` và `pageSize` |
 | GET | `/tasks/import-template` | File `.xlsx` mẫu để điền task: sheet `Task` chỉ có dòng tên cột, sheet `Hướng dẫn` giải thích từng cột |
 | POST | `/tasks/import` | Nhập task từ file `.xlsx`. Body: `{"name": "<tên file>", "data": "<nội dung file dạng base64>", "dryRun": true}`. `dryRun` là chỉ kiểm tra: trả về từng dòng kèm lỗi (`rows`, `valid`, `invalid`, `ignoredColumns`) mà chưa tạo gì. Không có `dryRun` thì tạo mọi task ở Cần làm và trả thêm `created`, `firstId`, `lastId`; còn dòng lỗi thì trả 400 và không tạo task nào |
-| GET | `/tasks/{id}` | Task, bình luận và các lần chạy. Task đang chạy có thêm `progress`: bước, việc đang làm, lúc có động tĩnh cuối, `stalled`, `looping` |
+| GET | `/tasks/{id}` | Task, bình luận và các lần chạy. Task đang chạy có thêm `progress`: bước, việc đang làm, lúc có động tĩnh cuối, `stalled`, `looping`. `backlog` là các mục backlog mà task được tạo ra từ đó: `[{"id", "content", "done"}]` |
 | PATCH | `/tasks/{id}` | Sửa các trường như POST; trường không gửi thì giữ nguyên. `"status"` chỉ cho task không giao cho agent; `"run": true` để giao luôn cho agent |
 | DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |
 | POST | `/tasks/delete` | Xóa nhiều task một lần: `{"ids": [..]}`, tối đa 500. Trả `{"deleted": [id], "failed": [{"id", "title", "reason"}]}`; task không xóa được thì để nguyên |
@@ -61,7 +61,19 @@ Các trường của `POST /tasks`:
 | `mcpIds`, `skills`, `skillsRequired` | Id MCP server; tên skill; bắt buộc dùng skill |
 | `mcpTools` | Tool được chọn của từng server trong `mcpIds`: `{"<id server>": ["tên tool", …]}`. Server không có ở đây thì agent dùng mọi tool của nó; server có danh sách rỗng thì bị bỏ khỏi `mcpIds`. Gửi `{}` để mọi server trở về dùng mọi tool |
 | `status` | Phase ban đầu: `todo`, `doing`, `review`, `done`. Task của agent chỉ nhận `todo`, hoặc `doing` để chạy ngay |
+| `backlogIds` | Chỉ khi tạo: id các mục backlog mà task này sinh ra từ đó. Mục không tồn tại thì trả 400 và không tạo task. Mục vẫn nằm trong backlog |
 | `run` | `true`: đưa vào hàng chờ ngay |
+
+**Backlog**
+
+| Method | Path | Ghi chú |
+|---|---|---|
+| GET | `/backlog` | Trả `{"items"}`, mục mới ghi đứng trước; thêm `?done=1` để lấy cả mục đã đánh dấu xong. Mỗi mục: `{"id", "content", "projectId", "projectName", "done", "doneAt", "tasks": [{"id", "title", "status"}], "createdAt", "updatedAt"}`; `tasks` là các task đã tạo từ mục |
+| POST | `/backlog` | `{"content", "projectId"}`. `content` là chữ tự do, tối đa 20.000 ký tự; `projectId` 0 hoặc không gửi là không gắn project |
+| PATCH | `/backlog/{id}` | `{"content", "projectId", "done"}`; trường không gửi thì giữ nguyên. `projectId` 0 hoặc `null` là bỏ project; `done` đánh dấu xong hoặc mở lại |
+| DELETE | `/backlog/{id}` | Xóa mục. Task đã tạo từ mục vẫn còn, chỉ mất mối liên hệ |
+
+Mục backlog không phải task: không có người nhận, không chạy, không nằm trong `/tasks`, Gantt hay báo cáo. Tạo task từ mục bằng POST `/tasks` kèm `backlogIds`.
 
 **Cụm agent, lịch, skill, MCP server, Telegram**
 
@@ -100,7 +112,7 @@ Các trường của `POST /tasks`:
 | POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |
 | POST | `/chats/{id}/compact` | Nhờ agent tóm gọn ngữ cảnh của phiên; chạy ở nền như một lượt trả lời và trả về phiên. 409 nếu agent đang trả lời, phiên chưa có gì để tóm gọn, hoặc đã chạm trần token ngày |
-| POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào |
+| POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào. Task nào agent ghi kèm mục backlog (`backlog` trong danh sách) thì được nối với các mục đó; số không phải mục nào thì bị bỏ qua |
 | GET | `/chats/{id}/files/{name}` | Một file đính kèm của phiên |
 
 **Ngoài `/api`**

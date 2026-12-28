@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   api,
   type Assignee,
+  type BacklogItem,
   type Crew,
   type ManualStatus,
   type McpServer,
@@ -48,6 +49,18 @@ export function templateFields(task: Task): TemplateFields {
   };
 }
 
+/** Dòng đầu của mục backlog đầu tiên, làm tiêu đề gợi ý cho task tạo từ backlog. */
+function backlogTitle(items: BacklogItem[]) {
+  const line = (items[0]?.content ?? "").split("\n")[0].trim();
+  return line.length > 120 ? `${line.slice(0, 117).trimEnd()}…` : line;
+}
+
+/** Project chung của các mục backlog: mọi mục có gắn project đều gắn cùng một project thì lấy nó, không thì để trống. */
+function backlogProject(items: BacklogItem[], projects: Project[]) {
+  const ids = [...new Set(items.map((i) => i.projectId).filter((id): id is number => id !== null))];
+  return ids.length === 1 && projects.some((p) => p.id === ids[0]) ? ids[0] : 0;
+}
+
 /** Người nhận gộp cả lựa chọn provider và cụm: "" chưa gán, "me" bạn tự làm, "agent:<id provider>", "crew:<id cụm>". */
 function whoOf(f: Pick<TemplateFields, "assignee" | "providerId" | "crewId">) {
   return f.assignee === "agent" ? `agent:${f.providerId}` : f.assignee === "crew" ? `crew:${f.crewId}` : f.assignee;
@@ -68,11 +81,17 @@ export function TaskDialog(props: {
   openTasks?: Task[];
   /** Mở từ thao tác kéo thẻ vào cột "Đang làm": phải chọn người nhận; là bạn thì task sang đang làm, là agent thì chạy. */
   starting?: boolean;
+  /**
+   * Tạo task từ các mục backlog (chỉ dùng khi task = null): nội dung các mục điền sẵn vào ô nội dung, task tạo ra được
+   * ghi là sinh từ các mục này. phase là cột bạn thả mục vào.
+   */
+  backlog?: { items: BacklogItem[]; phase: ManualStatus };
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { task, projects, providers, crews, starting } = props;
   const tpl = task === null ? props.template : undefined;
+  const from = task === null && !tpl ? props.backlog : undefined;
   /** Giá trị điền sẵn của các ô mà task và mẫu cùng có. */
   const seed = task ? templateFields(task) : tpl?.fields;
   const ref = useRef<HTMLDialogElement>(null);
@@ -81,13 +100,13 @@ export function TaskDialog(props: {
   const action = useAction();
 
   const [name, setName] = useState(tpl?.name ?? "");
-  const [title, setTitle] = useState(seed?.title ?? "");
-  const [prompt, setPrompt] = useState(seed?.prompt ?? "");
+  const [title, setTitle] = useState(seed?.title ?? (from ? backlogTitle(from.items) : ""));
+  const [prompt, setPrompt] = useState(seed?.prompt ?? from?.items.map((i) => i.content).join("\n\n") ?? "");
   const [who, setWho] = useState(seed ? whoOf(seed) : "");
-  const [projectId, setProjectId] = useState(seed?.projectId ?? 0);
+  const [projectId, setProjectId] = useState(seed?.projectId ?? (from ? backlogProject(from.items, projects) : 0));
   const [model, setModel] = useState(seed?.model ?? "");
   const [priority, setPriority] = useState<Priority>(seed?.priority ?? "normal");
-  const [phase, setPhase] = useState<ManualStatus>("todo");
+  const [phase, setPhase] = useState<ManualStatus>(from?.phase ?? "todo");
   const [startAt, setStartAt] = useState(task?.startAt ? localStamp(new Date(task.startAt)) : "");
   const [dueDay, setDueDay] = useState(task?.dueDate.split("T")[0] ?? "");
   const [dueClock, setDueClock] = useState(task?.dueDate.split("T")[1] ?? "");
@@ -109,7 +128,8 @@ export function TaskDialog(props: {
   const [used, setUsed] = useState("");
   /** Project, người nhận, ưu tiên chọn chung cho chuỗi đang chọn; mở ra theo lựa chọn đã lưu trong chuỗi. */
   const [wide, setWide] = useState<TaskChoice>(NO_CHOICE);
-  const pickTemplate = task === null && !tpl && !starting;
+  // Task tạo từ backlog lấy nội dung của các mục backlog nên không điền theo mẫu.
+  const pickTemplate = task === null && !tpl && !starting && !from;
   useEffect(() => {
     // Không tải được thì chỉ thiếu các danh sách chọn thêm; phần còn lại của hộp thoại vẫn dùng được.
     api.mcpServers().then(setMcpServers, () => undefined);
@@ -218,7 +238,7 @@ export function TaskDialog(props: {
         if (tpl.id === null) await api.createTaskTemplate(saved);
         else await api.updateTaskTemplate(tpl.id, saved);
       } else if (task === null) {
-        await api.createTask({ ...input, dependsOn, status: phase });
+        await api.createTask({ ...input, dependsOn, status: phase, ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}) });
       } else {
         await api.updateTask(task.id, {
           ...input,
@@ -244,7 +264,7 @@ export function TaskDialog(props: {
     }
   }
 
-  const heading = tpl ? (tpl.id === null ? "Mẫu task mới" : "Sửa mẫu task") : task === null ? "Task mới" : starting ? `Ai làm task #${task.id}?` : `Sửa task #${task.id}`;
+  const heading = tpl ? (tpl.id === null ? "Mẫu task mới" : "Sửa mẫu task") : task === null ? (from ? "Task mới từ backlog" : "Task mới") : starting ? `Ai làm task #${task.id}?` : `Sửa task #${task.id}`;
   const submitLabel = action.busy ? "Đang lưu…" : tpl ? "Lưu mẫu" : task === null ? (runsNow ? "Tạo và chạy ngay" : "Tạo task") : runsNow ? "Lưu và chạy" : "Lưu";
   const options = [planFirst && isAgent, autoAccept, mcpIds.length > 0 && byClaude, skills.length > 0].filter(Boolean).length;
 
@@ -333,6 +353,12 @@ export function TaskDialog(props: {
           </p>
         )}
         {picker}
+        {from && (
+          <p className="muted small">
+            Tạo từ {from.items.length === 1 ? `mục ${from.items[0].id}` : `${from.items.length} mục (${from.items.map((i) => i.id).join(", ")})`} trong backlog. Nội dung đã
+            điền sẵn bên dưới, bạn sửa lại cho thành lời giao việc. Tạo xong, mục vẫn nằm trong backlog cho tới khi bạn bấm “Đã xong”.
+          </p>
+        )}
         {tpl && (
           <>
             <p className="muted small">

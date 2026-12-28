@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type BulkDeleteResult, type ManualStatus, type Task, type TaskStatus } from "../api";
+import { api, type BacklogItem, type BulkDeleteResult, type ManualStatus, type Task, type TaskStatus } from "../api";
+import { BacklogColumn } from "../Backlog";
 import { BulkDeleteBar, BulkDeleteReport, fold, useSelection } from "../BulkDelete";
 import { TaskDialog } from "../TaskDialog";
 import {
@@ -109,9 +110,12 @@ export default function TasksPage() {
   const crews = usePoll(api.crews, 30000);
 
   const [filter, setFilter] = useStored("workbench.taskFilter", NO_FILTER);
-  const [dialog, setDialog] = useState<{ task: Task | null; starting?: boolean } | null>(null);
+  const backlog = usePoll(api.backlog, 5000);
+  const [dialog, setDialog] = useState<{ task: Task | null; starting?: boolean; backlog?: { items: BacklogItem[]; phase: ManualStatus } } | null>(null);
   const [dragging, setDragging] = useState<Task | null>(null);
-  const [over, setOver] = useState<ColumnKey | null>(null);
+  /** Các mục backlog đang được kéo sang một cột task. */
+  const [draggingItems, setDraggingItems] = useState<BacklogItem[] | null>(null);
+  const [over, setOver] = useState<ColumnKey | "backlog" | null>(null);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [doneShown, setDoneShown] = useState(DONE_PAGE);
@@ -151,8 +155,21 @@ export default function TasksPage() {
 
   async function drop(column: ColumnKey) {
     const task = dragging;
+    const items = draggingItems;
     setDragging(null);
+    setDraggingItems(null);
     setOver(null);
+    if (items) {
+      // Mục backlog không tự thành task: thả vào Cần làm hoặc Đang làm là mở hộp thoại task điền sẵn nội dung.
+      setError("");
+      if (column === "todo" || column === "doing") {
+        setNotice("");
+        setDialog({ task: null, backlog: { items, phase: column } });
+      } else {
+        setNotice("Mục backlog chỉ kéo được sang “Cần làm” hoặc “Đang làm” để tạo task. “Chờ duyệt” và “Xong” là kết quả của việc làm task.");
+      }
+      return;
+    }
     if (!task) return;
     const action = dropAction(task, column);
     setError("");
@@ -259,11 +276,30 @@ export default function TasksPage() {
           (tasks.data === null && !tasks.error
             ? "Đang tải…"
             : all.length === 0
-              ? "Chưa có task nào. Bấm “Task mới” để thêm việc vào danh mục."
-              : "Task ở cột “Cần làm” chưa chạy. Kéo task của agent sang “Đang làm” là cho agent chạy; task có giờ bắt đầu thì tự chuyển khi tới giờ. Bấm vào thẻ để xem chi tiết.")}
+              ? "Chưa có task nào. Bấm “Task mới” để thêm việc vào danh mục, hoặc ghi ý tưởng vào cột Backlog trước."
+              : "Backlog là nơi ghi ý tưởng chưa thành task. Task ở cột “Cần làm” chưa chạy. Kéo task của agent sang “Đang làm” là cho agent chạy; task có giờ bắt đầu thì tự chuyển khi tới giờ. Bấm vào thẻ để xem chi tiết.")}
       </p>
 
       <div className="board">
+        <BacklogColumn
+          items={backlog.data}
+          error={backlog.error}
+          projects={projects.data ?? []}
+          projectFilter={filter.project}
+          q={filter.q}
+          over={over === "backlog"}
+          onOver={(on) => setOver(on ? "backlog" : null)}
+          taskDragging={dragging !== null}
+          onTaskDropped={() => {
+            const task = dragging;
+            setDragging(null);
+            setOver(null);
+            if (task) setNotice(`#${task.id}: task không kéo về Backlog được. Backlog chỉ chứa ý tưởng chưa thành task; muốn bỏ task thì mở task ra.`);
+          }}
+          onDrag={setDraggingItems}
+          onMakeTask={(items) => setDialog({ task: null, backlog: { items, phase: "todo" } })}
+          onChanged={() => void backlog.reload()}
+        />
         {COLUMNS.map((col) => {
           const inColumn = cards(col.key);
           const query = columnSearch[col.key] ?? "";
@@ -276,7 +312,7 @@ export default function TasksPage() {
               className={`col col-${col.key}${over === col.key ? " col-over" : ""}`}
               aria-labelledby={`col-${col.key}`}
               onDragOver={(e) => {
-                if (!dragging) return;
+                if (!dragging && !draggingItems) return;
                 e.preventDefault();
                 setOver(col.key);
               }}
@@ -361,12 +397,16 @@ export default function TasksPage() {
           key={dialog.task?.id ?? "new"}
           task={dialog.task}
           starting={dialog.starting}
+          backlog={dialog.backlog}
           projects={projects.data ?? []}
           providers={providers.data ?? []}
           crews={crews.data?.crews ?? []}
           openTasks={all.filter((t) => OPEN.has(t.status))}
           onClose={() => setDialog(null)}
-          onSaved={() => void tasks.reload()}
+          onSaved={() => {
+            void tasks.reload();
+            void backlog.reload();
+          }}
         />
       )}
     </div>

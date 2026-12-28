@@ -1267,3 +1267,71 @@ func TestDailyDigest(t *testing.T) {
 		t.Errorf("ngày đã gửi tóm tắt: %q", cfg.DigestDay)
 	}
 }
+
+// /note ghi một mục vào backlog, không tạo task; nút dưới tin xác nhận gắn project hoặc xóa mục.
+func TestNoteGoesToBacklog(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	backlog := func() []store.BacklogItem {
+		t.Helper()
+		items, err := e.st.ListBacklog(e.ctx, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+
+	e.tg.text(me, "/note Cho khách tự đổi mật khẩu\nqua email")
+	saved := e.tg.expect("Đã ghi vào backlog (mục 1)")
+	if !strings.Contains(saved.Text, "Cho khách tự đổi mật khẩu\nqua email") || !strings.Contains(saved.Text, "Chưa gắn project") {
+		t.Errorf("tin xác nhận: %q", saved.Text)
+	}
+	if items := backlog(); len(items) != 1 || items[0].Content != "Cho khách tự đổi mật khẩu\nqua email" || items[0].ProjectID != nil {
+		t.Fatalf("mục vừa ghi: %+v", items)
+	}
+
+	// Gắn project bằng nút, rồi bỏ.
+	e.tg.click(me, saved, saved.button(t, "demo"))
+	picked := e.tg.expect("Project: demo")
+	if items := backlog(); items[0].ProjectID == nil || *items[0].ProjectID != e.project.ID {
+		t.Fatalf("sau khi bấm project: %+v", items[0])
+	}
+	picked.button(t, "✓ demo")
+	e.tg.click(me, picked, picked.button(t, "Bỏ project"))
+	e.tg.expect("Chưa gắn project")
+	if items := backlog(); items[0].ProjectID != nil {
+		t.Fatalf("sau khi bỏ project: %+v", items[0])
+	}
+
+	// /note không kèm nội dung: bot hỏi, tin kế tiếp là ghi chú. Reply vào câu hỏi cũng vậy.
+	e.tg.text(me, "/note")
+	if ask := e.tg.expect(notePrompt); !ask.Force {
+		t.Errorf("câu hỏi nội dung ghi chú phải mở sẵn ô reply: %+v", ask)
+	}
+	e.tg.text(me, "Báo cáo theo quý")
+	e.tg.expect("Đã ghi vào backlog (mục 2)")
+	e.tg.text(me, "/ghichu")
+	ask := e.tg.expect(notePrompt)
+	e.tg.text(me, "/cancel")
+	e.tg.expect("Đã hủy việc đang nhập dở")
+	e.tg.answer(me, ask, "Ý thứ ba")
+	third := e.tg.expect("Đã ghi vào backlog (mục 3)")
+
+	// Xóa bằng nút: mục biến mất, nút của mục đã xóa không làm gì nữa.
+	e.tg.click(me, third, third.button(t, "Xóa ghi chú"))
+	e.tg.expect("Đã xóa mục 3 khỏi backlog")
+	e.tg.click(me, third, third.button(t, "demo"))
+	e.tg.text(me, "/note   ")
+	e.tg.expect(notePrompt)
+	e.tg.text(me, "/cancel")
+	e.tg.expect("Đã hủy việc đang nhập dở")
+	e.tg.text(me, "/cancel")
+	e.tg.expect("Không có gì đang dở")
+	if items := backlog(); len(items) != 2 || items[0].Content != "Báo cáo theo quý" {
+		t.Fatalf("backlog cuối cùng: %+v", items)
+	}
+	// Ghi chú không phải task.
+	if n := e.taskCount(); n != 0 {
+		t.Fatalf("/note không được tạo task, đang có %d", n)
+	}
+}

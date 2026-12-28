@@ -181,7 +181,7 @@ func TestMCPProtocol(t *testing.T) {
 	}
 	// 16 tool xem và quản lý task (kể cả get_logs và hai tool của mẫu task), cộng tool của các nhóm bật sẵn khác (xem
 	// TestMCPGroupsHideAndBlockTools).
-	if len(list.Tools) != 26 {
+	if len(list.Tools) != 27 {
 		t.Errorf("có %d tool, muốn 26", len(list.Tools))
 	}
 
@@ -229,7 +229,7 @@ func TestMCPProtocol(t *testing.T) {
 		Tools   []string `json:"tools"`
 	}
 	if code := e.call("GET", "/api/mcp-info", nil, &info); code != http.StatusOK || info.URL != e.srv.URL+MCPPath || info.Command == "" ||
-		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 26 {
+		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 27 {
 		t.Errorf("mcp-info: HTTP %d %+v", code, info)
 	}
 }

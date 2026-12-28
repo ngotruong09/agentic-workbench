@@ -335,6 +335,8 @@ type taskReq struct {
 	Skills     *[]string       `json:"skills"`
 	SkillsMust *bool           `json:"skillsRequired"`
 	DependsOn  *[]int64        `json:"dependsOn"` // các task phải xong trước
+	// BacklogIDs: các mục backlog mà task này được tạo ra từ đó. Chỉ dùng khi tạo task.
+	BacklogIDs *[]int64 `json:"backlogIds"`
 	// Status: khi tạo là phase ban đầu (todo, doing, review, done; với task giao cho agent, doing nghĩa là chạy ngay);
 	// khi sửa là chuyển trạng thái task bạn tự làm.
 	Status *string `json:"status"`
@@ -502,8 +504,18 @@ func (s *server) createTask(r *http.Request) (any, error) {
 	if req.DependsOn != nil {
 		deps = *req.DependsOn
 	}
+	var backlog []int64
+	if req.BacklogIDs != nil {
+		var err error
+		if backlog, err = s.backlogIDs(ctx, *req.BacklogIDs); err != nil {
+			return nil, err
+		}
+	}
 	task, err := s.newTask(ctx, f, status, req.Run, deps)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.store.LinkBacklog(ctx, task.ID, backlog); err != nil {
 		return nil, err
 	}
 	v, err := s.view(ctx, task)
@@ -694,7 +706,11 @@ func (s *server) taskDetail(ctx context.Context, id int64) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"task": v, "comments": comments, "runs": runs}, nil
+	backlog, err := s.store.TaskBacklog(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"task": v, "comments": comments, "runs": runs, "backlog": backlog}, nil
 }
 
 func (s *server) getTask(r *http.Request) (any, error) {

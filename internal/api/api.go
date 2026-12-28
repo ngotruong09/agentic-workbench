@@ -136,6 +136,11 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/tasks/{id}/open", s.openTask)
 	route("POST /api/tasks/{id}/discard", s.discardTask)
 
+	route("GET /api/backlog", s.listBacklog)
+	route("POST /api/backlog", s.createBacklog)
+	route("PATCH /api/backlog/{id}", s.updateBacklog)
+	route("DELETE /api/backlog/{id}", s.deleteBacklog)
+
 	route("GET /api/chats", s.listChats)
 	route("POST /api/chats", s.createChat)
 	route("GET /api/chats/{id}", s.getChat)

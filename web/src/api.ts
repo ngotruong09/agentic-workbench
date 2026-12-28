@@ -206,6 +206,26 @@ export interface TaskDetail {
   task: Task;
   comments: Comment[];
   runs: Run[];
+  /** Các mục backlog mà task này được tạo ra từ đó. */
+  backlog: { id: number; content: string; done: boolean }[];
+}
+
+/**
+ * Một mục trong backlog: ý tưởng hay user story ghi lại để sau này phân tích thành task. Không phải task: không có
+ * người nhận, không chạy. Một mục có thể sinh ra nhiều task và nhiều mục có thể gộp thành một task.
+ */
+export interface BacklogItem {
+  id: number;
+  content: string;
+  projectId: number | null;
+  projectName: string;
+  /** Bạn đã đánh dấu ý tưởng này xử lý xong. */
+  done: boolean;
+  doneAt: string | null;
+  /** Các task đã tạo từ mục này. */
+  tasks: { id: number; title: string; status: TaskStatus }[];
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Diff {
@@ -622,6 +642,8 @@ export interface ImportRow {
   /** Giao cho agent hoặc cụm agent: kèm giờ bắt đầu thì tới giờ task tự chạy. */
   automated: boolean;
   errors: string[];
+  /** Số các mục backlog mà task này được tạo ra từ đó; chỉ có ở task do agent đề xuất trong Chat. */
+  backlog?: number[];
 }
 
 export interface ImportResult {
@@ -759,7 +781,7 @@ export const api = {
   chatFileUrl: (id: number, name: string) => `/api/chats/${id}/files/${encodeURIComponent(name)}`,
   task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
   /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
-  createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus }) => request<Task>("POST", "/api/tasks", input),
+  createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus; backlogIds?: number[] }) => request<Task>("POST", "/api/tasks", input),
   /** Sửa task. Kèm status để chuyển trạng thái task bạn tự làm; kèm run để giao luôn cho agent. */
   updateTask: (id: number, patch: Partial<TaskInput> & { status?: ManualStatus; run?: boolean; dependsOn?: number[] }) =>
     request<TaskDetail>("PATCH", `/api/tasks/${id}`, patch),
@@ -776,6 +798,13 @@ export const api = {
   comment: (id: number, body: string, run: boolean) =>
     request<TaskDetail>("POST", `/api/tasks/${id}/comments`, { body, run }),
   diff: (id: number) => get<Diff>(`/api/tasks/${id}/diff`),
+
+  /** Mọi mục backlog, kể cả mục đã đánh dấu xong; mục mới ghi đứng trước. */
+  backlog: () => get<{ items: BacklogItem[] }>("/api/backlog?done=1").then((d) => d.items),
+  /** Ghi một mục mới; projectId bằng 0 là không gắn project. */
+  createBacklogItem: (content: string, projectId: number) => request<BacklogItem>("POST", "/api/backlog", { content, projectId }),
+  updateBacklogItem: (id: number, patch: { content?: string; projectId?: number; done?: boolean }) => request<BacklogItem>("PATCH", `/api/backlog/${id}`, patch),
+  deleteBacklogItem: (id: number) => request<unknown>("DELETE", `/api/backlog/${id}`),
 
   projects: () => get<{ projects: Project[] }>("/api/projects").then((d) => d.projects),
   createProject: (input: { name: string; repoPath: string }) => request<Project>("POST", "/api/projects", input),

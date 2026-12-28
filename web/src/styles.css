@@ -959,8 +959,9 @@ button.danger:hover:not(:disabled) {
 
 .board {
   display: grid;
-  grid-template-columns: repeat(4, minmax(240px, 1fr));
-  gap: 16px;
+  /* Năm cột (Backlog và bốn cột task) vừa một màn hình rộng 1360px; hẹp hơn thì bảng cuộn ngang. */
+  grid-template-columns: repeat(5, minmax(200px, 1fr));
+  gap: 12px;
   align-items: start;
   overflow-x: auto;
   padding-bottom: 8px;
@@ -1045,6 +1046,176 @@ button.danger:hover:not(:disabled) {
 
 .col-doing .col-dot {
   background: var(--info);
+}
+
+/* Cột Backlog: ý tưởng chưa thành task, nên viền đứt để tách khỏi bốn cột task. */
+.col-backlog {
+  border-style: dashed;
+  border-color: var(--border-strong);
+}
+
+.col-backlog .col-dot {
+  background: transparent;
+  border: 2px solid var(--muted);
+}
+
+.bl-add {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bl-add textarea {
+  width: 100%;
+  min-height: 0;
+  padding: 7px 9px;
+  font-size: 0.9rem;
+  resize: vertical;
+}
+
+.bl-add-row {
+  display: flex;
+  gap: 6px;
+}
+
+.bl-add-row select {
+  flex: 1 1 auto;
+  width: 0;
+  padding: 5px 8px;
+  font-size: 0.86rem;
+}
+
+.bl-add-row button {
+  flex: none;
+  padding: 5px 14px;
+}
+
+.bl-picked {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  background: var(--accent-soft);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: 10px;
+  font-size: 0.86rem;
+}
+
+.bl-picked button {
+  padding: 4px 10px;
+  font-size: 0.86rem;
+}
+
+.bl-done-toggle {
+  margin: 0 4px;
+  color: var(--muted);
+}
+
+.bcard {
+  gap: 7px;
+}
+
+.bcard-done {
+  opacity: 0.7;
+}
+
+.bcard-text {
+  margin: 0;
+  font-size: 0.93rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.bcard-clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.bcard-more {
+  align-self: flex-start;
+}
+
+.bcard-tasks a {
+  font-weight: 600;
+}
+
+.bcard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+}
+
+.bcard-actions .link {
+  font-size: 0.84rem;
+}
+
+.bcard-actions .confirm {
+  gap: 6px;
+}
+
+.bcard-actions .confirm button {
+  padding: 2px 8px;
+  font-size: 0.82rem;
+}
+
+.bcard-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 10px;
+  cursor: default;
+}
+
+.bcard-edit textarea {
+  width: 100%;
+  padding: 7px 9px;
+  font-size: 0.9rem;
+  resize: vertical;
+}
+
+.bcard-edit select {
+  padding: 5px 8px;
+  font-size: 0.86rem;
+}
+
+.bcard-edit .bcard-actions button {
+  padding: 5px 12px;
+}
+
+/* Các mục backlog mà một task được tạo ra từ đó, ở trang chi tiết task. */
+.from-backlog {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.from-backlog li {
+  padding: 8px 10px;
+  background: var(--sunken);
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  font-size: 0.9rem;
+}
+
+.from-backlog p {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .col-review .col-dot {

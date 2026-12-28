@@ -64,6 +64,7 @@ type chatView struct {
 				Title    string   `json:"title"`
 				Assignee string   `json:"assignee"`
 				Errors   []string `json:"errors"`
+				Backlog  []int64  `json:"backlog"`
 			} `json:"rows"`
 			Valid   int    `json:"valid"`
 			Invalid int    `json:"invalid"`
@@ -232,10 +233,14 @@ func TestChatSessionFilesAndTasks(t *testing.T) {
 	}
 
 	// Chốt danh sách task: workbench gửi kèm mẫu và các tên đang có; agent trả về một khối danh sách.
+	// Hai mục backlog để agent ghi là nguồn của task; số 99 không phải mục nào nên bị bỏ qua, không chặn việc tạo.
+	var idea1, idea2 store.BacklogItem
+	e.call("POST", "/api/backlog", map[string]any{"content": "Khách cần đăng nhập"}, &idea1)
+	e.call("POST", "/api/backlog", map[string]any{"content": "Hỏi lại khách về hạn"}, &idea2)
 	start := time.Now().AddDate(0, 0, 2).Format("02/01/2006") + " 09:00"
 	agent.reply = say("Mình chốt ba task:\n\n```workbench-tasks\n" + `[
- {"title": "Viết API đăng nhập", "prompt": "Viết endpoint POST /login, có test.", "assignee": "Cụm Dev-UAT", "project": "repo", "priority": "Cao", "startAt": "` + start + `", "dueDate": "05/06/2031", "skills": ["viet-api"]},
- {"title": "Gọi khách hàng", "prompt": null, "assignee": "Tôi", "project": "", "priority": "", "startAt": "", "dueDate": "", "skills": []},
+ {"title": "Viết API đăng nhập", "prompt": "Viết endpoint POST /login, có test.", "assignee": "Cụm Dev-UAT", "project": "repo", "priority": "Cao", "startAt": "` + start + `", "dueDate": "05/06/2031", "skills": ["viet-api"], "backlog": [` + itoa(idea1.ID) + `, 99]},
+ {"title": "Gọi khách hàng", "prompt": null, "assignee": "Tôi", "project": "", "priority": "", "startAt": "", "dueDate": "", "skills": [], "backlog": "` + itoa(idea2.ID) + `, #` + itoa(idea1.ID) + `"},
  {"title": "Việc ở project lạ", "assignee": "Cụm Dev-UAT", "project": "khong-co"}
 ]` + "\n```\n\nBạn xem lại nhé.")
 	e.call("POST", base+"/messages", map[string]any{"finalize": true}, &sent)
@@ -244,7 +249,7 @@ func TestChatSessionFilesAndTasks(t *testing.T) {
 	}
 	v = e.waitChat(chat.ID)
 	req = agent.last()
-	for _, want := range []string{"workbench-tasks", "Cụm Dev-UAT", "hub · m1", "repo", "viet-api", "dd/MM/yyyy HH:mm"} {
+	for _, want := range []string{"workbench-tasks", "Cụm Dev-UAT", "hub · m1", "repo", "viet-api", "dd/MM/yyyy HH:mm", `"backlog": []`, "list_backlog"} {
 		if !strings.Contains(req.Prompt, want) {
 			t.Errorf("chỉ dẫn chốt task thiếu %q", want)
 		}
@@ -260,6 +265,9 @@ func TestChatSessionFilesAndTasks(t *testing.T) {
 	if p.Error != "" || p.Valid != 2 || p.Invalid != 1 || len(p.Rows) != 3 || p.Rows[0].Assignee != "Cụm Dev-UAT" || len(p.Rows[0].Errors) != 0 ||
 		len(p.Rows[2].Errors) != 1 || !strings.Contains(p.Rows[2].Errors[0], `Không có project tên "khong-co"`) {
 		t.Fatalf("danh sách đề xuất = %+v", p)
+	}
+	if !slices.Equal(p.Rows[0].Backlog, []int64{idea1.ID}) || !slices.Equal(p.Rows[1].Backlog, []int64{idea1.ID, idea2.ID}) || len(p.Rows[2].Backlog) != 0 {
+		t.Fatalf("mục backlog của từng task đề xuất = %v, %v, %v", p.Rows[0].Backlog, p.Rows[1].Backlog, p.Rows[2].Backlog)
 	}
 
 	// Chỉ đọc phần mới: after là id tin nhắn cuối đã có.
@@ -309,6 +317,12 @@ func TestChatSessionFilesAndTasks(t *testing.T) {
 	}
 	if task := byTitle["Gọi khách hàng"]; task.Assignee != store.AssigneeMe || task.Status != store.StatusTodo || task.Prompt != "" {
 		t.Errorf("task của tôi = %+v", task)
+	}
+	// Task tạo từ danh sách được ghi là sinh từ các mục backlog agent nêu; mục vẫn nằm trong backlog.
+	var ideas backlogList
+	e.call("GET", "/api/backlog", nil, &ideas)
+	if len(ideas.Items) != 2 || len(ideas.Items[0].Tasks) != 1 || ideas.Items[0].Tasks[0].Title != "Gọi khách hàng" || len(ideas.Items[1].Tasks) != 2 || ideas.Items[1].Done {
+		t.Errorf("backlog sau khi tạo task từ chat = %+v", ideas.Items)
 	}
 	if code, _, msg := pick(1); code != http.StatusBadRequest || !strings.Contains(msg, "đã được tạo rồi") {
 		t.Errorf("tạo lại task đã tạo: HTTP %d %q", code, msg)

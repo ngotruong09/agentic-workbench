@@ -28,6 +28,7 @@ var commands = []map[string]string{
 	{"command": "status", "description": "Tình hình chung và các task đang chờ bạn"},
 	{"command": "tasks", "description": "Danh sách task còn mở"},
 	{"command": "new", "description": "Tạo task mới: /new tiêu đề, xuống dòng rồi nội dung"},
+	{"command": "note", "description": "Ghi một ý tưởng vào backlog: /note nội dung"},
 	{"command": "mau", "description": "Tạo task từ mẫu hoặc chuỗi đã soạn sẵn"},
 	{"command": "lich", "description": "Xem các lịch định kỳ, cho một lịch chạy ngay"},
 	{"command": "homnay", "description": "Tóm tắt hôm nay"},

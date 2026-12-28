@@ -39,6 +39,8 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 - Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ.
 - Dừng agent đang chạy, nhận kết quả, bỏ task, duyệt plan và trả lời câu hỏi của agent thì làm trong trang của task.
 
+**Cột Backlog** đứng trước cột Cần làm, viền nét đứt. Đó là nơi ghi ý tưởng chưa thành task, xem mục [Backlog](#backlog) bên dưới.
+
 **Tìm trong từng cột.** Dưới tên mỗi cột có ô **Tìm trong cột**, chỉ lọc các thẻ của cột đó. Ô này dò trong số task, tiêu đề, nội dung giao việc, người nhận, project, trạng thái, độ ưu tiên và skill; gõ nhiều từ thì thẻ phải có đủ các từ đó. Không phân biệt hoa thường và dấu: gõ `nghien cuu` vẫn ra “Nghiên cứu”. Khi đang lọc, số ở góc cột hiện dạng `3 / 11`. Chữ đã gõ được giữ khi bạn mở một task rồi quay lại.
 
 **Chọn nhiều task và xóa một lần.** Mỗi thẻ có một ô tick ở góc trên phải; ô tick cạnh ô tìm của cột chọn mọi thẻ đang hiện trong cột đó (sau khi lọc). Khi có task được chọn, phía trên bảng hiện thanh **Đã chọn N task** với nút **Xóa N task** (bấm thêm một lần để xác nhận) và **Bỏ chọn**.
@@ -69,6 +71,31 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết 
 - Khi agent đã bắt đầu làm, hoặc task đã đóng, không đổi được nội dung, người nhận, model và project. Agent nối tiếp phiên cũ nên không đọc lại đề bài; muốn đổi yêu cầu thì viết bình luận.
 - Đổi người nhận đưa task về `Cần làm`.
 - Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
+
+## Backlog
+
+Cột **Backlog** trên Bảng task là nơi ghi ý tưởng, user story, việc cần nhớ mà chưa thành task. Mỗi mục là chữ tự do, gắn project hoặc không.
+
+Mục backlog **không phải task**: không có người nhận, hạn chót hay trạng thái, không bao giờ chạy, và không tính vào Danh sách, Gantt hay Báo cáo. Một mục có thể tách thành nhiều task, và nhiều mục có thể gộp thành một task.
+
+**Ghi và sửa.**
+
+- Gõ vào ô trên đầu cột, chọn project nếu muốn, rồi bấm **Ghi** (hoặc Ctrl+Enter). Mục mới đứng trên cùng.
+- Trên mỗi mục có **Sửa** (đổi nội dung, project), **Đã xong** và **Xóa** (bấm thêm một lần để xác nhận). Mục dài được thu gọn, bấm **Xem hết** để mở.
+- Ô **Tìm trong cột** lọc theo nội dung, project và task đã tạo. Bộ lọc **Project** và ô tìm chung của bảng cũng áp dụng cho backlog: đang lọc một project thì chỉ thấy mục gắn project đó.
+
+**Tạo task từ backlog.**
+
+- Bấm **Tạo task** trên mục, hoặc kéo mục sang cột **Cần làm** hay **Đang làm**. Hộp thoại task mở ra với nội dung và project của mục điền sẵn; bạn sửa lại, chọn người nhận rồi bấm **Tạo task**. Chưa bấm thì chưa có gì được tạo; bấm **Thôi** thì mục không đổi.
+- Gộp nhiều mục: tick các mục rồi bấm **Tạo một task**. Nội dung các mục được ghép vào ô nội dung, task tạo ra được ghi là đến từ tất cả các mục đó. Kéo một mục đang tick thì kéo theo mọi mục đang tick.
+- Tách một mục thành nhiều task: bấm **Tạo task** nhiều lần, mỗi lần sửa nội dung cho một phần việc.
+- Kéo mục sang **Chờ duyệt** hay **Xong** bị từ chối, vì hai cột đó là kết quả của việc làm task. Kéo một task về Backlog cũng bị từ chối.
+
+**Mục không tự biến mất.** Tạo task xong, mục vẫn nằm trong backlog và ghi **Đã tạo: #12, #15** (bấm vào số để mở task). Trang của task có phần **Từ backlog** ghi các mục nó đến từ đó. Khi ý tưởng đã xử lý xong, bấm **Đã xong**: mục ẩn đi; tick **Hiện mục đã xong** ở cuối cột để xem lại, và bấm **Mở lại** nếu cần. Xóa một mục không xóa các task đã tạo từ nó.
+
+**Cùng agent lập task từ backlog.** Trong trang [Chat](#chat-với-agent), với phiên đang tick **workbench**, bảo agent đọc backlog, ví dụ “đọc backlog của project X rồi đề xuất cách chia thành task”. Agent đọc được mọi mục kèm các task đã tạo từ từng mục. Khi tạo task (tạo thẳng, hoặc qua **Chốt danh sách task**), agent ghi task đó đến từ mục nào, và bảng đề xuất hiện dòng “Từ backlog: mục …”. Agent chỉ đọc backlog: nó không sửa, không xóa và không đánh dấu xong mục nào. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng đọc được như vậy.
+
+**Ghi từ điện thoại.** Gửi `/note nội dung` cho [bot Telegram](telegram.md) để ghi một mục vào backlog.
 
 ## Mẫu task
 
@@ -132,7 +159,7 @@ Phiên nào chỉ cần trò chuyện hoặc đọc code thì bỏ tick **workbe
 
 **Chốt thành task.**
 
-1. Khi đã trao đổi xong, bấm **Chốt danh sách task**. Agent tổng hợp cuộc trò chuyện thành một bảng task: tiêu đề, nội dung giao việc, người nhận, project, độ ưu tiên, giờ bắt đầu, hạn chót, skill.
+1. Khi đã trao đổi xong, bấm **Chốt danh sách task**. Agent tổng hợp cuộc trò chuyện thành một bảng task: tiêu đề, nội dung giao việc, người nhận, project, độ ưu tiên, giờ bắt đầu, hạn chót, skill, và các mục [backlog](#backlog) mà task đến từ đó (nếu có).
 2. Workbench kiểm tra từng task theo đúng quy tắc của Nhập Excel và ghi lỗi ngay trên dòng. Muốn sửa thì nhắn agent rồi chốt lại; bảng mới nhất nằm ở cuối.
 3. Bỏ tick những task chưa muốn tạo, rồi bấm **Tạo N task**. Chưa bấm thì chưa có task nào được tạo.
 4. Task vào cột **Cần làm** và chưa chạy; khung chat ghi lại số của từng task kèm đường dẫn. Task giao cho agent hoặc cụm agent có giờ bắt đầu thì tới giờ tự chạy.

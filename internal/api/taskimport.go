@@ -87,6 +87,8 @@ type importRow struct {
 	// Automated: task giao cho agent hoặc cụm agent. Kèm giờ bắt đầu thì tới giờ task tự chạy.
 	Automated bool     `json:"automated"`
 	Errors    []string `json:"errors"`
+	// Backlog: số các mục backlog mà task này được tạo ra từ đó (chỉ có ở task do agent đưa ra).
+	Backlog []int64 `json:"backlog,omitempty"`
 
 	fields store.TaskFields
 }

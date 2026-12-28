@@ -67,6 +67,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
   if (!detail.data) return <p className="muted">Đang tải…</p>;
 
   const { task, comments, runs } = detail.data;
+  const fromBacklog = detail.data.backlog ?? [];
   const latestRun = runs.length > 0 ? runs[runs.length - 1] : null;
   const shownRun = runs.find((r) => r.id === openRun) ?? null;
   const act = (fn: () => Promise<TaskDetail>) => action.run(async () => detail.setData(await fn()));
@@ -241,6 +242,23 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
           onClose={() => setEditing(false)}
           onSaved={() => void detail.reload()}
         />
+      )}
+
+      {fromBacklog.length > 0 && (
+        <section aria-labelledby="backlog-heading">
+          <h3 id="backlog-heading">Từ backlog</h3>
+          <ul className="from-backlog">
+            {fromBacklog.map((b) => (
+              <li key={b.id}>
+                <span className="muted small">
+                  Mục {b.id}
+                  {b.done ? " · đã xong" : ""}
+                </span>
+                <p>{b.content}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <section aria-labelledby="thread-heading">

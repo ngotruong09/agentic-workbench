@@ -791,6 +791,7 @@ function Proposal(props: { chat: Chat; m: ChatMessage; created?: Map<number, num
                   <td className="import-title">
                     {r.title || <span className="muted">(trống)</span>}
                     {r.prompt && <span className="chat-proposal-prompt">{r.prompt}</span>}
+                    {r.backlog && r.backlog.length > 0 && <span className="chat-proposal-prompt">Từ backlog: mục {r.backlog.join(", ")}</span>}
                   </td>
                   <td>{r.assignee || <span className="muted">Chưa gán</span>}</td>
                   <td>{r.project}</td>

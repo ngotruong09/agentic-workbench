@@ -23,6 +23,7 @@ Task có thứ tự với task khác (ví dụ các bước của một [chuỗi
 | `/tasks` | Task còn mở; bấm `/t12` trong danh sách để mở task 12 |
 | `/task 12` | Thẻ của task kèm các nút |
 | `/new tiêu đề` | Tạo task: dòng đầu là tiêu đề, phần sau là nội dung; rồi chọn người nhận, project, model bằng nút |
+| `/note nội dung` | Ghi một ý tưởng vào [backlog](su-dung.md#backlog), chưa tạo task. Gõ `/note` không kèm gì thì bot hỏi, tin kế tiếp là nội dung. Dưới tin xác nhận có nút chọn project và nút **Xóa ghi chú**. Viết `/ghichu` cũng được. Xem, sửa backlog và tạo task từ mục thì làm trên web |
 | `/mau` | Tạo task từ [mẫu hoặc chuỗi](su-dung.md#mẫu-task) đã soạn sẵn: bấm một mục để xem trước, rồi **Tạo và chạy ngay** hoặc **Tạo, chưa chạy**. Trước khi tạo, ba nút **Đổi project**, **Đổi người nhận**, **Đổi ưu tiên** cho chọn lại cho riêng lần đó; với một chuỗi đó là lựa chọn chung (project và người nhận chỉ điền vào bước còn trống, ưu tiên áp cho bước chưa chỉnh riêng). Mẫu và chuỗi đã lưu không đổi. Soạn và sửa mẫu, chỉnh riêng từng bước của chuỗi thì làm trên web |
 | `/lich` | Các lịch định kỳ kèm giờ chạy kế tiếp; bấm một lịch để xem rồi **Chạy ngay** (tạo một task mới và cho chạy, không đổi giờ chạy kế tiếp). Tạo, sửa, bật tắt lịch thì làm trên web |
 | `/homnay` | Tóm tắt hôm nay: task xong, task chờ bạn, task lỗi, số lần agent chạy, token và chi phí |
