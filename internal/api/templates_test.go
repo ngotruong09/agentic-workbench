@@ -180,3 +180,144 @@ func TestMCPTaskTemplates(t *testing.T) {
 		t.Error("nhóm Xem bật mà không xem được mẫu")
 	}
 }
+
+func TestMCPManageTemplates(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	c := e.mcp(MCPPath, "codex")
+	type view struct {
+		Name, Title, Prompt, Assignee, Project, Priority, Problem string
+		PlanFirst, AutoAccept                                     bool
+	}
+	var list struct{ Templates []view }
+	count := func() int {
+		t.Helper()
+		var all struct{ Templates []templateView }
+		e.call("GET", "/api/task-templates", nil, &all)
+		return len(all.Templates)
+	}
+	long := strings.Repeat("Đọc kỹ từng file thay đổi. ", 40) + "Kết thúc bằng danh sách lỗi."
+
+	// Soạn mẫu: người nhận và project ghi bằng tên; kết quả trả nội dung giao việc đầy đủ; không task nào được tạo.
+	var got view
+	text, failed := c.tool("create_template", map[string]any{
+		"name": "Review PR", "title": "Review code", "prompt": long, "assignee": "Claude Code (CLI) · haiku", "project": "repo", "priority": "high",
+	}, &got)
+	if failed || got.Name != "Review PR" || got.Title != "Review code" || got.Prompt != long || got.Assignee != "Claude Code (CLI) · haiku" ||
+		got.Project != "repo" || got.Priority != "high" || got.Problem != "" || got.PlanFirst || got.AutoAccept {
+		t.Fatalf("create_template: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("create_template", map[string]any{"title": "Họp tuần", "assignee": "Tôi"}, &got); failed || got.Name != "Họp tuần" || got.Assignee != "Tôi" || got.Priority != "normal" {
+		t.Fatalf("mẫu không đặt tên: failed=%v %s", failed, text)
+	}
+	if e.taskCount() != 0 || count() != 2 {
+		t.Fatalf("sau khi soạn hai mẫu: %d task, %d mẫu", e.taskCount(), count())
+	}
+	activity, _ := e.st.ListActivity(context.Background(), 1)
+	if len(activity) != 1 || !strings.Contains(activity[0].Message, "codex") || !strings.Contains(activity[0].Message, `tạo mẫu task "Họp tuần"`) {
+		t.Errorf("nhật ký: %+v", activity)
+	}
+
+	// Lỗi nói rõ cách sửa và không lưu gì: trùng tên, thiếu tiêu đề, project lạ, giao agent mà thiếu project.
+	for want, args := range map[string]map[string]any{
+		"Đã có mẫu task tên":       {"name": "review pr", "title": "Khác"},
+		"tiêu đề":                  {"name": "Rỗng"},
+		`Không có project tên "x"`: {"title": "Việc", "project": "x"},
+		"project":                  {"title": "Việc", "assignee": "Claude Code (CLI) · haiku"},
+		"không hợp lệ":             {"title": "Việc", "priority": "gấp"},
+	} {
+		if text, failed = c.tool("create_template", args, nil); !failed || !strings.Contains(text, want) {
+			t.Errorf("create_template %v: failed=%v %s (muốn %q)", args, failed, text, want)
+		}
+	}
+	if count() != 2 {
+		t.Fatalf("lời gọi lỗi mà vẫn lưu mẫu: %d", count())
+	}
+
+	// Xem: cả danh sách thì nội dung dài bị cắt; hỏi riêng một mẫu thì đầy đủ.
+	if text, failed = c.tool("list_templates", nil, &list); failed || len(list.Templates) != 2 || !strings.Contains(text, "đã cắt bớt") {
+		t.Fatalf("list_templates: %s", text)
+	}
+	if text, failed = c.tool("list_templates", map[string]any{"name": "REVIEW pr"}, &list); failed || len(list.Templates) != 1 || list.Templates[0].Prompt != long {
+		t.Fatalf("list_templates theo tên: %s", text)
+	}
+	if text, failed = c.tool("list_templates", map[string]any{"name": "Không có"}, nil); !failed || !strings.Contains(text, "Không có mẫu task nào tên") {
+		t.Errorf("list_templates tên lạ: %s", text)
+	}
+
+	// Sửa: chỉ trường có gửi mới đổi; đổi tên được; tùy chọn người dùng đã bật trên web được giữ nguyên.
+	var made store.TaskTemplate
+	e.call("POST", "/api/task-templates", map[string]any{
+		"name": "Viết test", "title": "Viết test", "prompt": "Viết test cho phần vừa sửa.", "projectId": projectID, "providerId": providerID,
+		"model": "haiku", "planFirst": true, "autoAccept": true,
+	}, &made)
+	if text, failed = c.tool("update_template", map[string]any{"template": "viết TEST", "prompt": "Viết test và chạy thử.", "priority": "low"}, &got); failed ||
+		got.Name != "Viết test" || got.Prompt != "Viết test và chạy thử." || got.Priority != "low" || got.Title != "Viết test" ||
+		got.Assignee != "Claude Code (CLI) · haiku" || got.Project != "repo" || !got.PlanFirst || !got.AutoAccept {
+		t.Fatalf("update_template: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("update_template", map[string]any{"template": "Họp tuần", "name": "Họp nhóm", "title": "Họp nhóm thứ Hai"}, &got); failed ||
+		got.Name != "Họp nhóm" || got.Title != "Họp nhóm thứ Hai" || got.Assignee != "Tôi" {
+		t.Fatalf("đổi tên mẫu: failed=%v %s", failed, text)
+	}
+	activity, _ = e.st.ListActivity(context.Background(), 1)
+	if len(activity) != 1 || !strings.Contains(activity[0].Message, `sửa mẫu task "Họp tuần", đổi tên thành "Họp nhóm"`) {
+		t.Errorf("nhật ký đổi tên: %+v", activity)
+	}
+	for want, args := range map[string]map[string]any{
+		"Chưa gửi gì để sửa":     {"template": "Review PR"},
+		"list_templates":         {"template": "Không có", "title": "x"},
+		"Đã có mẫu task tên":     {"template": "Review PR", "name": "Họp nhóm"},
+		"Không có skill":         {"template": "Review PR", "skills": []string{"khong-co"}},
+		"Thiếu tên của mẫu task": {"title": "x"},
+		"project":                {"template": "Review PR", "project": ""},
+	} {
+		if text, failed = c.tool("update_template", args, nil); !failed || !strings.Contains(text, want) {
+			t.Errorf("update_template %v: failed=%v %s (muốn %q)", args, failed, text, want)
+		}
+	}
+	if c.tool("list_templates", map[string]any{"name": "Review PR"}, &list); len(list.Templates) != 1 || list.Templates[0].Prompt != long || list.Templates[0].Project != "repo" {
+		t.Errorf("lời gọi sửa bị lỗi mà mẫu vẫn đổi: %+v", list.Templates)
+	}
+
+	// Mẫu vừa soạn dùng được ngay để tạo task.
+	var task struct {
+		Task struct{ Title, Project, Priority string }
+	}
+	if text, failed = c.tool("create_task_from_template", map[string]any{"template": "Review PR"}, &task); failed || task.Task.Title != "Review code" || task.Task.Project != "repo" || task.Task.Priority != "high" {
+		t.Fatalf("tạo task từ mẫu vừa soạn: %s", text)
+	}
+
+	// Xóa mẫu nằm ở nhóm tắt sẵn: gọi thẳng tên cũng bị từ chối.
+	if slices.Contains(c.toolNames(), "delete_template") {
+		t.Error("delete_template hiện ra dù nhóm Duyệt và xóa task đang tắt")
+	}
+	if text, failed = c.tool("delete_template", map[string]any{"template": "Họp nhóm"}, nil); !failed || !strings.Contains(text, "đang tắt") || count() != 3 {
+		t.Fatalf("delete_template khi nhóm tắt: failed=%v %s", failed, text)
+	}
+	e.allowGroups(store.MCPGroups...)
+
+	// Mẫu đang là bước của một chuỗi thì không xóa; mẫu khác xóa được, task đã tạo từ mẫu vẫn còn.
+	var all struct{ Templates []templateView }
+	e.call("GET", "/api/task-templates", nil, &all)
+	ids := map[string]int64{}
+	for _, v := range all.Templates {
+		ids[v.Name] = v.ID
+	}
+	if code := e.call("POST", "/api/task-chains", map[string]any{"name": "Làm rồi review", "steps": []int64{ids["Viết test"], ids["Review PR"]}}, nil); code != http.StatusCreated {
+		t.Fatalf("tạo chuỗi: HTTP %d", code)
+	}
+	if text, failed = c.tool("delete_template", map[string]any{"template": "Review PR"}, nil); !failed || !strings.Contains(text, `"Làm rồi review"`) || count() != 3 {
+		t.Fatalf("xóa mẫu đang nằm trong chuỗi: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("delete_template", map[string]any{"template": "Không có"}, nil); !failed || !strings.Contains(text, "list_templates") {
+		t.Errorf("xóa mẫu không có: %s", text)
+	}
+	if text, failed = c.tool("delete_template", map[string]any{"template": "họp NHÓM"}, nil); failed || !strings.Contains(text, `"deleted":"Họp nhóm"`) || count() != 2 || e.taskCount() != 1 {
+		t.Fatalf("delete_template: failed=%v %s", failed, text)
+	}
+	activity, _ = e.st.ListActivity(context.Background(), 1)
+	if len(activity) != 1 || !strings.Contains(activity[0].Message, "codex") || !strings.Contains(activity[0].Message, `xóa mẫu task "Họp nhóm"`) {
+		t.Errorf("nhật ký xóa: %+v", activity)
+	}
+}

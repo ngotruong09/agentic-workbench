@@ -48,7 +48,7 @@ var mcpVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
 const mcpInstructions = `Workbench là công cụ giao việc cho AI agent trên máy của người dùng. Một task có tiêu đề, nội dung giao việc, người nhận (người dùng, một agent, hoặc một cụm agent), project (thư mục git mà agent làm việc) và trạng thái.
 - Muốn biết workbench đang có gì thì gọi overview trước; tên project, người nhận và skill lấy từ list_projects, list_assignees, list_skills.
-- Người dùng nhắc tới một mẫu task (task soạn sẵn cho việc hay lặp lại) thì xem bằng list_templates và tạo task từ mẫu bằng create_task_from_template, đừng tự điền lại bằng create_task.
+- Người dùng nhắc tới một mẫu task (task soạn sẵn cho việc hay lặp lại) thì xem bằng list_templates và tạo task từ mẫu bằng create_task_from_template, đừng tự điền lại bằng create_task. Soạn mẫu mới bằng create_template, sửa mẫu bằng update_template, và chỉ khi người dùng bảo.
 - Backlog là nơi người dùng ghi ý tưởng, user story chưa thành task; đọc bằng list_backlog. Một mục có thể tách thành nhiều task và nhiều mục có thể gộp thành một task: khi tạo task từ backlog, ghi số các mục đó vào trường backlog của create_task. Bạn không sửa, không xóa và không đánh dấu xong mục backlog: đó là việc của người dùng.
 - Trạng thái của task: todo (cần làm), doing (người đang tự làm), queued (trong hàng chờ), running (agent đang chạy), waiting (agent chờ người dùng duyệt plan hoặc trả lời), review (chờ người dùng duyệt kết quả), done, failed, canceled, discarded.
 - Ngày giờ đều theo giờ của máy chạy workbench, dạng YYYY-MM-DD HH:MM.
@@ -168,8 +168,8 @@ type mcpGroup struct {
 
 var mcpGroups = []mcpGroup{
 	{store.MCPGroupView, "Xem", "Xem project, task, backlog, mẫu task, người nhận việc, cụm agent, skill, lịch, mức dùng, báo cáo theo kỳ, nhật ký, log chi tiết và quyền của agent. Không đổi gì.", false},
-	{store.MCPGroupTask, "Task", "Tạo (kể cả từ mẫu task), sửa, cho chạy và dừng task.", false},
-	{store.MCPGroupDecide, "Duyệt và xóa task", "Duyệt plan, nhận kết quả, bỏ task, xóa task. Bỏ và xóa không làm lại được.", true},
+	{store.MCPGroupTask, "Task", "Tạo (kể cả từ mẫu task), sửa, cho chạy và dừng task. Soạn và sửa mẫu task.", false},
+	{store.MCPGroupDecide, "Duyệt và xóa task", "Duyệt plan, nhận kết quả, bỏ task, xóa task, xóa mẫu task. Bỏ và xóa không làm lại được.", true},
 	{store.MCPGroupCrew, "Cụm agent", "Tạo và sửa cụm agent.", false},
 	{store.MCPGroupSkill, "Skill", "Tạo và sửa skill trong thư viện.", false},
 	{store.MCPGroupSchedule, "Lịch định kỳ", "Tạo lịch: tới giờ, lịch tự tạo task và cho agent chạy.", false},
@@ -939,22 +939,10 @@ func (s *server) mcpListBacklog(ctx context.Context, a mcpArgs) (any, int64, err
 	return map[string]any{"items": out, "total": total, "page": page, "pages": pages}, 0, nil
 }
 
-func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, error) {
-	id, err := a.taskID()
-	if err != nil {
-		return nil, 0, err
-	}
-	task, err := s.store.GetTask(ctx, id)
-	if err != nil {
-		return nil, 0, err
-	}
-	im, err := s.newImporter(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
-	f := task.Fields()
-	var problems []string
-	fail := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+// mcpApplyFields ghi vào f những trường mà agent có gửi, viết bằng tên như ở các tool khác: tiêu đề, nội dung giao
+// việc, người nhận, project, ưu tiên, skill. Trường không gửi thì giữ nguyên. Chỗ nào không hiểu thì báo qua fail.
+// Dùng chung cho sửa task và soạn mẫu task.
+func mcpApplyFields(a mcpArgs, im *importer, f *store.TaskFields, fail func(format string, args ...any)) {
 	if a.has("title") {
 		f.Title = a.text("title")
 	}
@@ -963,7 +951,7 @@ func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, erro
 	}
 	if a.has("assignee") {
 		f.Assignee, f.ProviderID, f.CrewID, f.Model = store.AssigneeNone, 0, 0, ""
-		if _, problem := im.assignee(a.text("assignee"), &f); problem != "" {
+		if _, problem := im.assignee(a.text("assignee"), f); problem != "" {
 			fail("%s", problem)
 		}
 	}
@@ -988,6 +976,39 @@ func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, erro
 			fail("Ưu tiên %q không hợp lệ: hãy ghi high, normal hoặc low.", a.text("priority"))
 		}
 	}
+	if a.has("skills") {
+		var names []string
+		for _, name := range strings.FieldsFunc(a.text("skills"), func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
+			if name = strings.TrimSpace(name); name == "" {
+				continue
+			}
+			if known, ok := im.skills[strings.ToLower(name)]; ok {
+				names = append(names, known)
+			} else {
+				fail("Không có skill %q trong thư viện.", name)
+			}
+		}
+		f.Skills = store.NameList(names)
+	}
+}
+
+func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, error) {
+	id, err := a.taskID()
+	if err != nil {
+		return nil, 0, err
+	}
+	task, err := s.store.GetTask(ctx, id)
+	if err != nil {
+		return nil, 0, err
+	}
+	im, err := s.newImporter(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	f := task.Fields()
+	var problems []string
+	fail := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	mcpApplyFields(a, im, &f, fail)
 	if a.has("startAt") {
 		f.StartAt = 0
 		if v := a.text("startAt"); v != "" {
@@ -1015,20 +1036,6 @@ func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, erro
 				f.DueDate = at.Format("2006-01-02")
 			}
 		}
-	}
-	if a.has("skills") {
-		var names []string
-		for _, name := range strings.FieldsFunc(a.text("skills"), func(r rune) bool { return r == ',' || r == ';' || r == '\n' }) {
-			if name = strings.TrimSpace(name); name == "" {
-				continue
-			}
-			if known, ok := im.skills[strings.ToLower(name)]; ok {
-				names = append(names, known)
-			} else {
-				fail("Không có skill %q trong thư viện.", name)
-			}
-		}
-		f.Skills = store.NameList(names)
 	}
 	if len(problems) > 0 {
 		return nil, 0, badRequest(strings.Join(problems, " "))

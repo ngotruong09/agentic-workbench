@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type Chat, type ChatFile, type ChatMessage, type McpServer, type Project, type Provider, type ToolPick } from "../api";
 import { ToolChooser, pickFor, pickLabel, setPick } from "../McpTools";
-import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, dueTime, message, money, num, toggle, useAction, usePoll, useStored, when } from "../ui";
+import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, dueTime, message, money, num, toggle, useAction, usePoll, useSavedFlag, useStored, when } from "../ui";
 
 /** Trùng với giới hạn của backend, để báo ngay mà không phải gửi cả file lên. */
 const MAX_FILES = 10;
@@ -39,16 +39,38 @@ export default function ChatPage({ id }: { id: number | null }) {
   const providers = usePoll(api.providers, 30000);
   const projects = usePoll(api.projects, 30000);
   const mcpServers = usePoll(api.mcpServers, 30000);
+  // Khung danh sách phiên thu gọn được thành một dải hẹp, để cuộc trò chuyện rộng hơn; lựa chọn được nhớ cho lần sau.
+  const [mini, toggleMini] = useSavedFlag("workbench.chatSideMini");
+  const live = list?.chats.filter((c) => c.status === "running").length ?? 0;
 
   return (
-    <div className="chat">
+    <div className={mini ? "chat chat-mini" : "chat"}>
       <aside className="chat-side" aria-label="Các phiên chat">
-        <a className="chat-new" href="#/chat" aria-current={id === null ? "page" : undefined}>
-          <Icon name="plus" size={16} />
-          Phiên mới
-        </a>
+        <div className="chat-side-head">
+          <a className="chat-new" href="#/chat" aria-current={id === null ? "page" : undefined} title={mini ? "Phiên mới" : undefined}>
+            <Icon name="plus" size={16} />
+            <span className="chat-new-label">Phiên mới</span>
+          </a>
+          <button
+            type="button"
+            className="ghost chat-side-toggle"
+            onClick={toggleMini}
+            aria-expanded={!mini}
+            aria-controls="chat-sessions"
+            aria-label={mini ? "Mở danh sách phiên" : "Thu gọn danh sách phiên"}
+            title={mini ? "Mở danh sách phiên" : "Thu gọn danh sách phiên"}
+          >
+            <Icon name="back" size={16} />
+          </button>
+        </div>
+        {mini && live > 0 && (
+          <span className="chat-side-live" title={`${live} phiên đang trả lời`}>
+            <span className="dot dot-live" aria-hidden="true" />
+            <span aria-label={`${live} phiên đang trả lời`}>{live}</span>
+          </span>
+        )}
         <ErrorText>{chats.error}</ErrorText>
-        <ul className="chat-sessions">
+        <ul className="chat-sessions" id="chat-sessions">
           {list?.chats.map((c) => (
             <li key={c.id}>
               <a href={`#/chat/${c.id}`} aria-current={c.id === id ? "page" : undefined}>
@@ -981,6 +1003,18 @@ function Composer(props: {
           {textOnly ? "Agent này chỉ nhận file chữ và Excel. " : "Nhận file chữ, ảnh, PDF, Excel. "}
           Nội dung và file được gửi tới {chat.providerName}: đừng đính kèm mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
         </span>
+        <button
+          type="button"
+          className="ghost"
+          disabled={running || busy || !props.hasTalk}
+          title="Gửi ngay chữ OK cho agent, khi agent hỏi bạn có đồng ý không. Phần đang gõ dở vẫn giữ nguyên."
+          onClick={() => {
+            // Trả lời nhanh: gửi riêng chữ OK, không đụng tới tin nhắn và file đang soạn dở.
+            if (!busy && !running) void props.onSend({ text: "OK", files: [] });
+          }}
+        >
+          OK
+        </button>
         <button
           type="button"
           className="ghost"

@@ -343,6 +343,27 @@ export function useStored<T>(key: string, initial: T) {
   return [value, setValue] as const;
 }
 
+/** Một lựa chọn bật/tắt của giao diện (ví dụ thu gọn một khung), nhớ trong trình duyệt cho những lần mở sau. */
+export function useSavedFlag(key: string) {
+  const [on, setOn] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const flip = () =>
+    setOn((was) => {
+      try {
+        localStorage.setItem(key, was ? "0" : "1");
+      } catch {
+        // Không lưu được thì lựa chọn chỉ giữ tới khi tải lại trang.
+      }
+      return !was;
+    });
+  return [on, flip] as const;
+}
+
 /** Chạy một thao tác bất đồng bộ, giữ trạng thái đang chạy và lỗi để hiển thị. */
 export function useAction() {
   const [busy, setBusy] = useState(false);

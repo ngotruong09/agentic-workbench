@@ -161,7 +161,7 @@ func TestMCPProtocol(t *testing.T) {
 		} `json:"tools"`
 	}
 	json.Unmarshal(c.request("tools/list", nil).Result, &list)
-	writes := map[string]bool{"create_task": true, "update_task": true, "run_task": true, "stop_task": true, "create_task_from_template": true,
+	writes := map[string]bool{"create_task": true, "update_task": true, "run_task": true, "stop_task": true, "create_task_from_template": true, "create_template": true, "update_template": true,
 		"create_crew": true, "update_crew": true, "create_skill": true, "update_skill": true, "create_schedule": true, "create_project": true}
 	names := map[string]bool{}
 	for _, tool := range list.Tools {
@@ -181,7 +181,7 @@ func TestMCPProtocol(t *testing.T) {
 	}
 	// 16 tool xem và quản lý task (kể cả get_logs và hai tool của mẫu task), cộng tool của các nhóm bật sẵn khác (xem
 	// TestMCPGroupsHideAndBlockTools).
-	if len(list.Tools) != 27 {
+	if len(list.Tools) != 29 {
 		t.Errorf("có %d tool, muốn 26", len(list.Tools))
 	}
 
@@ -229,7 +229,7 @@ func TestMCPProtocol(t *testing.T) {
 		Tools   []string `json:"tools"`
 	}
 	if code := e.call("GET", "/api/mcp-info", nil, &info); code != http.StatusOK || info.URL != e.srv.URL+MCPPath || info.Command == "" ||
-		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 27 {
+		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 29 {
 		t.Errorf("mcp-info: HTTP %d %+v", code, info)
 	}
 }

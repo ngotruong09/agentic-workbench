@@ -49,14 +49,28 @@ func crewProps() map[string]any {
 	}
 }
 
+// templateProps là các trường của một mẫu task, viết bằng tên như ở create_task. Mẫu không mang giờ hẹn hay hạn chót.
+func templateProps(extra map[string]any) map[string]any {
+	return with(map[string]any{
+		"name":     pStr("Tên mẫu, để gọi lại sau này. Bỏ trống thì lấy tiêu đề. Không trùng tên mẫu đã có."),
+		"title":    pStr("Tiêu đề của task sẽ tạo từ mẫu."),
+		"prompt":   pStr("Nội dung giao việc của task sẽ tạo từ mẫu: mô tả đầy đủ việc cần làm, vì agent nhận task chỉ đọc được phần này."),
+		"assignee": pStr(`Người nhận, đúng như trường assignee của list_assignees: "Tôi", "Cụm <tên cụm>", hoặc "<tên provider> · <model>". Chuỗi rỗng là chưa gán, chọn lúc tạo task.`),
+		"project":  pStr("Tên project (xem list_projects). Bắt buộc khi giao cho agent hoặc cụm agent. Chuỗi rỗng là không gắn project."),
+		"priority": pStr("Độ ưu tiên: high, normal hoặc low. Mặc định normal."),
+		"skills":   pList("Tên các skill trong thư viện (xem list_skills) mà agent nhận task được dùng."),
+	}, extra)
+}
+
 func mcpMoreTools() []mcpTool {
 	taskID := map[string]any{"id": pInt("Số của task.")}
 	return []mcpTool{
 		// ---------- Xem ----------
 		{
 			name: "list_templates", group: store.MCPGroupView, title: "Mẫu task",
-			desc: "Các mẫu task người dùng đã soạn cho những việc hay lặp lại: tên mẫu, tiêu đề và nội dung giao việc của task sẽ tạo, người nhận, project. Mẫu có problem khác rỗng thì chưa dùng được cho tới khi người dùng sửa.",
-			run:  (*server).mcpTemplates,
+			desc:  "Các mẫu task đã soạn cho những việc hay lặp lại: tên mẫu, tiêu đề và nội dung giao việc của task sẽ tạo, người nhận, project. Nội dung giao việc dài bị cắt bớt; gửi name để lấy riêng một mẫu với nội dung đầy đủ. Mẫu có problem khác rỗng thì chưa dùng được cho tới khi được sửa.",
+			props: map[string]any{"name": pStr("Tên một mẫu: chỉ trả về mẫu đó, với nội dung giao việc đầy đủ. Bỏ trống thì trả mọi mẫu.")},
+			run:   (*server).mcpTemplates,
 		},
 		{
 			name: "get_crew", group: store.MCPGroupView, title: "Chi tiết cụm agent",
@@ -96,8 +110,26 @@ func mcpMoreTools() []mcpTool {
 			},
 		},
 
-		// ---------- Duyệt và xóa task ----------
 		// ---------- Task ----------
+		{
+			name: "create_template", group: store.MCPGroupTask, title: "Soạn mẫu task",
+			desc:     "Soạn một mẫu task mới cho việc hay lặp lại, để sau này tạo task bằng create_task_from_template hoặc ở trang Mẫu task. Chưa tạo task nào. Chỉ soạn khi người dùng bảo. Mẫu mới không bật tự nhận kết quả hay lập plan trước; hai tùy chọn đó người dùng chọn ở trang Mẫu task.",
+			props:    templateProps(nil),
+			required: []string{"title"},
+			verb:     "tạo",
+			run:      (*server).mcpCreateTemplate,
+		},
+		{
+			name: "update_template", group: store.MCPGroupTask, title: "Sửa mẫu task",
+			desc: "Sửa một mẫu task đã có. Chỉ những trường có gửi mới đổi; trường gửi lên thay toàn bộ giá trị cũ, nên trước khi sửa prompt hãy đọc nội dung đầy đủ bằng list_templates với name. Task đã tạo từ mẫu không đổi theo; chuỗi tuần tự dùng mẫu này thì theo bản mới. Chỉ sửa khi người dùng bảo.",
+			props: templateProps(map[string]any{
+				"template": pStr("Tên hiện tại của mẫu cần sửa, đúng như trường name của list_templates."),
+				"name":     pStr("Tên mới của mẫu, nếu muốn đổi tên."),
+			}),
+			required: []string{"template"},
+			verb:     "sửa",
+			run:      (*server).mcpUpdateTemplate,
+		},
 		{
 			name: "create_task_from_template", group: store.MCPGroupTask, title: "Tạo task từ mẫu",
 			desc: "Tạo một task mới ở cột Cần làm từ một mẫu task (xem list_templates): người nhận, project, ưu tiên và các tùy chọn lấy theo mẫu, trừ thứ nào được chọn lại bằng assignee, project, priority cho riêng task này (mẫu không đổi). Mặc định task chưa chạy; đặt run là true để đưa ngay vào hàng chờ cho agent hoặc cụm agent làm (agent sẽ sửa file thật trong project).",
@@ -113,6 +145,16 @@ func mcpMoreTools() []mcpTool {
 			required: []string{"template"},
 			verb:     "tạo",
 			run:      (*server).mcpCreateFromTemplate,
+		},
+		// ---------- Duyệt và xóa task ----------
+		{
+			name: "delete_template", group: store.MCPGroupDecide, title: "Xóa mẫu task",
+			desc:        "Xóa hẳn một mẫu task, không khôi phục được. Task đã tạo từ mẫu vẫn còn. Mẫu đang là một bước của chuỗi tuần tự thì không xóa được qua đây. Chỉ xóa khi người dùng bảo xóa đúng mẫu đó.",
+			props:       map[string]any{"template": pStr("Tên của mẫu cần xóa, đúng như trường name của list_templates.")},
+			required:    []string{"template"},
+			verb:        "xóa",
+			destructive: true,
+			run:         (*server).mcpDeleteTemplate,
 		},
 		{
 			name: "approve_plan", group: store.MCPGroupDecide, title: "Duyệt plan",

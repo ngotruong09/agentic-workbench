@@ -29,7 +29,7 @@ func (c *mcpClient) toolNames() []string {
 	names := []string{}
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
-		if destructive := tool.Name == "delete_task" || tool.Name == "discard_task"; tool.Annotations.Destructive != destructive {
+		if destructive := tool.Name == "delete_task" || tool.Name == "discard_task" || tool.Name == "delete_template"; tool.Annotations.Destructive != destructive {
 			c.e.t.Errorf("tool %s: destructiveHint = %v", tool.Name, tool.Annotations.Destructive)
 		}
 	}
@@ -63,12 +63,12 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 
 	// Mặc định: nhóm xem, task, cụm, skill, lịch, project bật; bốn nhóm còn lại tắt.
 	names := c.toolNames()
-	for _, hidden := range []string{"delete_task", "accept_task", "discard_task", "approve_plan", "create_provider", "list_mcp_servers", "create_mcp_server", "update_permissions"} {
+	for _, hidden := range []string{"delete_template", "delete_task", "accept_task", "discard_task", "approve_plan", "create_provider", "list_mcp_servers", "create_mcp_server", "update_permissions"} {
 		if slices.Contains(names, hidden) {
 			t.Errorf("tool %s thuộc nhóm tắt sẵn mà vẫn hiện", hidden)
 		}
 	}
-	for _, shown := range []string{"overview", "get_crew", "get_skill", "get_permissions", "create_task", "create_crew", "update_crew", "create_skill", "update_skill", "create_schedule", "create_project"} {
+	for _, shown := range []string{"create_template", "update_template", "overview", "get_crew", "get_skill", "get_permissions", "create_task", "create_crew", "update_crew", "create_skill", "update_skill", "create_schedule", "create_project"} {
 		if !slices.Contains(names, shown) {
 			t.Errorf("thiếu tool %s", shown)
 		}
@@ -141,7 +141,7 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 
 	// Bật hết: đủ mọi tool, và việc bật tắt được ghi nhật ký.
 	e.allowGroups(store.MCPGroups...)
-	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 35 {
+	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 38 {
 		t.Errorf("bật hết nhóm: %d tool, muốn %d", len(names), len(mcpTools))
 	}
 	activity, _ := e.st.ListActivity(context.Background(), 1)

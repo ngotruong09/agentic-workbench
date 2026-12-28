@@ -20,6 +20,8 @@
 
 Workbench không commit. Khi thấy ổn, bạn tự commit trong thư mục dự án.
 
+**Thu gọn menu bên trái.** Bấm mũi tên cạnh chữ Workbench để menu chỉ còn một dải biểu tượng, nhường chỗ cho nội dung (rê chuột vào biểu tượng để xem tên trang); bấm lần nữa để mở lại. Lựa chọn được nhớ cho lần mở sau.
+
 ## Bảng task
 
 Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và số token đã dùng. Lọc được theo project, người nhận, độ ưu tiên, và tìm theo tiêu đề, nội dung hoặc `#số`. Bảng vừa khít chiều cao màn hình: cột nào nhiều thẻ thì cột đó tự cuộn.
@@ -107,7 +109,8 @@ Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** v
 - **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu thì hiện một hộp nhỏ có ba ô **Project**, **Người nhận**, **Ưu tiên**, điền sẵn theo mẫu. Giữ nguyên hoặc đổi rồi bấm **Tạo task**: task mới nằm ở cột `Cần làm` và không tự chạy. Giao cho agent hoặc cụm agent thì có thêm nút **Tạo và chạy**. Thứ bạn đổi chỉ áp cho task đó, mẫu giữ nguyên.
 - **Đổi cả tiêu đề, nội dung trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
 - **Lưu task có sẵn thành mẫu.** Trong trang của task, bấm **Lưu thành mẫu**.
-- **Nhờ agent tạo.** Trong Chat, nói “tạo task từ mẫu …” là agent tạo giúp, đổi được tiêu đề, nội dung, project, người nhận và ưu tiên riêng cho lần đó. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được. Agent chỉ xem và dùng mẫu; soạn, sửa, xóa mẫu thì bạn làm trên giao diện.
+- **Nhờ agent tạo.** Trong Chat, nói “tạo task từ mẫu …” là agent tạo giúp, đổi được tiêu đề, nội dung, project, người nhận và ưu tiên riêng cho lần đó. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được.
+- **Nhờ agent soạn và sửa mẫu.** Nói “lưu việc này thành mẫu …” hoặc “sửa mẫu … thành …” là agent soạn hoặc sửa giúp: tên mẫu, tiêu đề, nội dung, người nhận, project, ưu tiên, skill. Hai tùy chọn duyệt plan trước và tự nhận kết quả, cùng MCP server của mẫu, vẫn do bạn chọn ở trang Mẫu task; mẫu agent sửa thì giữ nguyên những thứ đó. Agent chỉ xóa được mẫu khi bạn bật nhóm **Duyệt và xóa task** ở Cài đặt, và không xóa được mẫu đang nằm trong một chuỗi. Chuỗi tuần tự thì agent không tạo hay sửa.
 - Sửa hay xóa mẫu không đụng tới các task đã tạo từ nó. Tên mẫu không được trùng nhau; để trống thì mẫu lấy tên theo tiêu đề.
 - Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa**. Bấm **Sửa** để chọn lại cho mẫu, hoặc bấm **Tạo task** rồi chọn lại trong hộp tạo task cho riêng lần đó.
 
@@ -133,6 +136,8 @@ Trang **Chat** dùng để trao đổi với agent trước khi giao việc: là
 
 **Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model và MCP server đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
 
+**Thu gọn danh sách phiên.** Bấm mũi tên cạnh nút **Phiên mới** để khung danh sách phiên bên trái thu lại thành một dải hẹp, nhường chỗ cho cuộc trò chuyện; dải đó vẫn có nút mở lại, nút tạo phiên mới và số phiên đang trả lời. Lựa chọn được nhớ cho lần mở sau.
+
 **Agent trong phiên chat không sửa file.** Nó đọc được file bạn đính kèm và thư mục của project đã gắn, không sửa file và không chạy lệnh. Với Claude Code, nếu **Cài đặt** đang bật “dùng mọi tool” thì agent tra thêm được web. Trong lúc agent trả lời, các bước nó làm hiện ngay trong khung chat; bấm **Dừng** để ngắt.
 
 **Agent biết workbench đang có gì.** Phiên chat mở ra với ô **workbench** tick sẵn, tức là được nối vào [cổng MCP của workbench](mcp-workbench.md#nối-agent-khác-vào-workbench-mcp), nên bạn hỏi thẳng được: “có project X không”, “task nào đang lỗi”, “hôm nay dùng bao nhiêu token”. Agent cũng tạo, sửa, cho chạy và dừng task khi bạn bảo, ví dụ “tạo task … giao cho Claude Code, project Demo, rồi cho chạy luôn”; tạo và sửa cụm agent, skill, tạo lịch, thêm project cũng được. Agent được làm những gì là do bạn tick ở **Cài đặt**, xem [Chọn agent được làm gì](mcp-workbench.md#chọn-agent-được-làm-gì).
@@ -156,6 +161,8 @@ Phiên nào chỉ cần trò chuyện hoặc đọc code thì bỏ tick **workbe
 - Provider chuẩn OpenAI chỉ nhận file chữ và Excel, mỗi file tối đa 200 KB chữ.
 - File Excel phải không mã hóa, giống như ở Nhập Excel.
 - File nằm trong `data\chats\<số phiên>\` và bị xóa cùng phiên. Nội dung tin nhắn và file được gửi tới provider của phiên, nên đừng đính kèm mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
+
+**Trả lời nhanh OK.** Khi agent hỏi bạn có đồng ý không, bấm nút **OK** cạnh nút Chốt danh sách task: workbench gửi ngay chữ “OK” cho agent, khỏi phải gõ. Tin nhắn và file bạn đang soạn dở vẫn giữ nguyên.
 
 **Chốt thành task.**
 

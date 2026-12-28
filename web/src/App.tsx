@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "./api";
-import { Icon, Meter, num, usePoll, type IconName } from "./ui";
+import { Icon, Meter, num, usePoll, useSavedFlag, type IconName } from "./ui";
 import ActivityPage from "./pages/Activity";
 import ChatPage from "./pages/Chat";
 import CrewsPage from "./pages/Crews";
@@ -102,6 +102,8 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
   },
 ];
 
+const MINI_KEY = "workbench.sidebarMini";
+
 function useRoute() {
   const read = () => window.location.hash.replace(/^#/, "") || "/tasks";
   const [route, setRoute] = useState(read);
@@ -116,6 +118,8 @@ function useRoute() {
 export default function App() {
   const route = useRoute();
   const status = usePoll(api.status, 3000);
+  // Thanh bên thu gọn (chỉ còn biểu tượng) hay mở rộng; lựa chọn được nhớ cho lần mở sau.
+  const [mini, toggleMini] = useSavedFlag(MINI_KEY);
   const section = "/" + (route.split("/")[1] ?? "");
   // Trang chi tiết task nằm dưới trang đã mở nó (#/tasks/12, #/list/12, #/gantt/12, …), để nút quay về trả đúng chỗ.
   const taskId = route.match(/^\/(?:tasks|list|gantt|usage|reports|activity)\/(\d+)$/)?.[1];
@@ -129,19 +133,37 @@ export default function App() {
   const wide = !taskId && ["/tasks", "/chat", "/gantt", "/list", "/templates"].includes(current.path);
 
   return (
-    <div className="shell">
+    <div className={mini ? "shell shell-mini" : "shell"}>
       <aside className="sidebar">
-        <a className="brand" href="#/tasks">
-          <span className="brand-mark" aria-hidden="true">
-            W
-          </span>
-          <span className="brand-name">Workbench</span>
-        </a>
+        <div className="side-head">
+          <a className="brand" href="#/tasks" title="Workbench">
+            <span className="brand-mark" aria-hidden="true">
+              W
+            </span>
+            <span className="brand-name">Workbench</span>
+          </a>
+          <button
+            type="button"
+            className="side-toggle"
+            onClick={toggleMini}
+            aria-expanded={!mini}
+            aria-label={mini ? "Mở rộng menu" : "Thu gọn menu"}
+            title={mini ? "Mở rộng menu" : "Thu gọn menu, chỉ để lại biểu tượng"}
+          >
+            <Icon name="back" size={16} />
+          </button>
+        </div>
         <nav className="nav" aria-label="Điều hướng chính">
           {NAV.map((item) => (
-            <a key={item.path} className="nav-item" href={`#${item.path}`} aria-current={current.path === item.path ? "page" : undefined}>
+            <a
+              key={item.path}
+              className="nav-item"
+              href={`#${item.path}`}
+              aria-current={current.path === item.path ? "page" : undefined}
+              title={mini ? item.label : undefined}
+            >
               <Icon name={item.icon} />
-              <span>{item.label}</span>
+              <span className="nav-label">{item.label}</span>
               {item.path === "/tasks" && s && s.review > 0 && (
                 <span className="nav-badge">
                   {s.review}
@@ -169,6 +191,12 @@ export default function App() {
             ) : (
               <span className="side-note">Không đặt trần ngày</span>
             )}
+            {/* Bản rút gọn, chỉ hiện khi thanh bên thu lại. */}
+            <span className="side-mini" title={`${s.running} đang chạy · ${s.queued} chờ · ${num(s.tokensToday)} token mới hôm nay`}>
+              <span className={s.running > 0 ? "dot dot-live" : "dot"} aria-hidden="true" />
+              <span className="side-mini-count">{s.running}</span>
+              {s.dailyTokenCap > 0 && <span className="side-note">{Math.round((s.tokensToday / s.dailyTokenCap) * 100)}%</span>}
+            </span>
           </div>
         )}
       </aside>

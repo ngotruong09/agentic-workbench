@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -375,7 +376,20 @@ func (s *server) mcpTemplateView(ctx context.Context, t store.TaskTemplate) (map
 	}, nil
 }
 
-func (s *server) mcpTemplates(ctx context.Context, _ mcpArgs) (any, int64, error) {
+func (s *server) mcpTemplates(ctx context.Context, a mcpArgs) (any, int64, error) {
+	// Hỏi riêng một mẫu thì trả nội dung giao việc đầy đủ, để agent sửa mẫu không viết đè lên phần nó chưa đọc.
+	if name := a.text("name"); name != "" {
+		t, err := s.mcpTemplateNamed(ctx, name)
+		if err != nil {
+			return nil, 0, err
+		}
+		v, err := s.mcpTemplateView(ctx, t)
+		if err != nil {
+			return nil, 0, err
+		}
+		v["prompt"] = t.Prompt
+		return map[string]any{"templates": []map[string]any{v}}, 0, nil
+	}
 	templates, err := s.store.ListTaskTemplates(ctx)
 	if err != nil {
 		return nil, 0, err
@@ -391,25 +405,148 @@ func (s *server) mcpTemplates(ctx context.Context, _ mcpArgs) (any, int64, error
 	return map[string]any{"templates": out}, 0, nil
 }
 
-func (s *server) mcpCreateFromTemplate(ctx context.Context, a mcpArgs) (any, int64, error) {
-	name := a.text("template")
+// mcpTemplateNamed tìm một mẫu theo tên. Tên đúng từng chữ được ưu tiên; không có thì so không phân biệt hoa thường.
+func (s *server) mcpTemplateNamed(ctx context.Context, name string) (store.TaskTemplate, error) {
 	if name == "" {
-		return nil, 0, badRequest("Thiếu template: tên của mẫu task (xem list_templates).")
+		return store.TaskTemplate{}, badRequest("Thiếu tên của mẫu task (xem list_templates).")
 	}
+	templates, err := s.store.ListTaskTemplates(ctx)
+	if err != nil {
+		return store.TaskTemplate{}, err
+	}
+	for _, t := range templates {
+		if t.Name == name {
+			return t, nil
+		}
+	}
+	t, n := named(templates, name, func(t store.TaskTemplate) string { return t.Name })
+	switch n {
+	case 0:
+		return t, badRequest(fmt.Sprintf("Không có mẫu task nào tên %q. Gọi list_templates để xem tên các mẫu.", name))
+	case 1:
+		return t, nil
+	}
+	return t, badRequest(fmt.Sprintf("Có %d mẫu task tên giống %q, chỉ khác chữ hoa chữ thường. Hãy ghi đúng từng chữ như trong list_templates.", n, name))
+}
+
+func (s *server) mcpCreateTemplate(ctx context.Context, a mcpArgs) (any, int64, error) {
+	return s.mcpSaveTemplate(ctx, a, nil)
+}
+
+func (s *server) mcpUpdateTemplate(ctx context.Context, a mcpArgs) (any, int64, error) {
+	old, err := s.mcpTemplateNamed(ctx, a.text("template"))
+	if err != nil {
+		return nil, 0, err
+	}
+	changed := false
+	for _, key := range []string{"name", "title", "prompt", "assignee", "project", "priority", "skills"} {
+		changed = changed || a.has(key)
+	}
+	if !changed {
+		return nil, 0, badRequest("Chưa gửi gì để sửa: hãy gửi ít nhất một trong name, title, prompt, assignee, project, priority, skills.")
+	}
+	return s.mcpSaveTemplate(ctx, a, &old)
+}
+
+// mcpSaveTemplate tạo một mẫu mới (old là nil) hoặc ghi lại mẫu old với những trường agent có gửi. Mẫu được kiểm tra
+// như một task và như mẫu soạn trên web: không mang giờ hẹn hay hạn chót. Tự nhận kết quả và lập plan trước không đặt
+// được qua đây: mẫu mới thì tắt, mẫu cũ thì giữ nguyên như người dùng đã chọn.
+func (s *server) mcpSaveTemplate(ctx context.Context, a mcpArgs, old *store.TaskTemplate) (any, int64, error) {
+	im, err := s.newImporter(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	f, name := store.TaskFields{}, ""
+	if old != nil {
+		f, name = old.Fields(), old.Name
+	}
+	var problems []string
+	mcpApplyFields(a, im, &f, func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) })
+	if len(problems) > 0 {
+		return nil, 0, badRequest(strings.Join(problems, " "))
+	}
+	f.DueDate, f.StartAt = "", 0
+	if err := s.cleanTask(ctx, &f); err != nil {
+		return nil, 0, err
+	}
+	if a.has("name") {
+		name = a.text("name")
+	}
+	if name = strings.TrimSpace(name); name == "" {
+		name = f.Title // không đặt tên thì mẫu mang tiêu đề của task
+	}
+	if utf8.RuneCountInString(name) > maxTitleRunes {
+		return nil, 0, badRequest("Tên mẫu dài quá " + strconv.Itoa(maxTitleRunes) + " ký tự.")
+	}
+	// Agent gọi mẫu theo tên, không phân biệt hoa thường, nên không để hai mẫu chỉ khác nhau ở chữ hoa chữ thường.
 	templates, err := s.store.ListTaskTemplates(ctx)
 	if err != nil {
 		return nil, 0, err
 	}
-	var tpl *store.TaskTemplate
-	for i := range templates {
-		if strings.EqualFold(templates[i].Name, name) {
-			tpl = &templates[i]
-			break
+	for _, other := range templates {
+		if (old == nil || other.ID != old.ID) && fold(other.Name) == fold(name) {
+			return nil, 0, badRequest(fmt.Sprintf("Đã có mẫu task tên %q, hãy chọn tên khác.", other.Name))
 		}
 	}
-	if tpl == nil {
-		return nil, 0, badRequest(fmt.Sprintf("Không có mẫu task nào tên %q. Gọi list_templates để xem tên các mẫu.", name))
+	var t store.TaskTemplate
+	tool, what := "create_template", fmt.Sprintf("tạo mẫu task %q.", name)
+	if old == nil {
+		t, err = s.store.CreateTaskTemplate(ctx, name, f)
+	} else {
+		tool, what = "update_template", fmt.Sprintf("sửa mẫu task %q.", old.Name)
+		if name != old.Name {
+			what = fmt.Sprintf("sửa mẫu task %q, đổi tên thành %q.", old.Name, name)
+		}
+		t, err = s.store.UpdateTaskTemplate(ctx, old.ID, name, f)
 	}
+	if errors.Is(err, store.ErrDuplicate) {
+		return nil, 0, badRequest(fmt.Sprintf("Đã có mẫu task tên %q, hãy chọn tên khác.", name))
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	s.mcpNote(ctx, tool, nil, what)
+	v, err := s.mcpTemplateView(ctx, t)
+	if err != nil {
+		return nil, 0, err
+	}
+	v["prompt"] = t.Prompt
+	return v, 0, nil
+}
+
+// mcpDeleteTemplate xóa một mẫu. Mẫu còn nằm trong một chuỗi tuần tự thì không xóa: chuỗi đó sẽ hỏng, và việc gỡ
+// mẫu khỏi chuỗi là của người dùng.
+func (s *server) mcpDeleteTemplate(ctx context.Context, a mcpArgs) (any, int64, error) {
+	t, err := s.mcpTemplateNamed(ctx, a.text("template"))
+	if err != nil {
+		return nil, 0, err
+	}
+	chains, err := s.store.ListTaskChains(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	var used []string
+	for _, c := range chains {
+		if slices.Contains(c.Steps, t.ID) {
+			used = append(used, strconv.Quote(c.Name))
+		}
+	}
+	if len(used) > 0 {
+		return nil, 0, badRequest(fmt.Sprintf("Mẫu %q đang là một bước của chuỗi tuần tự %s nên chưa xóa: xóa thì chuỗi đó hỏng. Người dùng gỡ mẫu khỏi chuỗi ở trang Mẫu task trước, hoặc tự xóa mẫu ở đó.", t.Name, strings.Join(used, ", ")))
+	}
+	if err := s.store.DeleteTaskTemplate(ctx, t.ID); err != nil {
+		return nil, 0, err
+	}
+	s.mcpNote(ctx, "delete_template", nil, fmt.Sprintf("xóa mẫu task %q.", t.Name))
+	return map[string]any{"deleted": t.Name}, 0, nil
+}
+
+func (s *server) mcpCreateFromTemplate(ctx context.Context, a mcpArgs) (any, int64, error) {
+	found, err := s.mcpTemplateNamed(ctx, a.text("template"))
+	if err != nil {
+		return nil, 0, err
+	}
+	tpl := &found
 	f := tpl.Fields()
 	if v := a.text("title"); v != "" {
 		f.Title = v
@@ -459,7 +596,7 @@ func (s *server) mcpCreateFromTemplate(ctx context.Context, a mcpArgs) (any, int
 	case errors.As(err, &bad) && picked:
 		return nil, 0, badRequest(fmt.Sprintf("Chưa tạo được task từ mẫu %q: %s", tpl.Name, bad.Error()))
 	case errors.As(err, &bad):
-		return nil, 0, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Chỉ người dùng sửa được mẫu, ở trang Mẫu task.", tpl.Name, bad.Error()))
+		return nil, 0, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Sửa mẫu bằng update_template, hoặc người dùng sửa ở trang Mẫu task.", tpl.Name, bad.Error()))
 	}
 	if err != nil {
 		return nil, 0, err
