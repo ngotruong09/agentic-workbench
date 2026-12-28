@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"workbench/internal/engine"
@@ -49,13 +50,14 @@ func (s *session) card(ctx context.Context, t store.Task, note string) (string, 
 	if t.Error != "" {
 		sb.WriteString("\n" + t.Error)
 	}
-	if t.Status == store.StatusTodo || t.Status == store.StatusQueued {
-		if blocked, err := b.eng.Blocked(ctx, t); err == nil && len(blocked) > 0 {
-			ids := make([]string, len(blocked))
-			for i, id := range blocked {
-				ids[i] = fmt.Sprintf("#%d", id)
-			}
-			sb.WriteString("\nCòn chờ " + strings.Join(ids, ", ") + " xong.")
+	// Thứ tự giữa các task (ví dụ các bước của một chuỗi): task này chờ ai, và ai đang chờ nó. Viết dạng /t12 để bấm
+	// vào là mở thẻ của task kia.
+	if wait := s.waiting(ctx, t); len(wait) > 0 {
+		sb.WriteString("\nCòn chờ task trước xong: " + refs(wait, "/t"))
+	}
+	if t.Status != store.StatusDone && t.Status != store.StatusDiscarded {
+		if next, err := b.st.OpenDependents(ctx, t.ID); err == nil && len(next) > 0 {
+			sb.WriteString("\nTask đang chờ task này xong: " + refs(next, "/t"))
 		}
 	}
 	if t.Tokens > 0 {
@@ -139,6 +141,36 @@ func (s *session) card(ctx context.Context, t store.Task, note string) (string, 
 		sb.WriteString("\n\n" + hint)
 	}
 	return sb.String(), kb
+}
+
+// waiting trả về các task mà t còn phải chờ xong trước khi tới lượt nó; rỗng nếu t không chờ ai hoặc đã qua bước chờ.
+func (s *session) waiting(ctx context.Context, t store.Task) []int64 {
+	if len(t.DependsOn) == 0 || (t.Status != store.StatusTodo && t.Status != store.StatusQueued) {
+		return nil
+	}
+	blocked, err := s.b.eng.Blocked(ctx, t)
+	if err != nil {
+		return nil
+	}
+	return blocked
+}
+
+// refs viết một dãy số task, mỗi số có prefix đứng trước: "#" để đọc, "/t" để bấm mở thẻ.
+func refs(ids []int64, prefix string) string {
+	out := make([]string, len(ids))
+	for i, id := range ids {
+		out[i] = prefix + strconv.FormatInt(id, 10)
+	}
+	return strings.Join(out, ", ")
+}
+
+// listLine là dòng của task trong một danh sách, ghi thêm task nó còn chờ nếu có.
+func (s *session) listLine(ctx context.Context, t store.Task) string {
+	line := taskLine(t)
+	if wait := s.waiting(ctx, t); len(wait) > 0 {
+		line += " (chờ " + refs(wait, "#") + ")"
+	}
+	return line
 }
 
 // taskLine là một dòng trong danh sách task; "/t12" bấm được trên Telegram để mở thẻ của task.

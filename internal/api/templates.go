@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"workbench/internal/engine"
 	"workbench/internal/store"
 )
 
@@ -162,16 +163,62 @@ func (s *server) createTaskFromTemplate(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	task, err := s.newTask(ctx, t.Fields(), store.StatusTodo, false, nil)
-	var bad badRequest
-	if errors.As(err, &bad) {
-		return nil, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Hãy sửa mẫu rồi thử lại.", t.Name, bad.Error()))
-	}
+	task, err := s.templateTask(ctx, t, false)
 	if err != nil {
 		return nil, err
 	}
 	v, err := s.view(ctx, task)
 	return created{v}, err
+}
+
+// templateTask tạo một task ở Cần làm từ mẫu. run là cho chạy ngay; mẫu của việc bạn tự làm thì run không có tác dụng.
+func (s *server) templateTask(ctx context.Context, t store.TaskTemplate, run bool) (store.Task, error) {
+	f := t.Fields()
+	task, err := s.newTask(ctx, f, store.StatusTodo, run && store.Automated(f.Assignee), nil)
+	var bad badRequest
+	if errors.As(err, &bad) {
+		return store.Task{}, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Hãy sửa mẫu rồi thử lại.", t.Name, bad.Error()))
+	}
+	return task, err
+}
+
+// ---------- Mẫu và chuỗi cho kênh khác ngoài HTTP ----------
+
+// Templates cho kênh nhận lệnh khác ngoài HTTP (bot Telegram) dùng mẫu task và chuỗi tuần tự theo đúng quy tắc của API.
+type Templates struct{ s *server }
+
+func NewTemplates(st *store.Store, eng *engine.Engine) Templates {
+	return Templates{&server{store: st, engine: eng}}
+}
+
+// CheckTemplate trả lỗi nói vì sao mẫu chưa dùng được (thứ nó trỏ tới đã bị xóa); nil là dùng được.
+func (t Templates) CheckTemplate(ctx context.Context, tpl store.TaskTemplate) error {
+	_, err := t.s.templateFields(ctx, tpl)
+	return err
+}
+
+// CheckChain trả lỗi nói bước nào của chuỗi chưa dùng được và vì sao; nil là dùng được.
+func (t Templates) CheckChain(ctx context.Context, c store.TaskChain) error {
+	_, err := t.s.chainFields(ctx, c)
+	return err
+}
+
+// FromTemplate tạo một task từ mẫu, như POST /api/task-templates/{id}/tasks. run là cho chạy ngay.
+func (t Templates) FromTemplate(ctx context.Context, id int64, run bool) (store.Task, error) {
+	tpl, err := t.s.store.GetTaskTemplate(ctx, id)
+	if err != nil {
+		return store.Task{}, err
+	}
+	return t.s.templateTask(ctx, tpl, run)
+}
+
+// FromChain tạo các task của một chuỗi, như POST /api/task-chains/{id}/tasks. run là cho chạy ngay.
+func (t Templates) FromChain(ctx context.Context, id int64, run bool) ([]store.Task, error) {
+	c, err := t.s.store.GetTaskChain(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return t.s.newChainTasks(ctx, c, run)
 }
 
 // ---------- Mẫu task qua cổng MCP ----------

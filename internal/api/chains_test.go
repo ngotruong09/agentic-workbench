@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -119,5 +120,75 @@ func TestTaskChains(t *testing.T) {
 	var tpls struct{ Templates []templateView }
 	if e.call("GET", "/api/task-templates", nil, &tpls); len(tpls.Templates) != 3 || e.taskCount() != before {
 		t.Errorf("sau khi xóa chuỗi: %d mẫu, %d task", len(tpls.Templates), e.taskCount())
+	}
+}
+
+// Templates là lối vào cho kênh khác ngoài HTTP (bot Telegram): cùng quy tắc với API, và run thì cho chạy ngay.
+func TestTemplatesForOtherChannels(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	ctx := context.Background()
+	tpl := func(body map[string]any) store.TaskTemplate {
+		t.Helper()
+		var v templateView
+		if code := e.call("POST", "/api/task-templates", body, &v); code != http.StatusCreated {
+			t.Fatalf("tạo mẫu %v: HTTP %d", body["title"], code)
+		}
+		return v.TaskTemplate
+	}
+	code := tpl(map[string]any{"title": "Viết code", "projectId": projectID, "providerId": providerID, "model": "haiku"})
+	mine := tpl(map[string]any{"title": "Tự kiểm tra", "assignee": "me"})
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, &hub)
+	byHub := tpl(map[string]any{"title": "Tóm tắt", "projectId": projectID, "providerId": hub.ID, "model": "m1"})
+	var chain, hubChain chainView
+	if c := e.call("POST", "/api/task-chains", map[string]any{"name": "Làm rồi kiểm", "steps": []int64{code.ID, mine.ID}}, &chain); c != http.StatusCreated {
+		t.Fatalf("tạo chuỗi: HTTP %d", c)
+	}
+	if c := e.call("POST", "/api/task-chains", map[string]any{"name": "Tóm tắt rồi kiểm", "steps": []int64{byHub.ID, mine.ID}}, &hubChain); c != http.StatusCreated {
+		t.Fatalf("tạo chuỗi thứ hai: HTTP %d", c)
+	}
+	ts := NewTemplates(e.st, e.eng)
+	if err := ts.CheckTemplate(ctx, code); err != nil {
+		t.Errorf("mẫu lành: %v", err)
+	}
+	if err := ts.CheckChain(ctx, chain.TaskChain); err != nil {
+		t.Errorf("chuỗi lành: %v", err)
+	}
+
+	// Tạo và chạy: task của agent vào hàng chờ ngay; mẫu của việc tự làm thì run không có tác dụng.
+	task, err := ts.FromTemplate(ctx, code.ID, true)
+	if err != nil || task.Title != "Viết code" || (task.Status != store.StatusQueued && task.Status != store.StatusRunning) {
+		t.Fatalf("tạo và chạy từ mẫu: %v %+v", err, task)
+	}
+	if own, err := ts.FromTemplate(ctx, mine.ID, true); err != nil || own.Status != store.StatusTodo {
+		t.Fatalf("mẫu việc tự làm: %v %+v", err, own)
+	}
+	tasks, err := ts.FromChain(ctx, chain.ID, false)
+	if err != nil || len(tasks) != 2 || tasks[0].Status != store.StatusTodo || !slices.Equal(tasks[1].DependsOn, []int64{tasks[0].ID}) {
+		t.Fatalf("tạo task từ chuỗi: %v %+v", err, tasks)
+	}
+
+	// Provider của mẫu bị xóa: mẫu và chuỗi báo lý do, và không task nào được tạo thêm.
+	var before, after struct{ Tasks []taskView }
+	e.call("GET", "/api/tasks", nil, &before)
+	if c := e.call("DELETE", "/api/providers/"+itoa(hub.ID), nil, nil); c != http.StatusOK {
+		t.Fatalf("xóa provider: HTTP %d", c)
+	}
+	if err := ts.CheckTemplate(ctx, byHub); err == nil {
+		t.Error("mẫu mất provider mà vẫn báo dùng được")
+	}
+	if err := ts.CheckChain(ctx, hubChain.TaskChain); err == nil || !strings.Contains(err.Error(), "Bước 1") {
+		t.Errorf("chuỗi có bước hỏng: %v", err)
+	}
+	if _, err := ts.FromTemplate(ctx, byHub.ID, true); err == nil || !strings.Contains(err.Error(), "chưa dùng được") {
+		t.Errorf("tạo task từ mẫu hỏng: %v", err)
+	}
+	if _, err := ts.FromChain(ctx, hubChain.ID, true); err == nil || !strings.Contains(err.Error(), "chưa dùng được") {
+		t.Errorf("tạo task từ chuỗi hỏng: %v", err)
+	}
+	e.call("GET", "/api/tasks", nil, &after)
+	if len(after.Tasks) != len(before.Tasks) {
+		t.Errorf("mẫu hỏng mà vẫn tạo thêm task: trước %d, sau %d", len(before.Tasks), len(after.Tasks))
 	}
 }

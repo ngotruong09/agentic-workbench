@@ -532,13 +532,13 @@ const TELEGRAM_STATE: Record<Telegram["state"], string> = {
 function TelegramSection() {
   const view = usePoll(api.telegram, 3000);
   const action = useAction();
-  const [form, setForm] = useState<{ token: string; enabled: boolean; details: boolean } | null>(null);
+  const [form, setForm] = useState<{ token: string; enabled: boolean; details: boolean; starts: boolean } | null>(null);
   const [note, setNote] = useState("");
   const data = view.data;
 
   // Điền form một lần từ cấu hình đang lưu; sau đó form là của bạn cho tới khi bấm Lưu.
   useEffect(() => {
-    if (data && !form) setForm({ token: "", enabled: data.enabled, details: data.details });
+    if (data && !form) setForm({ token: "", enabled: data.enabled, details: data.details, starts: data.starts });
   }, [data, form]);
 
   /** Chạy một thao tác trả về tình trạng mới của kết nối rồi hiện ngay, không chờ lượt tải kế tiếp. */
@@ -614,6 +614,17 @@ function TelegramSection() {
             </span>
           </span>
         </label>
+        <label className="check">
+          <input type="checkbox" checked={form.starts} onChange={(e) => setForm({ ...form, starts: e.target.checked })} />
+          <span>
+            Báo khi agent tự bắt đầu chạy
+            <span className="small">
+              Bot nhắn khi một task bắt đầu chạy mà không phải do bạn vừa bấm: lịch định kỳ tạo task, tới giờ bắt đầu đã hẹn, hoặc tới lượt
+              một bước trong chuỗi sau khi bước trước xong. Tin nhắn có nút Dừng agent. Không tick thì bot chỉ báo khi có kết quả hoặc khi
+              task cần bạn.
+            </span>
+          </span>
+        </label>
         <div className="actions">
           <button type="submit" disabled={action.busy || (!data.hasToken && !form.token.trim())}>
             Lưu
@@ -624,7 +635,7 @@ function TelegramSection() {
               label="Xóa token"
               confirmLabel="Xóa token và ghép đôi"
               disabled={action.busy}
-              onConfirm={() => void act(api.removeTelegram, "Đã xóa.").then(() => setForm({ token: "", enabled: false, details: true }))}
+              onConfirm={() => void act(api.removeTelegram, "Đã xóa.").then(() => setForm({ token: "", enabled: false, details: true, starts: false }))}
             />
           )}
         </div>

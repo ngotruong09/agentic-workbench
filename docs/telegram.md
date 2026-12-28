@@ -11,9 +11,11 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 3. Bấm **Tạo mã ghép đôi**, rồi gửi mã đó cho bot từ tài khoản Telegram của bạn (hoặc bấm link “Mở Telegram và gửi mã”). Mã dùng một lần, hết hạn sau 10 phút, và bị hủy sau 5 lần gửi sai.
 4. Bấm **Gửi thử** để kiểm tra.
 
-**Bot báo khi nào.** Agent lập xong plan, agent hỏi lại, agent chạy xong (chờ duyệt, hoặc đã tự nhận kết quả), lần chạy lỗi hoặc chạm trần token, lần chạy có vẻ kẹt (im lặng quá lâu hoặc lặp một thao tác, xem [Theo dõi agent đang chạy](su-dung.md#theo-dõi-agent-đang-chạy)), hàng chờ tạm dừng vì trần ngày, và khi tới giờ bắt đầu một task bạn tự làm. Việc bạn đã xử lý trên web thì bot không báo lại. Không gửi được (mất mạng) thì bot thử lại trong 15 phút rồi bỏ.
+**Bot báo khi nào.** Agent lập xong plan, agent hỏi lại, agent chạy xong (chờ duyệt, hoặc đã tự nhận kết quả), lần chạy lỗi hoặc chạm trần token, lần chạy có vẻ kẹt (im lặng quá lâu hoặc lặp một thao tác, xem [Theo dõi agent đang chạy](su-dung.md#theo-dõi-agent-đang-chạy)), hàng chờ tạm dừng vì trần ngày, và khi tới giờ bắt đầu một task bạn tự làm. Việc bạn đã xử lý trên web thì bot không báo lại. Tick **Báo khi agent tự bắt đầu chạy** trong Cài đặt (mặc định tắt) thì bot báo thêm lúc một task bắt đầu chạy mà không phải do bạn vừa bấm: lịch định kỳ tạo task, tới giờ bắt đầu đã hẹn, hoặc tới lượt một bước trong chuỗi sau khi bước trước xong; tin nhắn có nút **Dừng agent**. Không gửi được (mất mạng) thì bot thử lại trong 15 phút rồi bỏ.
 
 **Thao tác.** Mỗi thông báo kèm các nút hợp với tình trạng của task: Duyệt plan, Nhận kết quả, Xem diff, Chạy tiếp, Dừng agent, Bỏ task. Muốn trả lời agent, góp ý cho plan hoặc yêu cầu sửa thì **reply vào tin nhắn của task**: nội dung thành bình luận và agent chạy tiếp.
+
+Task có thứ tự với task khác (ví dụ các bước của một [chuỗi tuần tự](su-dung.md#mẫu-task)) thì thẻ ghi rõ nó còn chờ task nào xong và task nào đang chờ nó, dạng `/t12` bấm được để mở thẻ kia. Danh sách `/tasks` ghi “(chờ #12)” bên cạnh task còn phải chờ.
 
 | Lệnh | Việc |
 |---|---|
@@ -21,6 +23,7 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 | `/tasks` | Task còn mở; bấm `/t12` trong danh sách để mở task 12 |
 | `/task 12` | Thẻ của task kèm các nút |
 | `/new tiêu đề` | Tạo task: dòng đầu là tiêu đề, phần sau là nội dung; rồi chọn người nhận, project, model bằng nút |
+| `/mau` | Tạo task từ [mẫu hoặc chuỗi](su-dung.md#mẫu-task) đã soạn sẵn: bấm một mục để xem trước, rồi **Tạo và chạy ngay** hoặc **Tạo, chưa chạy**. Soạn và sửa mẫu thì làm trên web |
 | `/run 12`, `/stop 12` | Chạy hoặc chạy tiếp; dừng agent hoặc rút khỏi hàng chờ |
 | `/approve 12` | Duyệt plan |
 | `/accept 12`, `/discard 12` | Nhận kết quả hoặc bỏ task; cả hai đều hỏi lại |
@@ -31,12 +34,13 @@ Workbench có thể báo cho bạn qua một bot Telegram khi task cần bạn, 
 
 - Bot chỉ nghe đúng một tài khoản đã ghép đôi, trong chat riêng. Tin của người khác và tin trong nhóm bị bỏ qua, không có phản hồi.
 - Nhận kết quả và bỏ task luôn qua một bước xác nhận. Nút duyệt plan và nhận kết quả gắn với lần chạy mà tin nhắn mô tả: task đã chạy thêm thì nút cũ bị từ chối, để bạn không duyệt thứ chưa đọc.
+- Danh sách của `/mau` chỉ dùng được một lần và hết hạn sau 15 phút. Mẫu hoặc chuỗi bị sửa trên web sau khi bạn mở phần xem trước thì bot cho xem lại rồi mới tạo.
 - Những gì bạn gửi lúc workbench chưa chạy bị bỏ qua khi workbench mở lại, và tin tới trễ quá 10 phút cũng vậy; bot báo để bạn gửi lại.
 - Lệnh làm đổi trạng thái task phải có số task sau một khoảng trắng. Chữ `/lệnh` trong một tin nhắn Telegram bấm vào là gửi đi ngay, nên dạng bấm được chỉ có `/t12`, là lệnh mở thẻ.
 
 **Cần biết.**
 
 - Tài khoản đã ghép đôi cho agent chạy được trên máy này, mà agent có thể có quyền chạy lệnh shell. Hãy bật xác minh 2 bước cho Telegram; mất quyền kiểm soát tài khoản thì bấm **Bỏ ghép đôi** hoặc **Xóa token** trong Cài đặt.
-- Mặc định bật “Gửi kèm nội dung”: plan, câu hỏi, trả lời của agent và diff đi qua máy chủ của Telegram (chat với bot không mã hóa đầu cuối). Tắt đi thì tin nhắn chỉ có tên task, trạng thái và các nút. Tên task luôn được gửi.
+- Mặc định bật “Gửi kèm nội dung”: plan, câu hỏi, trả lời của agent và diff đi qua máy chủ của Telegram (chat với bot không mã hóa đầu cuối). Tắt đi thì tin nhắn chỉ có tên task, trạng thái và các nút; phần xem trước của mẫu cũng không kèm nội dung giao việc. Tên task, tên mẫu và tên chuỗi luôn được gửi.
 - Token của bot lưu trong file database, không mã hóa, và không bao giờ được trả về giao diện hay ghi vào log. Lộ token thì gửi `/revoke` cho BotFather.
 - Bot chỉ hoạt động khi workbench đang chạy và máy gọi được `api.telegram.org`. Mỗi bot chỉ nối được với một workbench.

@@ -92,6 +92,8 @@ Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu
 - **Trong form Task mới.** Ô **Dùng mẫu** chia hai nhóm: *Mẫu độc lập* điền sẵn form; *Chuỗi tuần tự* đổi form thành danh sách các bước sẽ tạo, kèm nút **Tạo N task** và **Tạo và chạy**.
 - Một bước trỏ tới mẫu đã bị xóa hoặc đang hỏng thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
 
+**Qua Telegram.** Gửi `/mau` cho bot để chọn một mẫu hoặc một chuỗi, xem trước rồi tạo task (và cho chạy luôn nếu muốn). Xem [Telegram](telegram.md).
+
 Việc lặp lại theo giờ cố định thì dùng [lịch định kỳ](#điều-khiển-việc-chạy) thay cho mẫu: lịch tự tạo task và cho chạy khi tới giờ.
 
 ## Chat với agent

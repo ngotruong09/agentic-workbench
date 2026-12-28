@@ -2,8 +2,6 @@ package telegram
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"fmt"
 	"log"
 	"strconv"
@@ -74,9 +72,7 @@ func (s *session) startDraft(ctx context.Context, text string) {
 		s.say(ctx, "Task cần có tiêu đề. Gửi /new rồi viết tiêu đề ở dòng đầu.")
 		return
 	}
-	raw := make([]byte, 3)
-	rand.Read(raw)
-	d := &draft{id: hex.EncodeToString(raw), expires: time.Now().Add(draftTTL), step: stepWho, title: title, prompt: prompt}
+	d := &draft{id: newID(), expires: time.Now().Add(draftTTL), step: stepWho, title: title, prompt: prompt}
 	s.b.setDraft(d)
 	body, kb := s.draftView(ctx, d)
 	d.msgID = s.sayKB(ctx, body, kb)

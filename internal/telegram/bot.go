@@ -32,6 +32,7 @@ type CreateFunc func(ctx context.Context, f store.TaskFields, run bool) (store.T
 type Options struct {
 	APIBase     string        // địa chỉ Bot API; rỗng = https://api.telegram.org
 	PollTimeout time.Duration // thời gian mỗi lần chờ tin mới; 0 = 50 giây
+	Templates   Templates     // cách dùng mẫu task và chuỗi; nil thì lệnh /mau không dùng được
 }
 
 // Trạng thái kết nối tới Telegram.
@@ -61,9 +62,11 @@ type Bot struct {
 	st     *store.Store
 	eng    *engine.Engine
 	create CreateFunc
-	base   string
-	poll   time.Duration
-	http   *http.Client
+	// templates: cách dùng mẫu task và chuỗi; nil thì lệnh /mau không dùng được.
+	templates Templates
+	base      string
+	poll      time.Duration
+	http      *http.Client
 
 	events chan engine.Event // sự kiện của engine chờ gửi thành thông báo
 	reload chan struct{}     // token hoặc công tắc bật/tắt vừa đổi
@@ -75,6 +78,7 @@ type Bot struct {
 	errText string
 	pairing *pairing
 	draft   *draft
+	menu    *menu
 	pending *pendingInput
 }
 
@@ -87,7 +91,7 @@ func New(st *store.Store, eng *engine.Engine, create CreateFunc, opt Options) *B
 		opt.PollTimeout = 50 * time.Second
 	}
 	return &Bot{
-		st: st, eng: eng, create: create,
+		st: st, eng: eng, create: create, templates: opt.Templates,
 		base: strings.TrimRight(opt.APIBase, "/"), poll: opt.PollTimeout,
 		// Không đặt Timeout chung: mỗi lần gọi tự đặt hạn qua context, vì chờ tin mới cần lâu hơn các lệnh khác.
 		http:   &http.Client{},
@@ -146,6 +150,9 @@ func (b *Bot) Notify(ev engine.Event) {
 	if !cfg.Enabled || cfg.Token == "" || cfg.UserID == 0 {
 		return
 	}
+	if ev.Kind == "run.started" && !cfg.Starts {
+		return
+	}
 	select {
 	case b.events <- ev:
 	default:
@@ -198,6 +205,7 @@ type View struct {
 	Enabled  bool         `json:"enabled"`
 	HasToken bool         `json:"hasToken"`
 	Details  bool         `json:"details"`
+	Starts   bool         `json:"starts"`
 	BotName  string       `json:"botName"`
 	Paired   bool         `json:"paired"`
 	UserName string       `json:"userName"`
@@ -217,7 +225,7 @@ func (b *Bot) View() View {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	v := View{
-		Enabled: b.cfg.Enabled, HasToken: b.cfg.Token != "", Details: b.cfg.Details, BotName: b.cfg.BotName,
+		Enabled: b.cfg.Enabled, HasToken: b.cfg.Token != "", Details: b.cfg.Details, Starts: b.cfg.Starts, BotName: b.cfg.BotName,
 		Paired: b.cfg.UserID != 0, UserName: b.cfg.UserName, State: b.state, Error: b.errText,
 	}
 	if !v.Enabled || !v.HasToken {
@@ -237,6 +245,7 @@ type Input struct {
 	Token   *string `json:"token"`
 	Enabled *bool   `json:"enabled"`
 	Details *bool   `json:"details"`
+	Starts  *bool   `json:"starts"`
 }
 
 var tokenRe = regexp.MustCompile(`^\d{5,}:[A-Za-z0-9_-]{30,}$`)
@@ -292,11 +301,14 @@ func (b *Bot) Save(ctx context.Context, in Input) (View, error) {
 		if in.Details != nil {
 			cfg.Details = *in.Details
 		}
+		if in.Starts != nil {
+			cfg.Starts = *in.Starts
+		}
 		if cfg.Enabled && cfg.Token == "" {
 			return Error("Cần dán token của bot trước khi bật.")
 		}
 		if token != "" {
-			b.pairing, b.draft, b.pending = nil, nil, nil
+			b.pairing, b.draft, b.menu, b.pending = nil, nil, nil, nil
 		}
 		if cfg.Token != b.cfg.Token || cfg.Enabled != b.cfg.Enabled {
 			b.state, b.errText = StateConnecting, ""
@@ -310,7 +322,7 @@ func (b *Bot) Save(ctx context.Context, in Input) (View, error) {
 		b.signalReload()
 	}
 	if cur != old {
-		b.note(ctx, "telegram.changed", nil, fmt.Sprintf("Đổi cài đặt Telegram: bật: %t, gửi kèm nội dung: %t, bot: %s.", cur.Enabled, cur.Details, botLabel(cur.BotName)))
+		b.note(ctx, "telegram.changed", nil, fmt.Sprintf("Đổi cài đặt Telegram: bật: %t, gửi kèm nội dung: %t, báo khi agent tự chạy: %t, bot: %s.", cur.Enabled, cur.Details, cur.Starts, botLabel(cur.BotName)))
 	}
 	return b.View(), nil
 }
@@ -326,7 +338,7 @@ func botLabel(name string) string {
 func (b *Bot) Remove(ctx context.Context) (View, error) {
 	old, _, err := b.update(ctx, func(cfg *store.Telegram) error {
 		*cfg = store.Telegram{Details: true}
-		b.pairing, b.draft, b.pending = nil, nil, nil
+		b.pairing, b.draft, b.menu, b.pending = nil, nil, nil, nil
 		return nil
 	})
 	if err != nil {
@@ -372,7 +384,7 @@ func (b *Bot) BeginPairing() (View, error) {
 func (b *Bot) Unpair(ctx context.Context) (View, error) {
 	old, _, err := b.update(ctx, func(cfg *store.Telegram) error {
 		cfg.UserID, cfg.ChatID, cfg.UserName = 0, 0, ""
-		b.pairing, b.draft, b.pending = nil, nil, nil
+		b.pairing, b.draft, b.menu, b.pending = nil, nil, nil, nil
 		return nil
 	})
 	if err != nil {
@@ -429,7 +441,7 @@ func (b *Bot) tryPair(ctx context.Context, m *tgMessage, text string) (handled b
 			log.Printf("telegram: lưu ghép đôi: %v", err)
 			return true, "Workbench không lưu được ghép đôi. Hãy thử lại."
 		}
-		b.cfg, b.pairing, b.draft, b.pending = cfg, nil, nil, nil
+		b.cfg, b.pairing, b.draft, b.menu, b.pending = cfg, nil, nil, nil, nil
 		b.note(ctx, "telegram.paired", nil, "Ghép đôi Telegram với "+cfg.UserName+".")
 		return true, "Đã ghép đôi. Từ giờ workbench báo cho bạn ở đây khi task cần bạn, và chỉ nhận lệnh từ tài khoản này.\n\n" + helpText
 	}

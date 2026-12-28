@@ -3,6 +3,7 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ var commands = []map[string]string{
 	{"command": "status", "description": "Tình hình chung và các task đang chờ bạn"},
 	{"command": "tasks", "description": "Danh sách task còn mở"},
 	{"command": "new", "description": "Tạo task mới: /new tiêu đề, xuống dòng rồi nội dung"},
+	{"command": "mau", "description": "Tạo task từ mẫu hoặc chuỗi đã soạn sẵn"},
 	{"command": "task", "description": "Xem một task: /task 12"},
 	{"command": "run", "description": "Cho agent chạy hoặc chạy tiếp: /run 12"},
 	{"command": "stop", "description": "Dừng agent hoặc rút khỏi hàng chờ: /stop 12"},
@@ -304,6 +306,7 @@ var notable = map[string]bool{
 	"accept.failed": true, "task.accepted": true, "task.start": true,
 	"cap.daily": true, "run.interrupted": true, "start.failed": true,
 	"run.stalled": true, "run.looping": true,
+	"run.started": true, // chỉ khi bật "báo khi agent tự bắt đầu chạy", xem startNote
 }
 
 // expects là trạng thái task phải đang có thì sự kiện mới còn đáng báo: nếu bạn đã xử lý trên web thì thôi.
@@ -312,6 +315,30 @@ var expects = map[string]string{
 	"run.succeeded": store.StatusReview, "accept.failed": store.StatusReview,
 	"run.failed": store.StatusFailed, "cap.task": store.StatusFailed,
 	"run.stalled": store.StatusRunning, "run.looping": store.StatusRunning,
+	"run.started": store.StatusRunning,
+}
+
+// startNote trả về lời báo cho một lần chạy vừa bắt đầu mà không phải do bạn vừa bấm: lịch định kỳ tạo task, tới giờ
+// bắt đầu đã hẹn, hoặc tới lượt sau khi task trước xong. Rỗng nếu là lần chạy do bạn tự cho chạy.
+func (s *session) startNote(ctx context.Context, t store.Task) string {
+	runs, err := s.b.st.ListRuns(ctx, t.ID)
+	if err != nil || len(runs) == 0 {
+		return ""
+	}
+	switch cause := runs[len(runs)-1].Cause; {
+	case cause == "schedule":
+		if t.ScheduleID != nil {
+			if sc, err := s.b.st.GetSchedule(ctx, *t.ScheduleID); err == nil {
+				return fmt.Sprintf("Lịch %q vừa tạo task này và agent bắt đầu chạy.", sc.Name)
+			}
+		}
+		return "Một lịch định kỳ vừa tạo task này và agent bắt đầu chạy."
+	case cause == "start":
+		return "Tới giờ bắt đầu đã hẹn, agent bắt đầu chạy."
+	case len(runs) == 1 && len(t.DependsOn) > 0 && cause != "comment":
+		return "Task trước đã xong (" + refs(t.DependsOn, "#") + "), agent bắt đầu chạy task này."
+	}
+	return ""
 }
 
 func (s *session) notify(ctx context.Context, ev engine.Event) {
@@ -332,6 +359,11 @@ func (s *session) notify(ctx context.Context, ev engine.Event) {
 	}
 	applog.Infof("telegram", "gửi thông báo %s của task #%d", ev.Kind, t.ID)
 	switch ev.Kind {
+	case "run.started":
+		if note := s.startNote(ctx, t); cfg.Starts && note != "" {
+			s.sendCard(ctx, t, "▶️ "+note)
+		}
+		return
 	case "run.stalled", "run.looping":
 		// Thẻ của task đang chạy có nút Dừng; lời cảnh báo nói rõ đây chỉ là nghi ngờ.
 		s.sendCard(ctx, t, "⚠️ "+ev.Message)

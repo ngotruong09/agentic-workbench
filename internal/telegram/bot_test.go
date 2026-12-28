@@ -259,6 +259,82 @@ func (scriptRunner) Run(_ context.Context, req runner.Request, sink runner.Sink)
 	return res, nil
 }
 
+// fakeTemplates đóng vai phần API dùng mẫu task và chuỗi: tạo task thẳng vào store, không kiểm tra gì ngoài việc
+// project của mẫu còn hay không.
+type fakeTemplates struct {
+	st  *store.Store
+	eng *engine.Engine
+}
+
+func (f fakeTemplates) CheckTemplate(ctx context.Context, t store.TaskTemplate) error {
+	if _, err := f.st.GetProject(ctx, t.ProjectID); err != nil && store.Automated(t.Assignee) {
+		return Error("Project của mẫu không còn nữa.")
+	}
+	return nil
+}
+
+func (f fakeTemplates) CheckChain(ctx context.Context, c store.TaskChain) error {
+	for _, id := range c.Steps {
+		t, err := f.st.GetTaskTemplate(ctx, id)
+		if err != nil {
+			return Error("Một bước trỏ tới mẫu đã bị xóa.")
+		}
+		if err := f.CheckTemplate(ctx, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f fakeTemplates) make(ctx context.Context, t store.TaskTemplate, run bool, deps []int64) (store.Task, error) {
+	task, err := f.st.CreateTask(ctx, store.NewTask{TaskFields: t.Fields(), DependsOn: deps})
+	if err != nil || !run || !store.Automated(task.Assignee) {
+		return task, err
+	}
+	if err := f.eng.Enqueue(ctx, task.ID, "manual"); err != nil {
+		return task, err
+	}
+	return f.st.GetTask(ctx, task.ID)
+}
+
+func (f fakeTemplates) FromTemplate(ctx context.Context, id int64, run bool) (store.Task, error) {
+	t, err := f.st.GetTaskTemplate(ctx, id)
+	if err != nil {
+		return store.Task{}, err
+	}
+	if err := f.CheckTemplate(ctx, t); err != nil {
+		return store.Task{}, err
+	}
+	return f.make(ctx, t, run, nil)
+}
+
+func (f fakeTemplates) FromChain(ctx context.Context, id int64, run bool) ([]store.Task, error) {
+	c, err := f.st.GetTaskChain(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.CheckChain(ctx, c); err != nil {
+		return nil, err
+	}
+	var tasks []store.Task
+	for _, step := range c.Steps {
+		t, err := f.st.GetTaskTemplate(ctx, step)
+		if err != nil {
+			return nil, err
+		}
+		var deps []int64
+		if n := len(tasks); n > 0 {
+			deps = []int64{tasks[n-1].ID}
+		}
+		task, err := f.make(ctx, t, run, deps)
+		if err != nil {
+			return nil, err
+		}
+		tasks = append(tasks, task)
+	}
+	return tasks, nil
+}
+
 // ---------- Môi trường thử ----------
 
 const me, stranger = int64(42), int64(666)
@@ -300,7 +376,7 @@ func newEnv(t *testing.T, start bool) *env {
 		}
 		return st.GetTask(ctx, task.ID)
 	}
-	bot := New(st, eng, create, Options{APIBase: tg.srv.URL, PollTimeout: time.Second})
+	bot := New(st, eng, create, Options{APIBase: tg.srv.URL, PollTimeout: time.Second, Templates: fakeTemplates{st: st, eng: eng}})
 	eng.SetNotify(bot.Notify)
 	if err := eng.Start(ctx); err != nil {
 		t.Fatal(err)
@@ -748,5 +824,180 @@ func TestStuckWarningIsSentWhileRunning(t *testing.T) {
 	e.tg.expect("tin mốc")
 	if got := e.tg.sentTo(me) - before; got != 3 {
 		t.Errorf("gửi %d tin, muốn 3 (hai cảnh báo và tin mốc)", got)
+	}
+}
+
+// agentFields là các trường của một task giao cho agent giả, dùng để soạn mẫu.
+func (e *env) agentFields(title, prompt string) store.TaskFields {
+	return store.TaskFields{Title: title, Prompt: prompt, Assignee: store.AssigneeAgent, ProjectID: e.project.ID, ProviderID: e.provider.ID, Model: "haiku"}
+}
+
+func (e *env) taskCount() int {
+	e.t.Helper()
+	tasks, err := e.st.ListTasks(e.ctx)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return len(tasks)
+}
+
+func TestTemplateMenu(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	e.tg.text(me, "/mau")
+	e.tg.expect("Chưa có mẫu task nào")
+
+	report, err := e.st.CreateTaskTemplate(e.ctx, "Báo cáo tuần", e.agentFields("Viết báo cáo", "Tổng hợp việc trong tuần."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review, err := e.st.CreateTaskTemplate(e.ctx, "Rà soát", e.agentFields("Rà soát báo cáo", "Đọc lại và sửa lỗi."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Mẫu trỏ tới một project không còn: hiện trong danh sách kèm cảnh báo và không có nút tạo.
+	broken := e.agentFields("Việc hỏng", "")
+	broken.ProjectID = 999
+	if _, err := e.st.CreateTaskTemplate(e.ctx, "Mẫu hỏng", broken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateTaskChain(e.ctx, store.TaskChain{Name: "Viết rồi rà soát", Steps: []int64{report.ID, review.ID}}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Một mẫu: xem trước rồi tạo, chưa chạy.
+	e.tg.text(me, "/mau")
+	list := e.tg.expect("Mẫu task và chuỗi tuần tự")
+	e.tg.click(me, list, list.button(t, "⚠️ Mẫu: Mẫu hỏng"))
+	bad := e.tg.expect("Mẫu chưa dùng được: Project của mẫu không còn nữa.")
+	for _, row := range bad.Buttons {
+		for _, b := range row {
+			if strings.Contains(b.Text, "Tạo") {
+				t.Errorf("mẫu hỏng không được có nút tạo: %+v", bad.Buttons)
+			}
+		}
+	}
+	e.tg.click(me, bad, bad.button(t, "Danh sách"))
+	list = e.tg.expect("Mẫu task và chuỗi tuần tự")
+	e.tg.click(me, list, list.button(t, "Mẫu: Báo cáo tuần"))
+	view := e.tg.expect("Task sẽ tạo: Viết báo cáo")
+	if !strings.Contains(view.Text, "haiku · demo") || !strings.Contains(view.Text, "Tổng hợp việc trong tuần.") {
+		t.Errorf("phần xem trước của mẫu: %q", view.Text)
+	}
+	e.tg.click(me, view, view.button(t, "Tạo, chưa chạy"))
+	made := e.tg.expect("Đã tạo #1 Viết báo cáo")
+	if !strings.Contains(made.Text, "/run 1") {
+		t.Errorf("tin báo đã tạo task: %q", made.Text)
+	}
+	// Bấm lại nút của tin cũ không tạo thêm task.
+	e.tg.click(me, view, view.button(t, "Tạo và chạy ngay"))
+
+	// Một chuỗi: mẫu bị sửa sau khi bạn xem thì bot cho xem lại thay vì tạo ngay.
+	e.tg.text(me, "/mau")
+	list = e.tg.expect("Mẫu task và chuỗi tuần tự")
+	e.tg.click(me, list, list.button(t, "Chuỗi: Viết rồi rà soát (2 bước)"))
+	chain := e.tg.expect("2. Rà soát báo cáo")
+	if !strings.Contains(chain.Text, "1. Viết báo cáo") || !strings.Contains(chain.Text, "bạn nhận kết quả thì bước kế mới chạy") {
+		t.Errorf("phần xem trước của chuỗi: %q", chain.Text)
+	}
+	if _, err := e.st.UpdateTaskTemplate(e.ctx, review.ID, "Rà soát", e.agentFields("Rà soát báo cáo", "Đọc lại thật kỹ.")); err != nil {
+		t.Fatal(err)
+	}
+	e.tg.click(me, chain, chain.button(t, "Tạo 2 task và chạy"))
+	again := e.tg.expect("vừa được sửa trên workbench")
+	if n := e.taskCount(); n != 1 {
+		t.Fatalf("chưa xem lại mà đã có %d task, muốn 1", n)
+	}
+	e.tg.click(me, again, again.button(t, "Tạo 2 task và chạy"))
+	made = e.tg.expect("Đã tạo 2 task từ chuỗi")
+	if !strings.Contains(made.Text, "/t2 Viết báo cáo") || !strings.Contains(made.Text, "/t3 Rà soát báo cáo") || !strings.Contains(made.Text, "(chờ #2)") {
+		t.Errorf("tin báo đã tạo chuỗi: %q", made.Text)
+	}
+	if n := e.taskCount(); n != 3 {
+		t.Errorf("có %d task, muốn 3 (một từ mẫu, hai từ chuỗi)", n)
+	}
+
+	// Bước đầu chạy xong: thẻ của nó nói task nào đang chờ nó, và thẻ của bước sau nói nó còn chờ ai.
+	card := e.tg.expect("Task đang chờ task này xong: /t3")
+	if !strings.Contains(card.Text, "#2 Viết báo cáo") {
+		t.Errorf("thẻ của bước đầu: %q", card.Text)
+	}
+	e.waitStatus(2, store.StatusReview)
+	e.tg.text(me, "/t3")
+	e.tg.expect("Còn chờ task trước xong: /t2")
+	e.tg.text(me, "/tasks")
+	if open := e.tg.expect("/t3 Rà soát báo cáo"); !strings.Contains(open.Text, "Trong hàng chờ (chờ #2)") {
+		t.Errorf("danh sách task: %q", open.Text)
+	}
+	// Cho chạy một task còn phải chờ task khác: câu trả lời nói rõ nó chờ ai.
+	if _, err := e.st.CreateTask(e.ctx, store.NewTask{TaskFields: e.agentFields("Gửi đi", ""), DependsOn: []int64{3}}); err != nil {
+		t.Fatal(err)
+	}
+	e.tg.text(me, "/run 4")
+	e.tg.expect("Task sẽ chạy khi #3 xong.")
+}
+
+func TestStartNoticeIsOptIn(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	started := func(task store.Task, cause string) engine.Event {
+		t.Helper()
+		if _, err := e.st.StartRun(e.ctx, task.ID, e.provider.Name, "haiku", cause, 0); err != nil {
+			t.Fatal(err)
+		}
+		return engine.Event{Kind: "run.started", TaskID: &task.ID, Message: "Bắt đầu lần chạy."}
+	}
+	mark := func(text string) {
+		e.bot.Notify(engine.Event{Kind: "cap.daily", Message: text})
+		e.tg.expect(text)
+	}
+
+	// Mặc định tắt: agent tự chạy thì bot im lặng cho tới khi có kết quả.
+	timed := e.task(store.TaskFields{Title: "Việc hẹn giờ"})
+	ev := started(timed, "start")
+	before := e.tg.sentTo(me)
+	e.bot.Notify(ev)
+	mark("tin mốc một")
+	if got := e.tg.sentTo(me) - before; got != 1 {
+		t.Fatalf("đang tắt mà bot gửi %d tin, muốn 1 (tin mốc)", got)
+	}
+
+	on := true
+	if v, err := e.bot.Save(e.ctx, Input{Starts: &on}); err != nil || !v.Starts {
+		t.Fatalf("bật báo khi agent tự chạy: %v %+v", err, v)
+	}
+	e.bot.Notify(ev)
+	msg := e.tg.expect("▶️ Tới giờ bắt đầu đã hẹn")
+	if !strings.Contains(msg.Text, "Việc hẹn giờ") || msg.button(t, "Dừng agent") == "" {
+		t.Errorf("tin báo agent tự chạy: %+v", msg)
+	}
+
+	// Task do lịch tạo: tin nhắn nêu tên lịch.
+	sc, err := e.st.CreateSchedule(e.ctx, store.Schedule{Name: "Sáng thứ hai", Cron: "0 8 * * 1", ProjectID: e.project.ID, ProviderID: e.provider.ID, Model: "haiku", Prompt: "Dọn dẹp."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byCron, err := e.st.CreateTask(e.ctx, store.NewTask{TaskFields: e.agentFields("Dọn dẹp", ""), ScheduleID: &sc.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.bot.Notify(started(byCron, "schedule"))
+	e.tg.expect("▶️ Lịch \"Sáng thứ hai\" vừa tạo task này")
+
+	// Task tới lượt sau khi task trước xong.
+	next, err := e.st.CreateTask(e.ctx, store.NewTask{TaskFields: e.agentFields("Bước sau", ""), DependsOn: []int64{timed.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.bot.Notify(started(next, "manual"))
+	e.tg.expect("▶️ Task trước đã xong (#1)")
+
+	// Bạn tự bấm chạy một task không chờ ai: không cần báo lại.
+	byHand := e.task(store.TaskFields{Title: "Việc tự bấm"})
+	before = e.tg.sentTo(me)
+	e.bot.Notify(started(byHand, "manual"))
+	mark("tin mốc hai")
+	if got := e.tg.sentTo(me) - before; got != 1 {
+		t.Errorf("task tự bấm chạy mà bot gửi %d tin, muốn 1 (tin mốc)", got)
 	}
 }

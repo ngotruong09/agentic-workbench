@@ -13,6 +13,7 @@ type Telegram struct {
 	Token   string `json:"token"`   // token của bot do BotFather cấp; không bao giờ trả về giao diện
 	Enabled bool   `json:"enabled"` // tắt thì workbench không nối tới Telegram
 	Details bool   `json:"details"` // gửi kèm nội dung: plan, câu hỏi, trả lời của agent, diff
+	Starts  bool   `json:"starts"`  // báo cả khi agent tự bắt đầu chạy: theo lịch, tới giờ hẹn, tới lượt sau task khác
 	BotName string `json:"botName"` // username của bot, do Telegram trả về
 
 	// Người duy nhất được nhận thông báo và ra lệnh. UserID bằng 0 là chưa ghép đôi.

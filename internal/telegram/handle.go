@@ -19,6 +19,7 @@ const helpText = `Workbench báo ở đây khi một task cần bạn, và nhậ
 /tasks — danh sách task còn mở
 /task 12 — xem task 12 kèm các nút thao tác
 /new tiêu đề — tạo task mới (xuống dòng để viết thêm nội dung)
+/mau — tạo task từ mẫu hoặc chuỗi đã soạn sẵn
 /run 12 — cho agent chạy hoặc chạy tiếp
 /stop 12 — dừng agent, hoặc rút khỏi hàng chờ
 /approve 12 — duyệt plan
@@ -164,6 +165,8 @@ func (s *session) onCommand(ctx context.Context, text string) {
 			return
 		}
 		s.startDraft(ctx, rest)
+	case "mau", "templates":
+		s.openMenu(ctx)
 	case "cancel":
 		s.b.setPending(nil)
 		if s.b.takeDraft() != nil {
@@ -262,6 +265,8 @@ func (s *session) onCallback(ctx context.Context, cb *tgCallback) {
 		res = s.taskAction(ctx, parts[1], id, bind)
 	case len(parts) >= 3 && parts[0] == "n":
 		res = s.draftAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
+	case len(parts) >= 3 && parts[0] == "m":
+		res = s.menuAction(ctx, cb.Message.MessageID, parts[1], parts[2:])
 	}
 	s.answer(ctx, cb.ID, res.toast)
 	if res.strip {
@@ -316,7 +321,14 @@ func (s *session) taskAction(ctx context.Context, act string, id, bind int64) re
 		if err := b.eng.Enqueue(ctx, id, "manual"); err != nil {
 			return fail(err)
 		}
-		return done("Đã đưa vào hàng chờ", "cho agent chạy", "Đã đưa vào hàng chờ. Workbench sẽ báo khi agent xong.")
+		reply := "Đã đưa vào hàng chờ. Workbench sẽ báo khi agent xong."
+		// Task vừa vào hàng chờ; hỏi lại engine xem nó còn phải chờ task nào xong trước.
+		if queued, err := b.st.GetTask(ctx, id); err == nil {
+			if wait := s.waiting(ctx, queued); len(wait) > 0 {
+				reply = "Đã đưa vào hàng chờ. Task sẽ chạy khi " + refs(wait, "#") + " xong."
+			}
+		}
+		return done("Đã đưa vào hàng chờ", "cho agent chạy", reply)
 
 	case "stop":
 		if err := b.eng.Cancel(ctx, id); err != nil {
@@ -469,11 +481,11 @@ func (s *session) status(ctx context.Context) {
 	}
 	tasks, err := b.st.ListTasks(ctx)
 	if err == nil {
-		s.section(&sb, "Chờ bạn", tasks, func(t store.Task) bool {
+		s.section(ctx, &sb, "Chờ bạn", tasks, func(t store.Task) bool {
 			return store.Automated(t.Assignee) && (t.Status == store.StatusWaiting || t.Status == store.StatusReview)
 		})
-		s.section(&sb, "Đang chạy", tasks, func(t store.Task) bool { return t.Status == store.StatusRunning })
-		s.section(&sb, "Lỗi hoặc bị dừng", tasks, func(t store.Task) bool { return t.Status == store.StatusFailed || t.Status == store.StatusCanceled })
+		s.section(ctx, &sb, "Đang chạy", tasks, func(t store.Task) bool { return t.Status == store.StatusRunning })
+		s.section(ctx, &sb, "Lỗi hoặc bị dừng", tasks, func(t store.Task) bool { return t.Status == store.StatusFailed || t.Status == store.StatusCanceled })
 	}
 	s.say(ctx, sb.String())
 }
@@ -485,11 +497,11 @@ func (s *session) tasks(ctx context.Context) {
 		return
 	}
 	var sb strings.Builder
-	s.section(&sb, "Chờ duyệt", tasks, func(t store.Task) bool { return t.Status == store.StatusWaiting || t.Status == store.StatusReview })
-	s.section(&sb, "Đang làm", tasks, func(t store.Task) bool {
+	s.section(ctx, &sb, "Chờ duyệt", tasks, func(t store.Task) bool { return t.Status == store.StatusWaiting || t.Status == store.StatusReview })
+	s.section(ctx, &sb, "Đang làm", tasks, func(t store.Task) bool {
 		return t.Status == store.StatusDoing || t.Status == store.StatusQueued || t.Status == store.StatusRunning
 	})
-	s.section(&sb, "Cần làm", tasks, func(t store.Task) bool {
+	s.section(ctx, &sb, "Cần làm", tasks, func(t store.Task) bool {
 		return t.Status == store.StatusTodo || t.Status == store.StatusFailed || t.Status == store.StatusCanceled
 	})
 	if sb.Len() == 0 {
@@ -500,7 +512,7 @@ func (s *session) tasks(ctx context.Context) {
 }
 
 // section viết một nhóm task vào sb: tiêu đề nhóm rồi mỗi task một dòng; nhóm trống thì không viết gì.
-func (s *session) section(sb *strings.Builder, title string, tasks []store.Task, keep func(store.Task) bool) {
+func (s *session) section(ctx context.Context, sb *strings.Builder, title string, tasks []store.Task, keep func(store.Task) bool) {
 	const maxLines = 15
 	n := 0
 	for _, t := range tasks {
@@ -511,7 +523,7 @@ func (s *session) section(sb *strings.Builder, title string, tasks []store.Task,
 			sb.WriteString("\n\n" + title + ":")
 		}
 		if n++; n <= maxLines {
-			sb.WriteString("\n" + taskLine(t))
+			sb.WriteString("\n" + s.listLine(ctx, t))
 		}
 	}
 	if n > maxLines {
