@@ -11,6 +11,7 @@ import SettingsPage from "./pages/Settings";
 import SkillsPage from "./pages/Skills";
 import TaskDetailPage from "./pages/TaskDetail";
 import TaskListPage from "./pages/TaskList";
+import TemplatesPage from "./pages/Templates";
 import TasksPage from "./pages/Tasks";
 import UsagePage from "./pages/Usage";
 
@@ -28,6 +29,13 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     icon: "table",
     title: "Danh sách task",
     desc: "Mọi task dạng lưới: lọc theo nhiều tiêu chí, sắp xếp theo cột, lật trang và xuất báo cáo Excel.",
+  },
+  {
+    path: "/templates",
+    label: "Mẫu task",
+    icon: "copy",
+    title: "Mẫu task",
+    desc: "Soạn sẵn những task hay lặp lại. Khi cần thì bấm một lần là có task mới, không phải điền lại.",
   },
   {
     path: "/chat",
@@ -184,6 +192,8 @@ export default function App() {
             <ChatPage id={chatId ? Number(chatId) : null} />
           ) : current.path === "/list" ? (
             <TaskListPage />
+          ) : current.path === "/templates" ? (
+            <TemplatesPage />
           ) : current.path === "/gantt" ? (
             <GanttPage />
           ) : current.path === "/crews" ? (

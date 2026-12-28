@@ -150,6 +150,12 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("GET /api/runs/{id}/events", s.runEvents)
 	mux.HandleFunc("GET /api/runs/{id}/stream", s.streamRun)
 
+	route("GET /api/task-templates", s.listTaskTemplates)
+	route("POST /api/task-templates", s.createTaskTemplate)
+	route("PUT /api/task-templates/{id}", s.updateTaskTemplate)
+	route("DELETE /api/task-templates/{id}", s.deleteTaskTemplate)
+	route("POST /api/task-templates/{id}/tasks", s.createTaskFromTemplate)
+
 	route("GET /api/schedules", s.listSchedules)
 	route("POST /api/schedules", s.createSchedule)
 	route("PUT /api/schedules/{id}", s.updateSchedule)

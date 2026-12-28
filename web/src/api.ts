@@ -109,6 +109,33 @@ export interface TaskInput {
   skillsRequired: boolean;
 }
 
+/** Phần của một task mà mẫu task giữ lại: đề bài và cách giao việc, không có thời gian. Id bằng 0 là không có. */
+export interface TemplateFields {
+  title: string;
+  prompt: string;
+  assignee: Assignee;
+  priority: Priority;
+  projectId: number;
+  providerId: number;
+  crewId: number;
+  model: string;
+  autoAccept: boolean;
+  planFirst: boolean;
+  mcpIds: number[];
+  skills: string[];
+  skillsRequired: boolean;
+}
+
+/** Task mẫu để tạo nhanh những task hay lặp lại. */
+export interface TaskTemplate extends TemplateFields {
+  id: number;
+  name: string;
+  /** Lý do mẫu chưa dùng được (project, agent hoặc cụm của mẫu đã bị xóa); rỗng là dùng được. */
+  problem: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Comment {
   id: number;
   author: "user" | "agent";
@@ -732,6 +759,12 @@ export const api = {
   updateCrew: (id: number, input: CrewInput) => request<Crew>("PUT", `/api/crews/${id}`, input),
   deleteCrew: (id: number) => request<unknown>("DELETE", `/api/crews/${id}`),
 
+  taskTemplates: () => get<{ templates: TaskTemplate[] }>("/api/task-templates").then((d) => d.templates),
+  createTaskTemplate: (input: TemplateFields & { name: string }) => request<TaskTemplate>("POST", "/api/task-templates", input),
+  updateTaskTemplate: (id: number, input: TemplateFields & { name: string }) => request<TaskTemplate>("PUT", `/api/task-templates/${id}`, input),
+  deleteTaskTemplate: (id: number) => request<unknown>("DELETE", `/api/task-templates/${id}`),
+  /** Tạo một task mới giống hệt mẫu, ở Cần làm. */
+  createTaskFromTemplate: (id: number) => request<Task>("POST", `/api/task-templates/${id}/tasks`, {}),
   schedules: () => get<{ schedules: Schedule[] }>("/api/schedules").then((d) => d.schedules),
   createSchedule: (input: ScheduleInput) => request<Schedule>("POST", "/api/schedules", input),
   updateSchedule: (id: number, input: ScheduleInput) => request<Schedule>("PUT", `/api/schedules/${id}`, input),

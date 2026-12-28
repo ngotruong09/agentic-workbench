@@ -11,6 +11,8 @@ import {
   type Skill,
   type Task,
   type TaskInput,
+  type TaskTemplate,
+  type TemplateFields,
 } from "./api";
 import { ErrorText, PRIORITY_LABELS, localStamp, toggle, useAction } from "./ui";
 
@@ -21,9 +23,38 @@ const PHASES: { value: ManualStatus; label: string }[] = [
   { value: "done", label: "Xong" },
 ];
 
-/** Hộp thoại tạo task mới (task = null) hoặc sửa một task có sẵn. */
+/** Phần của một task mà mẫu giữ lại. */
+export function templateFields(task: Task): TemplateFields {
+  return {
+    title: task.title,
+    prompt: task.prompt,
+    assignee: task.assignee,
+    priority: task.priority,
+    projectId: task.projectId ?? 0,
+    providerId: task.providerId ?? 0,
+    crewId: task.crewId ?? 0,
+    model: task.model,
+    autoAccept: task.autoAccept,
+    planFirst: task.planFirst,
+    mcpIds: task.mcpIds,
+    skills: task.skills,
+    skillsRequired: task.skillsRequired,
+  };
+}
+
+/** Người nhận gộp cả lựa chọn provider và cụm: "" chưa gán, "me" bạn tự làm, "agent:<id provider>", "crew:<id cụm>". */
+function whoOf(f: Pick<TemplateFields, "assignee" | "providerId" | "crewId">) {
+  return f.assignee === "agent" ? `agent:${f.providerId}` : f.assignee === "crew" ? `crew:${f.crewId}` : f.assignee;
+}
+
+/**
+ * Hộp thoại tạo task mới (task = null) hoặc sửa một task có sẵn. Có template thì hộp thoại soạn một mẫu task thay vì
+ * một task: cùng các ô, trừ thời gian và thứ tự.
+ */
 export function TaskDialog(props: {
   task: Task | null;
+  /** Soạn mẫu task: id = null là mẫu mới, điền sẵn theo fields (nếu có). Chỉ dùng khi task = null. */
+  template?: { id: number | null; name: string; fields?: TemplateFields };
   projects: Project[];
   providers: Provider[];
   crews: Crew[];
@@ -35,39 +66,64 @@ export function TaskDialog(props: {
   onSaved: () => void;
 }) {
   const { task, projects, providers, crews, starting } = props;
+  const tpl = task === null ? props.template : undefined;
+  /** Giá trị điền sẵn của các ô mà task và mẫu cùng có. */
+  const seed = task ? templateFields(task) : tpl?.fields;
   const ref = useRef<HTMLDialogElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const whoRef = useRef<HTMLSelectElement>(null);
   const action = useAction();
 
-  const [title, setTitle] = useState(task?.title ?? "");
-  const [prompt, setPrompt] = useState(task?.prompt ?? "");
-  // Người nhận gộp cả lựa chọn provider và cụm: "" chưa gán, "me" bạn tự làm, "agent:<id provider>" giao cho agent,
-  // "crew:<id cụm>" giao cho một cụm agent.
-  const [who, setWho] = useState(
-    task?.assignee === "agent" ? `agent:${task.providerId ?? 0}` : task?.assignee === "crew" ? `crew:${task.crewId ?? 0}` : (task?.assignee ?? ""),
-  );
-  const [projectId, setProjectId] = useState(task?.projectId ?? 0);
-  const [model, setModel] = useState(task?.model ?? "");
-  const [priority, setPriority] = useState<Priority>(task?.priority ?? "normal");
+  const [name, setName] = useState(tpl?.name ?? "");
+  const [title, setTitle] = useState(seed?.title ?? "");
+  const [prompt, setPrompt] = useState(seed?.prompt ?? "");
+  const [who, setWho] = useState(seed ? whoOf(seed) : "");
+  const [projectId, setProjectId] = useState(seed?.projectId ?? 0);
+  const [model, setModel] = useState(seed?.model ?? "");
+  const [priority, setPriority] = useState<Priority>(seed?.priority ?? "normal");
   const [phase, setPhase] = useState<ManualStatus>("todo");
   const [startAt, setStartAt] = useState(task?.startAt ? localStamp(new Date(task.startAt)) : "");
   const [dueDay, setDueDay] = useState(task?.dueDate.split("T")[0] ?? "");
   const [dueClock, setDueClock] = useState(task?.dueDate.split("T")[1] ?? "");
   const [dependsOn, setDependsOn] = useState<number[]>(task?.dependsOn ?? []);
-  const [planFirst, setPlanFirst] = useState(task?.planFirst ?? false);
-  const [autoAccept, setAutoAccept] = useState(task?.autoAccept ?? false);
-  const [mcpIds, setMcpIds] = useState<number[]>(task?.mcpIds ?? []);
-  const [skills, setSkills] = useState<string[]>(task?.skills ?? []);
-  const [skillsRequired, setSkillsRequired] = useState(task?.skillsRequired ?? false);
+  const [planFirst, setPlanFirst] = useState(seed?.planFirst ?? false);
+  const [autoAccept, setAutoAccept] = useState(seed?.autoAccept ?? false);
+  const [mcpIds, setMcpIds] = useState<number[]>(seed?.mcpIds ?? []);
+  const [skills, setSkills] = useState<string[]>(seed?.skills ?? []);
+  const [skillsRequired, setSkillsRequired] = useState(seed?.skillsRequired ?? false);
 
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [library, setLibrary] = useState<Skill[]>([]);
+  /** Các mẫu để điền sẵn một task mới, và mẫu bạn vừa chọn. */
+  const [templates, setTemplates] = useState<TaskTemplate[]>([]);
+  const [usedTemplate, setUsedTemplate] = useState(0);
+  const pickTemplate = task === null && !tpl && !starting;
   useEffect(() => {
-    // Không tải được thì chỉ thiếu hai danh sách chọn thêm; phần còn lại của hộp thoại vẫn dùng được.
+    // Không tải được thì chỉ thiếu các danh sách chọn thêm; phần còn lại của hộp thoại vẫn dùng được.
     api.mcpServers().then(setMcpServers, () => undefined);
     api.skills().then(setLibrary, () => undefined);
-  }, []);
+    if (pickTemplate) api.taskTemplates().then(setTemplates, () => undefined);
+  }, [pickTemplate]);
+
+  /** Điền các ô theo mẫu; thời gian, phase và thứ tự bạn đã chọn thì giữ nguyên. */
+  function fillFrom(id: number) {
+    setUsedTemplate(id);
+    const t = templates.find((x) => x.id === id);
+    if (!t) return;
+    // Agent, cụm hay project của mẫu đã bị xóa thì để trống cho bạn chọn lại.
+    const gone = (t.assignee === "agent" && !providers.some((p) => p.id === t.providerId)) || (t.assignee === "crew" && !crews.some((c) => c.id === t.crewId));
+    setTitle(t.title);
+    setPrompt(t.prompt);
+    setWho(gone ? "" : whoOf(t));
+    setProjectId(projects.some((p) => p.id === t.projectId) ? t.projectId : 0);
+    setModel(t.model);
+    setPriority(t.priority);
+    setPlanFirst(t.planFirst);
+    setAutoAccept(t.autoAccept);
+    setMcpIds(t.mcpIds);
+    setSkills(t.skills);
+    setSkillsRequired(t.skillsRequired);
+  }
 
   useEffect(() => {
     const el = ref.current;
@@ -103,7 +159,7 @@ export function TaskDialog(props: {
   // Agent đã bắt đầu làm, hoặc task đã đóng: backend chỉ cho sửa các trường không đổi đề bài.
   const closed = task?.status === "done" || task?.status === "discarded";
   const locked = task !== null && (task.worktree !== "" || task.baseSha !== "" || closed || (isAuto && (task.status === "review" || task.status === "waiting")));
-  const runsNow = isAuto && (task === null ? phase === "doing" : starting === true);
+  const runsNow = isAuto && !tpl && (task === null ? phase === "doing" : starting === true);
   const candidates = (props.openTasks ?? []).filter((t) => t.id !== task?.id);
   // Task đang chọn mà không còn mở (đã xong) vẫn hiện để bạn bỏ chọn được.
   const stale = dependsOn.filter((id) => !candidates.some((t) => t.id === id));
@@ -136,7 +192,11 @@ export function TaskDialog(props: {
       skillsRequired: isAuto && skills.length > 0 && skillsRequired,
     };
     const ok = await action.run(async () => {
-      if (task === null) {
+      if (tpl) {
+        const saved = { ...input, name, dueDate: undefined, startAt: undefined };
+        if (tpl.id === null) await api.createTaskTemplate(saved);
+        else await api.updateTaskTemplate(tpl.id, saved);
+      } else if (task === null) {
         await api.createTask({ ...input, dependsOn, status: phase });
       } else {
         await api.updateTask(task.id, {
@@ -154,8 +214,8 @@ export function TaskDialog(props: {
     }
   }
 
-  const heading = task === null ? "Task mới" : starting ? `Ai làm task #${task.id}?` : `Sửa task #${task.id}`;
-  const submitLabel = action.busy ? "Đang lưu…" : task === null ? (runsNow ? "Tạo và chạy ngay" : "Tạo task") : runsNow ? "Lưu và chạy" : "Lưu";
+  const heading = tpl ? (tpl.id === null ? "Mẫu task mới" : "Sửa mẫu task") : task === null ? "Task mới" : starting ? `Ai làm task #${task.id}?` : `Sửa task #${task.id}`;
+  const submitLabel = action.busy ? "Đang lưu…" : tpl ? "Lưu mẫu" : task === null ? (runsNow ? "Tạo và chạy ngay" : "Tạo task") : runsNow ? "Lưu và chạy" : "Lưu";
   const options = [planFirst && isAgent, autoAccept, mcpIds.length > 0 && byClaude, skills.length > 0].filter(Boolean).length;
 
   return (
@@ -169,8 +229,32 @@ export function TaskDialog(props: {
               : "Agent đã bắt đầu làm task này nên không đổi được nội dung, người nhận và project. Muốn đổi yêu cầu thì viết bình luận trong task."}
           </p>
         )}
+        {pickTemplate && templates.length > 0 && (
+          <label>
+            Dùng mẫu
+            <select value={usedTemplate} onChange={(e) => fillFrom(Number(e.target.value))}>
+              <option value={0}>Không dùng mẫu</option>
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {tpl && (
+          <>
+            <p className="muted small">
+              Mẫu giữ đề bài và cách giao việc. Thời gian và thứ tự giữa các task thì bạn chọn ở từng task tạo ra từ mẫu.
+            </p>
+            <label>
+              Tên mẫu
+              <input value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="Để trống thì lấy theo tiêu đề" />
+            </label>
+          </>
+        )}
         <label>
-          Tiêu đề
+          {tpl ? "Tiêu đề của task" : "Tiêu đề"}
           <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required />
         </label>
         <label>
@@ -237,7 +321,7 @@ export function TaskDialog(props: {
           </p>
         )}
         <div className="pair">
-          {task === null && (
+          {task === null && !tpl && (
             <label>
               Phase
               <select value={phase} onChange={(e) => setPhase(e.target.value as ManualStatus)}>
@@ -261,33 +345,35 @@ export function TaskDialog(props: {
             </select>
           </label>
         </div>
-        {task === null && isAuto && (
+        {task === null && !tpl && isAuto && (
           <p className="muted small">
             {phase === "doing"
               ? `${isCrew ? "Cụm" : "Agent"} vào hàng chờ và chạy ngay khi bạn tạo task, trong phạm vi trần token ở Cài đặt.`
               : `Ở Cần làm, ${isCrew ? "cụm" : "agent"} chưa chạy. Task chạy khi tới giờ bắt đầu, khi bạn kéo thẻ sang Đang làm, hoặc khi bạn bấm Chạy.`}
           </p>
         )}
-        <div className="pair">
-          <label>
-            Giờ bắt đầu
-            <input type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
-          </label>
-          <div className="field">
-            <span id="due-label">Hạn chót</span>
-            <div className="date-time" role="group" aria-labelledby="due-label">
-              <input type="date" aria-label="Ngày hạn chót" value={dueDay} onChange={(e) => setDueDay(e.target.value)} />
-              <input type="time" aria-label="Giờ hạn chót (không bắt buộc)" value={dueClock} onChange={(e) => setDueClock(e.target.value)} />
+        {!tpl && (
+          <div className="pair">
+            <label>
+              Giờ bắt đầu
+              <input type="datetime-local" value={startAt} onChange={(e) => setStartAt(e.target.value)} />
+            </label>
+            <div className="field">
+              <span id="due-label">Hạn chót</span>
+              <div className="date-time" role="group" aria-labelledby="due-label">
+                <input type="date" aria-label="Ngày hạn chót" value={dueDay} onChange={(e) => setDueDay(e.target.value)} />
+                <input type="time" aria-label="Giờ hạn chót (không bắt buộc)" value={dueClock} onChange={(e) => setDueClock(e.target.value)} />
+              </div>
             </div>
           </div>
-        </div>
-        {startAt !== "" && (task === null ? phase === "todo" : task.status === "todo") && (
+        )}
+        {!tpl && startAt !== "" && (task === null ? phase === "todo" : task.status === "todo") && (
           <p className="muted small">
             Tới giờ bắt đầu, task tự chuyển từ Cần làm sang Đang làm{isAuto ? ` và ${isCrew ? "cụm" : "agent"} chạy` : ""}. Giờ đã qua thì task bắt
             đầu ngay; nếu lúc đó workbench đang tắt thì task bắt đầu khi workbench mở lại.
           </p>
         )}
-        {!closed && (candidates.length > 0 || stale.length > 0) && (
+        {!tpl && !closed && (candidates.length > 0 || stale.length > 0) && (
           <details open={task !== null && dependsOn.length > 0}>
             <summary>Chạy sau task khác{dependsOn.length > 0 ? ` (${dependsOn.length})` : ""}</summary>
             <div className="checks">

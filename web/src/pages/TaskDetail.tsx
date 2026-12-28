@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, type TaskDetail } from "../api";
-import { TaskDialog } from "../TaskDialog";
+import { TaskDialog, templateFields } from "../TaskDialog";
 import {
   ConfirmButton,
   ErrorText,
@@ -48,6 +48,8 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
   // Log chỉ mở khi bạn bấm vào một lần chạy; mặc định không lần nào mở.
   const [openRun, setOpenRun] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
+  /** Hộp thoại lưu task này thành mẫu: đang mở, hoặc vừa lưu xong. */
+  const [templating, setTemplating] = useState<"open" | "saved" | null>(null);
 
   if (detail.error && !detail.data) {
     return (
@@ -196,6 +198,15 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
         <button type="button" className="ghost" disabled={action.busy || busyWithAgent} onClick={() => setEditing(true)}>
           Sửa
         </button>
+        <button
+          type="button"
+          className="ghost"
+          disabled={action.busy}
+          onClick={() => setTemplating("open")}
+          title="Lưu đề bài và cách giao việc của task này thành một mẫu, để lần sau tạo task giống vậy bằng một lần bấm."
+        >
+          Lưu thành mẫu
+        </button>
         {runs.length === 0 && !busyWithAgent && (
           <ConfirmButton className="ghost" label="Xóa" confirmLabel="Xóa hẳn task này" disabled={action.busy} onConfirm={() => void remove()} />
         )}
@@ -204,6 +215,22 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
         <p className="muted small">Muốn agent sửa thêm thì viết bình luận rồi bấm “Gửi và chạy tiếp”.</p>
       )}
       <ErrorText>{action.error}</ErrorText>
+      {templating === "saved" && (
+        <p className="banner banner-info" role="status">
+          Đã lưu thành mẫu. Xem và dùng ở trang <a href="#/templates">Mẫu task</a>.
+        </p>
+      )}
+      {templating === "open" && (
+        <TaskDialog
+          task={null}
+          template={{ id: null, name: task.title, fields: templateFields(task) }}
+          projects={projects.data ?? []}
+          providers={providers.data ?? []}
+          crews={crews.data?.crews ?? []}
+          onClose={() => setTemplating((v) => (v === "open" ? null : v))}
+          onSaved={() => setTemplating("saved")}
+        />
+      )}
       {editing && (
         <TaskDialog
           task={task}

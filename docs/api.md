@@ -70,6 +70,9 @@ Các trường của `POST /tasks`:
 | PUT, DELETE | `/crews/{id}` | 409 nếu còn task hoặc lịch dùng cụm |
 | GET | `/crews/runtime` | Tình trạng môi trường chạy cụm: `{"ready", "message", "installing", "canInstall", "uvMissing", "failed", "log"}`. `log` là phần cuối những gì uv in ra ở lần cài gần nhất |
 | POST | `/crews/runtime/install` | Bắt đầu cài môi trường ở nền (`uv sync --frozen`) rồi trả tình trạng. 400 nếu đang cài dở, máy chưa có uv, hoặc thư mục crew không có mã nguồn |
+| GET, POST | `/task-templates` | Mẫu task. GET trả `{"templates"}` theo tên; mỗi mẫu có `problem`, khác rỗng khi project, provider hoặc cụm của mẫu đã bị xóa. POST `{"name", "title", "prompt", "assignee", "priority", "projectId", "providerId", "crewId", "model", "autoAccept", "planFirst", "mcpIds", "skills", "skillsRequired"}`, kiểm tra như một task mới; `name` bỏ trống thì lấy theo `title`, trùng tên trả 409 |
+| PUT, DELETE | `/task-templates/{id}` | PUT nhận các trường như POST, trường không gửi thì giữ nguyên |
+| POST | `/task-templates/{id}/tasks` | Tạo một task mới giống hệt mẫu ở `todo`, không tự chạy; trả task như POST `/tasks`. 400 nếu mẫu đang có `problem` |
 | GET, POST | `/schedules` | POST `{"name", "cron", "prompt", "projectId", "providerId", "model", "crewId", "skills", "skillsRequired", "enabled"}`. Có `crewId` thì lịch giao cho cụm đó, bỏ qua `providerId` và `model`. `skills`: tên các skill trong thư viện |
 | PUT, DELETE | `/schedules/{id}` | |
 | POST | `/schedules/{id}/run` | Chạy ngay một lần |

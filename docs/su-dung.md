@@ -70,6 +70,19 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết 
 - Đổi người nhận đưa task về `Cần làm`.
 - Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
 
+## Mẫu task
+
+Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu task**, lần sau không phải điền lại.
+
+- **Mẫu giữ gì.** Tiêu đề, nội dung, người nhận (bạn, một agent hoặc một cụm agent), model, project, độ ưu tiên và các tùy chọn cho agent: duyệt plan trước, tự nhận kết quả, skill, MCP server. Mẫu không giữ giờ bắt đầu, hạn chót và thứ tự giữa các task, vì mỗi lần mỗi khác.
+- **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu là có ngay một task mới giống hệt mẫu ở cột `Cần làm`. Task không tự chạy; bạn cho chạy như mọi task khác.
+- **Đổi vài chỗ trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
+- **Lưu task có sẵn thành mẫu.** Trong trang của task, bấm **Lưu thành mẫu**.
+- Sửa hay xóa mẫu không đụng tới các task đã tạo từ nó. Tên mẫu không được trùng nhau; để trống thì mẫu lấy tên theo tiêu đề.
+- Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa** và không tạo được task cho tới khi bạn bấm **Sửa** để chọn lại.
+
+Việc lặp lại theo giờ cố định thì dùng [lịch định kỳ](#điều-khiển-việc-chạy) thay cho mẫu: lịch tự tạo task và cho chạy khi tới giờ.
+
 ## Chat với agent
 
 Trang **Chat** dùng để trao đổi với agent trước khi giao việc: làm rõ yêu cầu, đưa tài liệu, rồi để agent soạn danh sách task cho bạn duyệt.

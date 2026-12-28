@@ -345,6 +345,27 @@ var migrations = []string{
 	// chats.workbench_told: điều agent của phiên đang biết về việc đó, để báo cho nó khi bạn đổi giữa chừng.
 	`ALTER TABLE chats ADD COLUMN workbench_mcp INTEGER NOT NULL DEFAULT 1;
 	ALTER TABLE chats ADD COLUMN workbench_told INTEGER NOT NULL DEFAULT 1`,
+	// task_templates: task mẫu để tạo nhanh những task hay lặp lại. Các cột giống phần người dùng nhập của tasks, trừ
+	// thời gian. Không khóa ngoại: project, provider hay cụm bị xóa thì mẫu vẫn còn, và báo là cần sửa.
+	`CREATE TABLE task_templates (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL UNIQUE,
+		title TEXT NOT NULL,
+		prompt TEXT NOT NULL DEFAULT '',
+		assignee TEXT NOT NULL DEFAULT '',
+		priority TEXT NOT NULL DEFAULT 'normal',
+		project_id INTEGER NOT NULL DEFAULT 0,
+		provider_id INTEGER NOT NULL DEFAULT 0,
+		crew_id INTEGER NOT NULL DEFAULT 0,
+		model TEXT NOT NULL DEFAULT '',
+		auto_accept INTEGER NOT NULL DEFAULT 0,
+		plan_first INTEGER NOT NULL DEFAULT 0,
+		mcp_ids TEXT NOT NULL DEFAULT '',
+		skills TEXT NOT NULL DEFAULT '',
+		skills_required INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	)`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
