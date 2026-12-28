@@ -54,6 +54,11 @@ func mcpMoreTools() []mcpTool {
 	return []mcpTool{
 		// ---------- Xem ----------
 		{
+			name: "list_templates", group: store.MCPGroupView, title: "Mẫu task",
+			desc: "Các mẫu task người dùng đã soạn cho những việc hay lặp lại: tên mẫu, tiêu đề và nội dung giao việc của task sẽ tạo, người nhận, project. Mẫu có problem khác rỗng thì chưa dùng được cho tới khi người dùng sửa.",
+			run:  (*server).mcpTemplates,
+		},
+		{
 			name: "get_crew", group: store.MCPGroupView, title: "Chi tiết cụm agent",
 			desc:     "Định nghĩa đầy đủ của một cụm agent: provider, model, từng agent (mã, vai trò, mục tiêu, quyền) và từng bước việc. Nên gọi trước khi sửa cụm.",
 			props:    map[string]any{"name": pStr("Tên cụm (xem list_assignees).")},
@@ -92,6 +97,20 @@ func mcpMoreTools() []mcpTool {
 		},
 
 		// ---------- Duyệt và xóa task ----------
+		// ---------- Task ----------
+		{
+			name: "create_task_from_template", group: store.MCPGroupTask, title: "Tạo task từ mẫu",
+			desc: "Tạo một task mới ở cột Cần làm từ một mẫu task (xem list_templates): người nhận, project và các tùy chọn lấy theo mẫu. Mặc định task chưa chạy; đặt run là true để đưa ngay vào hàng chờ cho agent hoặc cụm agent làm (agent sẽ sửa file thật trong project).",
+			props: map[string]any{
+				"template": pStr("Tên mẫu, đúng như trường name của list_templates."),
+				"title":    pStr("Tiêu đề riêng cho task này. Bỏ trống thì lấy tiêu đề của mẫu."),
+				"prompt":   pStr("Nội dung giao việc riêng cho task này, thay cho nội dung của mẫu. Bỏ trống thì lấy nội dung của mẫu."),
+				"run":      pBool("true: đưa task vào hàng chờ chạy ngay sau khi tạo. Chỉ dùng khi mẫu giao cho agent hoặc cụm agent."),
+			},
+			required: []string{"template"},
+			verb:     "tạo",
+			run:      (*server).mcpCreateFromTemplate,
+		},
 		{
 			name: "approve_plan", group: store.MCPGroupDecide, title: "Duyệt plan",
 			desc:     "Duyệt plan của một task đang chờ duyệt plan (trạng thái waiting): task vào hàng chờ và agent bắt tay vào làm theo plan, sửa file thật trong project. Đọc plan bằng get_task trước.",

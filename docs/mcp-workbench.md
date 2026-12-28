@@ -26,12 +26,14 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 |---|---|---|---|
 | **Xem** | Bật | `overview` | Tình trạng chung: số task theo trạng thái, hàng chờ, token hôm nay, tên các project, người nhận việc, skill |
 | | | `list_projects`, `list_assignees`, `list_skills`, `list_schedules` | Project; người nhận việc (provider và model, cụm agent); thư viện skill; lịch định kỳ |
+| | | `list_templates` | Các mẫu task đã soạn: tên mẫu, tiêu đề và nội dung của task sẽ tạo, người nhận, project (xem [Mẫu task](su-dung.md#mẫu-task)) |
 | | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
 | | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
 | | | `get_usage`, `list_activity`, `get_permissions` | Mức dùng token; nhật ký; quyền agent chạy task đang có |
 | | | `get_report` | Báo cáo của một tuần, tháng hoặc năm, kèm số của kỳ trước (xem [Báo cáo](su-dung.md#báo-cáo)) |
 | | | `get_logs` | Log chi tiết của workbench để tìm lỗi: lọc theo ngày, mức, từ khóa, số task (xem [Log chi tiết](log-bao-mat.md#log-chi-tiết)) |
 | **Task** | Bật | `create_task`, `update_task` | Tạo task ở Cần làm (kèm `run` thì chạy ngay); sửa task |
+| | | `create_task_from_template` | Tạo task ở Cần làm từ một mẫu task, gọi theo tên mẫu; đổi được tiêu đề và nội dung riêng cho lần này (kèm `run` thì chạy ngay) |
 | | | `run_task`, `stop_task` | Đưa task vào hàng chờ chạy; dừng agent đang chạy hoặc rút task khỏi hàng chờ |
 | **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |
 | | | `discard_task`, `delete_task` | Bỏ task; xóa hẳn task chưa từng chạy. Cả hai không làm lại được |

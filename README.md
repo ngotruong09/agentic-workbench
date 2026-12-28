@@ -102,7 +102,7 @@ Chi tiết: [Báo cáo](docs/su-dung.md#báo-cáo) · [Kiểm soát token](docs/
 
 ### Nối agent khác vào workbench
 
-Workbench tự là một MCP server với 32 tool chia 10 nhóm. Agent bên ngoài như Codex hay Claude Code ở terminal nối vào để xem và tạo task, cụm agent, skill, lịch. Bạn tick nhóm nào thì agent dùng được nhóm đó; các nhóm rủi ro tắt sẵn.
+Workbench tự là một MCP server với 34 tool chia 10 nhóm. Agent bên ngoài như Codex hay Claude Code ở terminal nối vào để xem và tạo task, cụm agent, skill, lịch. Bạn tick nhóm nào thì agent dùng được nhóm đó; các nhóm rủi ro tắt sẵn.
 
 ![Cài đặt: tick từng nhóm tool mà agent được dùng](docs/images/settings-mcp.png)
 
@@ -168,7 +168,7 @@ Mở `http://127.0.0.1:7900` trên trình duyệt. Vào **Cài đặt** thêm m�
 | [Hướng dẫn sử dụng](docs/su-dung.md) | Bắt đầu dùng, bảng task, chat, nơi agent làm việc, phiên và lịch sử, điều khiển việc chạy, theo dõi agent, trần token, báo cáo |
 | [Provider, skill, MCP server và cụm agent](docs/agent.md) | Thêm provider, quyền của agent, skill, MCP server cho agent, dựng cụm agent |
 | [MCP server cho MantisBT và Redmine](docs/mcp-mantis-redmine.md) | Hai chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe`: cấu hình, tool, lưu ý |
-| [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md) | Cách nối Codex, Claude Code; 32 tool theo 10 nhóm; chọn agent được làm gì |
+| [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md) | Cách nối Codex, Claude Code; 34 tool theo 10 nhóm; chọn agent được làm gì |
 | [Telegram](docs/telegram.md) | Tạo bot, ghép đôi, các lệnh và thông báo |
 | [Log chi tiết và bảo mật](docs/log-bao-mat.md) | File log, đọc log qua MCP, các giới hạn bảo mật |
 | [Phát triển](docs/phat-trien.md) | Chạy khi phát triển, test, cấu trúc mã nguồn |

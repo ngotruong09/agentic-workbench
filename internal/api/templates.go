@@ -173,3 +173,93 @@ func (s *server) createTaskFromTemplate(r *http.Request) (any, error) {
 	v, err := s.view(ctx, task)
 	return created{v}, err
 }
+
+// ---------- Mẫu task qua cổng MCP ----------
+
+// mcpTemplateView mô tả một mẫu cho agent: người nhận và project viết bằng tên, như các tool khác của cổng MCP.
+func (s *server) mcpTemplateView(ctx context.Context, t store.TaskTemplate) (map[string]any, error) {
+	v, err := s.templateView(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	assignee, project := "", ""
+	switch t.Assignee {
+	case store.AssigneeMe:
+		assignee = "Tôi"
+	case store.AssigneeAgent:
+		if p, err := s.store.GetProvider(ctx, t.ProviderID); err == nil {
+			if assignee = p.Name; t.Model != "" {
+				assignee += " · " + t.Model
+			}
+		}
+	case store.AssigneeCrew:
+		if c, err := s.store.GetCrew(ctx, t.CrewID); err == nil {
+			assignee = "Cụm " + c.Name
+		}
+	}
+	if p, err := s.store.GetProject(ctx, t.ProjectID); err == nil {
+		project = p.Name
+	}
+	return map[string]any{
+		"name": t.Name, "title": t.Title, "prompt": clip(t.Prompt, 500), "assignee": assignee, "project": project,
+		"priority": t.Priority, "planFirst": t.PlanFirst, "autoAccept": t.AutoAccept, "skills": t.Skills, "problem": v.Problem,
+	}, nil
+}
+
+func (s *server) mcpTemplates(ctx context.Context, _ mcpArgs) (any, int64, error) {
+	templates, err := s.store.ListTaskTemplates(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	out := make([]map[string]any, 0, len(templates))
+	for _, t := range templates {
+		v, err := s.mcpTemplateView(ctx, t)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, v)
+	}
+	return map[string]any{"templates": out}, 0, nil
+}
+
+func (s *server) mcpCreateFromTemplate(ctx context.Context, a mcpArgs) (any, int64, error) {
+	name := a.text("template")
+	if name == "" {
+		return nil, 0, badRequest("Thiếu template: tên của mẫu task (xem list_templates).")
+	}
+	templates, err := s.store.ListTaskTemplates(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	var tpl *store.TaskTemplate
+	for i := range templates {
+		if strings.EqualFold(templates[i].Name, name) {
+			tpl = &templates[i]
+			break
+		}
+	}
+	if tpl == nil {
+		return nil, 0, badRequest(fmt.Sprintf("Không có mẫu task nào tên %q. Gọi list_templates để xem tên các mẫu.", name))
+	}
+	f := tpl.Fields()
+	if v := a.text("title"); v != "" {
+		f.Title = v
+	}
+	if v := a.text("prompt"); v != "" {
+		f.Prompt = v
+	}
+	run := a.flag("run")
+	if run && !store.Automated(f.Assignee) {
+		return nil, 0, badRequest("run chỉ dùng khi mẫu giao cho agent hoặc cụm agent. Hãy bỏ run.")
+	}
+	task, err := s.newTask(ctx, f, store.StatusTodo, run, nil)
+	var bad badRequest
+	if errors.As(err, &bad) {
+		return nil, 0, badRequest(fmt.Sprintf("Mẫu %q chưa dùng được: %s Chỉ người dùng sửa được mẫu, ở trang Mẫu task.", tpl.Name, bad.Error()))
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	out, err := s.mcpTaskDetail(ctx, task.ID)
+	return out, task.ID, err
+}

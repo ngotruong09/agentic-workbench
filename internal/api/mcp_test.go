@@ -161,7 +161,7 @@ func TestMCPProtocol(t *testing.T) {
 		} `json:"tools"`
 	}
 	json.Unmarshal(c.request("tools/list", nil).Result, &list)
-	writes := map[string]bool{"create_task": true, "update_task": true, "run_task": true, "stop_task": true,
+	writes := map[string]bool{"create_task": true, "update_task": true, "run_task": true, "stop_task": true, "create_task_from_template": true,
 		"create_crew": true, "update_crew": true, "create_skill": true, "update_skill": true, "create_schedule": true, "create_project": true}
 	names := map[string]bool{}
 	for _, tool := range list.Tools {
@@ -174,14 +174,15 @@ func TestMCPProtocol(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"overview", "list_projects", "list_assignees", "list_skills", "list_schedules", "list_tasks", "get_task",
-		"get_usage", "list_activity", "get_logs", "create_task", "update_task", "run_task", "stop_task"} {
+		"get_usage", "list_activity", "get_logs", "create_task", "update_task", "run_task", "stop_task", "list_templates", "create_task_from_template"} {
 		if !names[want] {
 			t.Errorf("thiếu tool %s", want)
 		}
 	}
-	// 14 tool xem và quản lý task (kể cả get_logs), cộng tool của các nhóm bật sẵn khác (xem TestMCPGroupsHideAndBlockTools).
-	if len(list.Tools) != 24 {
-		t.Errorf("có %d tool, muốn 24", len(list.Tools))
+	// 16 tool xem và quản lý task (kể cả get_logs và hai tool của mẫu task), cộng tool của các nhóm bật sẵn khác (xem
+	// TestMCPGroupsHideAndBlockTools).
+	if len(list.Tools) != 26 {
+		t.Errorf("có %d tool, muốn 26", len(list.Tools))
 	}
 
 	if reply := c.request("resources/list", nil); reply.Error == nil || reply.Error.Code != rpcMethodNotFound {
@@ -228,7 +229,7 @@ func TestMCPProtocol(t *testing.T) {
 		Tools   []string `json:"tools"`
 	}
 	if code := e.call("GET", "/api/mcp-info", nil, &info); code != http.StatusOK || info.URL != e.srv.URL+MCPPath || info.Command == "" ||
-		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 24 {
+		len(info.Args) != 3 || info.Args[0] != "mcp" || info.Args[1] != "-addr" || len(info.Tools) != 26 {
 		t.Errorf("mcp-info: HTTP %d %+v", code, info)
 	}
 }

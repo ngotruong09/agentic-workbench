@@ -78,6 +78,7 @@ Task nào hay lặp lại thì soạn một lần thành mẫu ở trang **Mẫu
 - **Tạo task từ mẫu.** Bấm **Tạo task** trên mẫu là có ngay một task mới giống hệt mẫu ở cột `Cần làm`. Task không tự chạy; bạn cho chạy như mọi task khác.
 - **Đổi vài chỗ trước khi tạo.** Mở **Task mới** ở trang Task rồi chọn mẫu ở ô **Dùng mẫu**: các ô được điền sẵn, bạn sửa rồi tạo.
 - **Lưu task có sẵn thành mẫu.** Trong trang của task, bấm **Lưu thành mẫu**.
+- **Nhờ agent tạo.** Trong Chat, nói “tạo task từ mẫu …” là agent tạo giúp, đổi được tiêu đề và nội dung riêng cho lần đó. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng làm được. Agent chỉ xem và dùng mẫu; soạn, sửa, xóa mẫu thì bạn làm trên giao diện.
 - Sửa hay xóa mẫu không đụng tới các task đã tạo từ nó. Tên mẫu không được trùng nhau; để trống thì mẫu lấy tên theo tiêu đề.
 - Project, agent hoặc cụm agent của mẫu bị xóa thì mẫu hiện nhãn **Cần sửa** và không tạo được task cho tới khi bạn bấm **Sửa** để chọn lại.
 

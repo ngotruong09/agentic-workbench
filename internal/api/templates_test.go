@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strings"
@@ -103,5 +104,79 @@ func TestTaskTemplates(t *testing.T) {
 	}
 	if code := e.call("GET", "/api/tasks/"+itoa(task.ID), nil, &d); code != http.StatusOK {
 		t.Errorf("task tạo từ mẫu đã xóa: HTTP %d", code)
+	}
+}
+
+// Agent nối qua cổng MCP xem được các mẫu và tạo task từ mẫu, theo đúng nhóm tool đang bật.
+func TestMCPTaskTemplates(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	c := e.mcp(MCPPath, "codex")
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, &hub)
+	e.call("POST", "/api/task-templates", map[string]any{
+		"name": "Kiểm tra log", "title": "Kiểm tra log hằng ngày", "prompt": "Đọc log và tóm tắt lỗi.", "priority": "high",
+		"projectId": projectID, "providerId": providerID, "model": "haiku",
+	}, nil)
+	e.call("POST", "/api/task-templates", map[string]any{"title": "Họp tuần", "assignee": "me"}, nil)
+	e.call("POST", "/api/task-templates", map[string]any{"name": "Hỏi hub", "title": "Tóm tắt", "projectId": projectID, "providerId": hub.ID, "model": "m1"}, nil)
+	e.call("DELETE", "/api/providers/"+itoa(hub.ID), nil, nil)
+
+	// Xem mẫu: người nhận và project viết bằng tên; mẫu hỏng mang lý do.
+	text, failed := c.tool("list_templates", nil, nil)
+	if failed || !strings.Contains(text, `"name":"Kiểm tra log"`) || !strings.Contains(text, `"assignee":"Claude Code (CLI) · haiku"`) ||
+		!strings.Contains(text, `"project":"repo"`) || !strings.Contains(text, `"assignee":"Tôi"`) || !strings.Contains(text, "Hãy chọn một provider có sẵn.") {
+		t.Fatalf("list_templates: %s", text)
+	}
+
+	// Tạo task từ mẫu: tên mẫu không phân biệt hoa thường; tiêu đề và nội dung riêng thay cho của mẫu; mặc định không chạy.
+	var made struct {
+		Task struct {
+			ID                      int64
+			Title, Status, Assignee string
+			Project, Priority       string
+		}
+		Prompt string
+	}
+	if text, failed = c.tool("create_task_from_template", map[string]any{"template": "kiểm tra LOG"}, &made); failed ||
+		made.Task.Title != "Kiểm tra log hằng ngày" || made.Task.Status != store.StatusTodo || made.Task.Priority != "high" || made.Task.Project != "repo" {
+		t.Fatalf("create_task_from_template: %s", text)
+	}
+	first := made.Task.ID
+	if text, failed = c.tool("create_task_from_template", map[string]any{"template": "Kiểm tra log", "title": "Kiểm tra log UAT", "prompt": "Chỉ xem log của UAT."}, &made); failed ||
+		made.Task.Title != "Kiểm tra log UAT" || made.Task.ID == first {
+		t.Fatalf("tạo với tiêu đề riêng: %s", text)
+	}
+	var d detail
+	if e.call("GET", "/api/tasks/"+itoa(made.Task.ID), nil, &d); d.Task.Prompt != "Chỉ xem log của UAT." || d.Task.Assignee != store.AssigneeAgent || d.Task.Model != "haiku" {
+		t.Errorf("task tạo từ mẫu: %+v", d.Task)
+	}
+	activity, _ := e.st.ListActivity(context.Background(), 1)
+	if len(activity) != 1 || !strings.Contains(activity[0].Message, "codex") || !strings.Contains(activity[0].Message, "tạo task") {
+		t.Errorf("nhật ký: %+v", activity)
+	}
+
+	// Lỗi nói rõ cách sửa: mẫu không có, mẫu hỏng, run với mẫu việc tự làm. Không task nào được tạo.
+	before := e.taskCount()
+	if text, failed = c.tool("create_task_from_template", map[string]any{"template": "Không có"}, nil); !failed || !strings.Contains(text, "list_templates") {
+		t.Errorf("mẫu không có: %s", text)
+	}
+	if text, failed = c.tool("create_task_from_template", map[string]any{"template": "Hỏi hub"}, nil); !failed || !strings.Contains(text, "chưa dùng được") {
+		t.Errorf("mẫu hỏng: %s", text)
+	}
+	if text, failed = c.tool("create_task_from_template", map[string]any{"template": "Họp tuần", "run": true}, nil); !failed || !strings.Contains(text, "run") {
+		t.Errorf("run với mẫu việc tự làm: %s", text)
+	}
+	if e.taskCount() != before {
+		t.Errorf("lời gọi lỗi mà vẫn tạo task: %d -> %d", before, e.taskCount())
+	}
+
+	// Tắt nhóm Task thì không tạo được từ mẫu, nhưng vẫn xem được mẫu.
+	e.allowGroups(store.MCPGroupView)
+	if _, failed = c.tool("create_task_from_template", map[string]any{"template": "Kiểm tra log"}, nil); !failed {
+		t.Error("nhóm Task tắt mà vẫn tạo được task từ mẫu")
+	}
+	if _, failed = c.tool("list_templates", nil, nil); failed {
+		t.Error("nhóm Xem bật mà không xem được mẫu")
 	}
 }
