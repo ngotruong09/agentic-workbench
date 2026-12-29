@@ -66,10 +66,11 @@ type Engine struct {
 	chats     map[int64]context.CancelCauseFunc // phiên chat đang có agent trả lời → hàm dừng lượt đó
 	root      context.Context                   // context của Start: lượt chat sống theo nó chứ không theo request HTTP
 
-	skills *skills.Library             // thư viện skill, nằm cạnh database
-	open   func(path string) error     // mở một thư mục bằng trình quản lý file của máy
-	vscode func(path string) error     // mở một thư mục bằng VS Code
-	notify atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
+	skills     *skills.Library             // thư viện skill, nằm cạnh database
+	open       func(path string) error     // mở một thư mục bằng trình quản lý file của máy
+	vscode     func(path string) error     // mở một thư mục bằng VS Code
+	vscodeLink func(link string) error     // đưa một link vscode:// cho VS Code xử lý
+	notify     atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
 }
 
 // New tạo engine. dataDir là nơi đặt thư viện skill (và worktree của các task cũ); runners ánh xạ loại provider sang cách chạy.
@@ -90,7 +91,7 @@ func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*En
 		chats:  map[int64]context.CancelCauseFunc{},
 		skills: &skills.Library{Dir: filepath.Join(abs, "skills")},
 		open:   openFolder,
-		vscode: openInVSCode,
+		vscode: openInVSCode, vscodeLink: openVSCodeLink,
 	}, nil
 }
 
@@ -627,11 +628,19 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 			}
 		}
 	}
+	// Phiên vừa lấy của task kia còn phải chép sang phiên mới (fork). Chọn "tóm gọn trước khi làm" thì việc chép và tóm
+	// gọn làm ở một lượt riêng, và lượt chính nối thẳng vào bản đã tóm gọn.
+	fork := inherited
+	if inherited && j.task.ContinueCompact {
+		if id, data, ok := j.compactCopy(ctx, workdir, inheritedFrom, sessionID, sessionData); ok {
+			sessionID, sessionData, fork = id, data, false
+		}
+	}
 	req := runner.Request{
 		Workdir: workdir, Prompt: prompt, Model: j.model, Effort: j.effort,
 		MaxTurns: j.set.MaxTurns, AllowCommands: j.set.AllowCommands, AllTools: j.set.ClaudeAllTools, Chrome: j.set.ClaudeChrome,
 		Crew: crewSpec(j.crew), A2A: a2a, CrewClaudeURL: claudeURL,
-		SessionID: sessionID, SessionData: sessionData, ForkSession: inherited,
+		SessionID: sessionID, SessionData: sessionData, ForkSession: fork,
 		BaseURL: j.provider.BaseURL, APIKey: j.provider.APIKey,
 		PriceIn: j.provider.PriceIn, PriceOut: j.provider.PriceOut, ContextLimit: j.provider.ContextLimit,
 		ReadOnly: j.planning,

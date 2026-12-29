@@ -53,6 +53,27 @@ func (s *server) openTask(r *http.Request) (any, error) {
 	return map[string]string{"path": path}, err
 }
 
+// openTaskSessionInVSCode mở phiên làm việc Claude Code của task trong VS Code trên máy. Chỉ giao diện dùng; cổng MCP
+// và Telegram không có.
+func (s *server) openTaskSessionInVSCode(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	path, err := s.engine.OpenTaskSessionInVSCode(r.Context(), id)
+	return map[string]string{"path": path}, err
+}
+
+// openChatSessionInVSCode mở phiên Claude Code của một phiên chat trong VS Code trên máy. Chỉ giao diện dùng.
+func (s *server) openChatSessionInVSCode(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	path, err := s.engine.OpenChatSessionInVSCode(r.Context(), id)
+	return map[string]string{"path": path}, err
+}
+
 // ---------- MCP server ----------
 
 // Tên MCP server xuất hiện trong tên tool (mcp__<tên>__<tool>) nên chỉ gồm chữ, số, gạch ngang và gạch dưới.

@@ -382,6 +382,8 @@ type taskReq struct {
 	// ContinueFrom: task mà task này nối tiếp phiên làm việc (agent bắt đầu với bản sao phiên của task đó); 0 = phiên
 	// mới. Task đó tự được thêm vào dependsOn.
 	ContinueFrom *int64 `json:"continueFrom"`
+	// ContinueCompact: tóm gọn bản sao phiên của task đó trước khi làm. Chỉ dùng được cùng continueFrom.
+	ContinueCompact *bool `json:"continueCompact"`
 	// BacklogIDs: các mục backlog mà task này được tạo ra từ đó. Chỉ dùng khi tạo task.
 	BacklogIDs *[]int64 `json:"backlogIds"`
 	// Status: khi tạo là phase ban đầu (todo, doing, review, done; với task giao cho agent, doing nghĩa là chạy ngay);
@@ -606,7 +608,7 @@ func (s *server) createTask(r *http.Request) (any, error) {
 	if req.ContinueFrom != nil {
 		continueFrom = *req.ContinueFrom
 	}
-	task, err := s.newLinkedTask(ctx, f, status, req.Run, deps, continueFrom)
+	task, err := s.newLinkedTask(ctx, f, status, req.Run, deps, continueFrom, req.ContinueCompact != nil && *req.ContinueCompact)
 	if err != nil {
 		return nil, err
 	}
@@ -619,14 +621,17 @@ func (s *server) createTask(r *http.Request) (any, error) {
 
 // newTask kiểm tra các trường rồi tạo task ở phase status; run là đưa vào hàng chờ ngay.
 func (s *server) newTask(ctx context.Context, f store.TaskFields, status string, run bool, deps []int64) (store.Task, error) {
-	return s.newLinkedTask(ctx, f, status, run, deps, 0)
+	return s.newLinkedTask(ctx, f, status, run, deps, 0, false)
 }
 
 // newLinkedTask là newTask kèm task mà task mới nối tiếp phiên làm việc (continueFrom, 0 = phiên mới). Task đó cũng
-// được thêm vào danh sách chờ.
-func (s *server) newLinkedTask(ctx context.Context, f store.TaskFields, status string, run bool, deps []int64, continueFrom int64) (store.Task, error) {
+// được thêm vào danh sách chờ. compact: tóm gọn bản sao phiên đó trước khi làm.
+func (s *server) newLinkedTask(ctx context.Context, f store.TaskFields, status string, run bool, deps []int64, continueFrom int64, compact bool) (store.Task, error) {
 	if err := s.cleanTask(ctx, &f); err != nil {
 		return store.Task{}, err
+	}
+	if compact && continueFrom == 0 {
+		return store.Task{}, badRequest("Chỉ task nối tiếp phiên của task khác mới tóm gọn trước khi làm được. Hãy chọn task để nối tiếp phiên trước.")
 	}
 	if continueFrom != 0 {
 		if err := s.engine.CheckContinue(ctx, f, 0, continueFrom); err != nil {
@@ -656,13 +661,16 @@ func (s *server) newLinkedTask(ctx context.Context, f store.TaskFields, status s
 			return store.Task{}, badRequest(fmt.Sprintf("Task phụ thuộc #%d không tồn tại.", dep))
 		}
 	}
-	task, err := s.store.CreateTask(ctx, store.NewTask{TaskFields: f, Status: status, DependsOn: deps, ContinueFrom: continueFrom})
+	task, err := s.store.CreateTask(ctx, store.NewTask{TaskFields: f, Status: status, DependsOn: deps, ContinueFrom: continueFrom, ContinueCompact: compact})
 	if err != nil {
 		return store.Task{}, err
 	}
 	s.note(ctx, "task.created", &task.ID, fmt.Sprintf("Tạo task %q.", task.Title))
 	if continueFrom != 0 {
 		s.note(ctx, "task.edited", &task.ID, fmt.Sprintf("Nối tiếp phiên của task #%d: agent sẽ bắt đầu với những gì đã làm ở task đó.", continueFrom))
+	}
+	if compact {
+		s.note(ctx, "task.edited", &task.ID, fmt.Sprintf("Tóm gọn phiên của task #%d trước khi làm: agent bắt đầu với bản tóm tắt thay vì toàn bộ phiên đó.", continueFrom))
 	}
 	if run {
 		if err := s.engine.Enqueue(ctx, task.ID, "manual"); err != nil {
@@ -710,6 +718,11 @@ func (s *server) updateTask(r *http.Request) (any, error) {
 		}
 		if req.ContinueFrom != nil {
 			if err := s.engine.SetContinue(ctx, id, *req.ContinueFrom); err != nil {
+				return err
+			}
+		}
+		if req.ContinueCompact != nil {
+			if err := s.engine.SetContinueCompact(ctx, id, *req.ContinueCompact); err != nil {
 				return err
 			}
 		}

@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Chat, type ChatFile, type ChatMessage, type McpServer, type Project, type Provider, type ToolPick } from "../api";
+import { Markdown } from "../Markdown";
+import { OpenSession } from "../OpenSession";
 import { ToolChooser, pickFor, pickLabel, setPick } from "../McpTools";
 import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, dueTime, message, money, num, toggle, useAction, usePoll, useSavedFlag, useStored, when } from "../ui";
 
@@ -627,6 +629,13 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
             </span>
           )}
           <div className="chat-actions">
+            {chat.providerKind === "claude_cli" && chat.hasSession && (
+              <OpenSession
+                open={() => api.openChatSession(chat.id)}
+                disabled={running}
+                why="Agent đang trả lời. Chờ agent trả lời xong rồi mở phiên trong VS Code."
+              />
+            )}
             <button
               type="button"
               className="ghost"
@@ -1069,117 +1078,4 @@ function Composer(props: {
       </div>
     </form>
   );
-}
-
-/** Chữ trong dòng: `mã` và **đậm**. */
-function inline(text: string): ReactNode[] {
-  return text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/g).map((part, i) => {
-    if (part.length > 2 && part.startsWith("`") && part.endsWith("`")) return <code key={i}>{part.slice(1, -1)}</code>;
-    if (part.length > 4 && part.startsWith("**") && part.endsWith("**")) return <strong key={i}>{part.slice(2, -2)}</strong>;
-    return part;
-  });
-}
-
-/** Các ô của một dòng bảng Markdown ("| a | b |"); null nếu dòng không phải dòng bảng. */
-function tableCells(line: string): string[] | null {
-  const t = line.trim();
-  if (!t.startsWith("|") || t.length < 2) return null;
-  return t
-    .slice(1, t.endsWith("|") ? -1 : undefined)
-    .split("|")
-    .map((c) => c.trim());
-}
-
-/** Dòng ngăn giữa tên cột và dữ liệu của bảng: "|---|:--:|". */
-const isTableRule = (cells: string[] | null) => !!cells && cells.length > 0 && cells.every((c) => /^:?-{2,}:?$/.test(c));
-
-/**
- * Hiện lời của agent với phần Markdown hay gặp: khối mã, tiêu đề, danh sách, bảng, chữ đậm, mã trong dòng.
- * Mọi thứ đều thành phần tử React, không chèn HTML thô, nên nội dung agent viết không chạy được như mã của trang.
- */
-function Markdown({ text }: { text: string }) {
-  const out: ReactNode[] = [];
-  const lines = text.replace(/\r/g, "").split("\n");
-  let para: string[] = [];
-  let list: { ordered: boolean; items: string[] } | null = null;
-  const flush = () => {
-    if (para.length > 0) {
-      out.push(<p key={out.length}>{inline(para.join("\n"))}</p>);
-      para = [];
-    }
-    if (list) {
-      const items = list.items.map((item, i) => <li key={i}>{inline(item)}</li>);
-      out.push(list.ordered ? <ol key={out.length}>{items}</ol> : <ul key={out.length}>{items}</ul>);
-      list = null;
-    }
-  };
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (line.trimStart().startsWith("```")) {
-      flush();
-      const code: string[] = [];
-      for (i++; i < lines.length && !lines[i].trimStart().startsWith("```"); i++) code.push(lines[i]);
-      out.push(
-        <pre key={out.length}>
-          <code>{code.join("\n")}</code>
-        </pre>,
-      );
-      continue;
-    }
-    const head = tableCells(line);
-    if (head && isTableRule(tableCells(lines[i + 1] ?? ""))) {
-      flush();
-      const rows: string[][] = [];
-      for (i += 2; i < lines.length; i++) {
-        const cells = tableCells(lines[i]);
-        if (!cells) break;
-        rows.push(cells);
-      }
-      i--; // dòng vừa dừng lại chưa thuộc bảng: để vòng lặp xử lý tiếp
-      out.push(
-        <div key={out.length} className="chat-md-table">
-          <table>
-            <thead>
-              <tr>
-                {head.map((c, n) => (
-                  <th key={n}>{inline(c)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((cells, r) => (
-                <tr key={r}>
-                  {head.map((_, n) => (
-                    <td key={n}>{inline(cells[n] ?? "")}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>,
-      );
-      continue;
-    }
-    const heading = /^(#{1,4})\s+(.*)$/.exec(line);
-    const bullet = /^\s*[-*•]\s+(.*)$/.exec(line);
-    const numbered = /^\s*\d+[.)]\s+(.*)$/.exec(line);
-    if (heading) {
-      flush();
-      out.push(<h4 key={out.length}>{inline(heading[2])}</h4>);
-    } else if (bullet || numbered) {
-      const ordered = !bullet;
-      if (para.length > 0 || (list && list.ordered !== ordered)) flush();
-      list ??= { ordered, items: [] };
-      list.items.push((bullet ?? numbered)![1]);
-    } else if (line.trim() === "") {
-      flush();
-    } else if (list && /^\s+\S/.test(line)) {
-      list.items[list.items.length - 1] += "\n" + line.trim(); // dòng thụt vào nối tiếp mục đang viết
-    } else {
-      if (list) flush();
-      para.push(line);
-    }
-  }
-  flush();
-  return <div className="chat-md">{out}</div>;
 }

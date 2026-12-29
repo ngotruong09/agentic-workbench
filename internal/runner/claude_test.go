@@ -150,6 +150,16 @@ func TestClaudeManualCompact(t *testing.T) {
 		t.Fatalf("lượt tóm gọn phải gửi đúng lệnh /compact vào phiên cũ, không kèm lời dặn: %s", input)
 	}
 
+	// Task tóm gọn bản sao phiên của task trước: chép sang phiên mới rồi tóm gọn, với lời dặn của riêng nó.
+	fork := Request{Workdir: dir, SessionID: "phien-goc", ForkSession: true, Compact: true, CompactFocus: "giữ lại tên file"}
+	if res, err = fake(t, "compact").Run(context.Background(), fork, &recSink{}); err != nil || res.SessionID != "phien-moi" {
+		t.Fatalf("tóm gọn bản sao: phiên %q, lỗi %v", res.SessionID, err)
+	}
+	input, _ = os.ReadFile(filepath.Join(dir, "fake-claude-input.txt"))
+	if !strings.Contains(string(input), "--resume phien-goc --fork-session") || !strings.HasSuffix(string(input), "\n/compact giữ lại tên file") {
+		t.Fatalf("lượt tóm gọn bản sao: %s", input)
+	}
+
 	req.SessionID = ""
 	if _, err := fake(t, "compact").Run(context.Background(), req, &recSink{}); err == nil {
 		t.Fatal("phiên chưa có gì thì phải báo lỗi")

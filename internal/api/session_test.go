@@ -62,6 +62,28 @@ func TestContinueSessionOverHTTP(t *testing.T) {
 	}
 	patch(third.ID, map[string]any{"continueFrom": third.ID}, http.StatusConflict)
 
+	// Tóm gọn trước khi làm: chỉ đi cùng nối tiếp phiên, bật tắt được bằng PATCH, và mất theo khi bỏ nối.
+	lean := task(map[string]any{"title": "Làm gọn", "continueFrom": first.ID, "continueCompact": true})
+	if !lean.ContinueCompact || second.ContinueCompact {
+		t.Fatalf("tạo task có tóm gọn: %t; task không chọn: %t", lean.ContinueCompact, second.ContinueCompact)
+	}
+	if code := e.call("POST", "/api/tasks", map[string]any{"title": "Lẻ", "projectId": projectID, "assignee": "agent", "providerId": providerID, "model": "haiku", "continueCompact": true}, &bad); code != http.StatusBadRequest || !strings.Contains(bad.Error, "nối tiếp phiên") {
+		t.Fatalf("tóm gọn mà không nối phiên: HTTP %d %q", code, bad.Error)
+	}
+	if got := patch(lean.ID, map[string]any{"continueCompact": false}, http.StatusOK).Task; got.ContinueCompact || got.ContinueFrom == nil {
+		t.Fatalf("tắt tóm gọn: %t, nối %v", got.ContinueCompact, got.ContinueFrom)
+	}
+	if got := patch(lean.ID, map[string]any{"continueCompact": true}, http.StatusOK).Task; !got.ContinueCompact {
+		t.Fatal("bật lại tóm gọn bằng PATCH")
+	}
+	if got := patch(lean.ID, map[string]any{"continueFrom": 0}, http.StatusOK).Task; got.ContinueCompact || got.ContinueFrom != nil {
+		t.Fatalf("bỏ nối thì bỏ luôn tóm gọn: %t, nối %v", got.ContinueCompact, got.ContinueFrom)
+	}
+	patch(lean.ID, map[string]any{"continueCompact": true}, http.StatusConflict)
+	if got := patch(lean.ID, map[string]any{"continueFrom": first.ID, "continueCompact": true}, http.StatusOK).Task; !got.ContinueCompact || got.ContinueFrom == nil {
+		t.Fatalf("nối và bật tóm gọn trong một lần sửa: %t, nối %v", got.ContinueCompact, got.ContinueFrom)
+	}
+
 	// Chuỗi mẫu: code (agent) → tự kiểm tra (người) → review (agent) → tóm tắt (agent khác).
 	tpl := func(body map[string]any) int64 {
 		t.Helper()

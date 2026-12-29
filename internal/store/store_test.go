@@ -630,11 +630,32 @@ func TestUpgradeAddsContinueFrom(t *testing.T) {
 	if err != nil || next.ContinueFrom == nil || *next.ContinueFrom != 1 {
 		t.Fatalf("task nối tiếp phiên: %v (%v)", next.ContinueFrom, err)
 	}
+	// Tóm gọn trước khi làm: mặc định tắt, bật được khi đang nối phiên, và mất theo khi bỏ nối.
+	if next.ContinueCompact {
+		t.Fatal("task nối tiếp phiên mặc định không tóm gọn")
+	}
+	if err := st.SetTaskContinueCompact(ctx, next.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if next, _ = st.GetTask(ctx, next.ID); !next.ContinueCompact {
+		t.Fatal("bật tóm gọn trước khi làm không được ghi lại")
+	}
 	if err := st.SetTaskContinue(ctx, next.ID, 0); err != nil {
 		t.Fatal(err)
 	}
-	if next, _ = st.GetTask(ctx, next.ID); next.ContinueFrom != nil {
-		t.Fatalf("bỏ nối: %v", next.ContinueFrom)
+	if next, _ = st.GetTask(ctx, next.ID); next.ContinueFrom != nil || next.ContinueCompact {
+		t.Fatalf("bỏ nối: %v, tóm gọn %t", next.ContinueFrom, next.ContinueCompact)
+	}
+	st.SetTaskContinueCompact(ctx, next.ID, true)
+	if next, _ = st.GetTask(ctx, next.ID); next.ContinueCompact {
+		t.Fatal("task không nối phiên thì không bật tóm gọn được")
+	}
+	both, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "việc gọn", Assignee: AssigneeAgent, ProjectID: 1, ProviderID: 1}, DependsOn: []int64{1}, ContinueFrom: 1, ContinueCompact: true})
+	if err != nil || !both.ContinueCompact {
+		t.Fatalf("tạo task nối phiên có tóm gọn: %+v (%v)", both.ContinueCompact, err)
+	}
+	if lone, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "việc lẻ"}, ContinueCompact: true}); err != nil || lone.ContinueCompact {
+		t.Fatalf("task phiên mới không có tóm gọn: %+v (%v)", lone.ContinueCompact, err)
 	}
 	st.SetTaskContinue(ctx, next.ID, 1)
 	if err := st.DeleteTask(ctx, 1); err != nil {

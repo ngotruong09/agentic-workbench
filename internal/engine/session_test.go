@@ -213,3 +213,98 @@ func TestContinueRules(t *testing.T) {
 		t.Fatal("nhật ký phải ghi việc thôi nối tiếp phiên")
 	}
 }
+
+// Task nối tiếp phiên có chọn "tóm gọn trước khi làm": lần chạy đầu gồm hai lượt. Lượt đầu chép phiên của task trước
+// sang phiên mới và tóm gọn bản chép; lượt sau giao việc vào chính bản đã tóm gọn. Phiên của task trước giữ nguyên, và
+// mức dùng của lần chạy gồm cả lượt tóm gọn.
+func TestContinueCompactsCopiedSession(t *testing.T) {
+	f := setup(t)
+	f.fake.fn = func(_ context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		u := runner.Usage{Input: 10, Turns: 1}
+		switch {
+		case req.Compact:
+			u = runner.Usage{Input: 7, Turns: 1}
+			sink.Event(runner.EventCompact, "Đã tóm gọn phần cũ của phiên.\n\nBản tóm tắt.")
+			sink.Usage(u)
+			return runner.Result{SessionID: "bản-gọn", Usage: u}, nil
+		case req.SessionID != "":
+			sink.Usage(u)
+			return runner.Result{Text: "xong", SessionID: req.SessionID, Usage: u}, nil
+		}
+		sink.Usage(u)
+		return runner.Result{Text: "xong", SessionID: "phiên-gốc", Usage: u}, nil
+	}
+	a := f.task("Tìm hiểu mã nguồn")
+	f.runToReview(a.ID)
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	b := f.task("Viết tính năng")
+	// Chưa nối phiên thì không có gì để tóm gọn.
+	if err := f.e.SetContinueCompact(f.ctx, b.ID, true); err == nil || !strings.Contains(err.Error(), "không nối tiếp phiên") {
+		t.Fatalf("task phiên mới không bật tóm gọn được: %v", err)
+	}
+	if err := f.e.SetContinue(f.ctx, b.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.SetContinueCompact(f.ctx, b.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := f.st.GetTask(f.ctx, b.ID); !got.ContinueCompact || !f.said("Tóm gọn phiên của task #1 trước khi làm") {
+		t.Fatalf("lựa chọn tóm gọn phải được ghi lại: %+v", got.ContinueCompact)
+	}
+	before := f.fake.count()
+	f.runToReview(b.ID)
+	if n := f.fake.count() - before; n != 2 {
+		t.Fatalf("lần chạy đầu phải gồm lượt tóm gọn và lượt làm việc, đã gọi agent %d lần", n)
+	}
+	compact, work := f.fake.request(before), f.fake.request(before+1)
+	if !compact.Compact || !compact.ForkSession || compact.SessionID != "phiên-gốc" || compact.Prompt != "" || compact.CompactFocus == "" {
+		t.Fatalf("lượt tóm gọn phải chép phiên của task trước rồi tóm gọn bản chép: %+v", compact)
+	}
+	if work.Compact || work.ForkSession || work.SessionID != "bản-gọn" || !strings.HasPrefix(work.Prompt, "(Đây là một task mới") {
+		t.Fatalf("lượt làm việc phải nối thẳng vào bản đã tóm gọn: %+v", work)
+	}
+	if f.session(a.ID) != "phiên-gốc" || f.session(b.ID) != "bản-gọn" {
+		t.Fatalf("phiên sau khi chạy: A %q, B %q", f.session(a.ID), f.session(b.ID))
+	}
+	runs, err := f.st.ListRuns(f.ctx, b.ID)
+	if err != nil || len(runs) != 1 || runs[0].InputTokens != 17 {
+		t.Fatalf("mức dùng của lần chạy phải gồm cả lượt tóm gọn (7 + 10): %+v (%v)", runs, err)
+	}
+	// Đã bắt đầu thì lựa chọn khóa lại.
+	if err := f.e.SetContinueCompact(f.ctx, b.ID, false); err == nil || !strings.Contains(err.Error(), "đã bắt đầu") {
+		t.Fatalf("task đã chạy thì không đổi được: %v", err)
+	}
+
+	// Không tóm gọn được (phiên còn quá ngắn, Claude Code từ chối): task vẫn chạy, với bản sao đầy đủ, và nhật ký nói rõ.
+	c := f.task("Viết test")
+	if err := f.e.SetContinue(f.ctx, c.ID, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.SetContinueCompact(f.ctx, c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	old := f.fake.fn
+	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		switch {
+		case req.Compact:
+			return runner.Result{}, errors.New("phiên có thể còn quá ngắn")
+		case req.ForkSession:
+			u := runner.Usage{Input: 10, Turns: 1}
+			sink.Usage(u)
+			return runner.Result{Text: "xong", SessionID: "bản-đủ", Usage: u}, nil
+		}
+		return old(ctx, req, sink)
+	}
+	if err := f.e.Accept(f.ctx, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.runToReview(c.ID)
+	if last := f.fake.request(f.fake.count() - 1); !last.ForkSession || last.SessionID != "phiên-gốc" || last.Compact {
+		t.Fatalf("tóm gọn hỏng thì chạy với bản sao đầy đủ: %+v", last)
+	}
+	if f.session(c.ID) != "bản-đủ" || !f.said("Không tóm gọn được bản sao phiên của task #1") {
+		t.Fatalf("phiên của C: %q", f.session(c.ID))
+	}
+}

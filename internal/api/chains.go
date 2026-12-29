@@ -288,7 +288,7 @@ func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, wide stor
 				fresh = append(fresh, strconv.Itoa(i+1))
 			}
 		}
-		task, err := s.newLinkedTask(ctx, f, store.StatusTodo, false, deps, continueFrom)
+		task, err := s.newLinkedTask(ctx, f, store.StatusTodo, false, deps, continueFrom, false)
 		if err != nil {
 			undo()
 			return nil, err

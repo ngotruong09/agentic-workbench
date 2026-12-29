@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, type TaskDetail } from "../api";
+import { Markdown } from "../Markdown";
+import { OpenSession } from "../OpenSession";
 import { TaskDialog, templateFields } from "../TaskDialog";
 import {
   ConfirmButton,
@@ -72,6 +74,9 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
   const shownRun = runs.find((r) => r.id === openRun) ?? null;
   const act = (fn: () => Promise<TaskDetail>) => action.run(async () => detail.setData(await fn()));
   const byAgent = automated(task);
+  // Phần Trao đổi xếp kiểu hội thoại khi có agent tham gia; task bạn tự làm thì vẫn là một danh sách ghi chú.
+  const talk = byAgent || comments.some((c) => c.author === "agent");
+  const agentName = task.assignee === "crew" ? "Cụm agent" : "Agent";
   const busyWithAgent = task.status === "queued" || task.status === "running";
   const due = dueInfo(task);
   const extras = [
@@ -172,7 +177,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
       {task.continueFrom !== null && (
         <p className="muted small">
           Nối tiếp phiên của <a href={`#${from}/${task.continueFrom}`}>#{task.continueFrom}</a>: ở lần chạy đầu, agent bắt đầu với một bản sao những
-          gì nó đã làm ở task đó.
+          gì nó đã làm ở task đó.{task.continueCompact && " Bản sao đó được tóm gọn trước khi agent làm."}
         </p>
       )}
       {task.error && <p className="banner banner-error">{task.error}</p>}
@@ -269,32 +274,45 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
       )}
 
       <section aria-labelledby="thread-heading">
-        <h3 id="thread-heading">{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
-        <ol className="thread">
-          <li className="msg msg-user">
-            <span className="msg-meta">
-              {byAgent ? "Bạn giao việc" : "Nội dung"} · {when(task.createdAt)}
-            </span>
-            <div className="msg-body">{task.prompt || task.title}</div>
-          </li>
-          {comments.map((c) => (
-            <li key={c.id} className={`msg msg-${c.author}`}>
+        <div className="thread-head">
+          <h3 id="thread-heading">{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
+          {task.assignee === "agent" && task.claudeSession && (
+            <OpenSession
+              open={() => api.openTaskSession(task.id)}
+              disabled={busyWithAgent}
+              why="Agent đang chạy task này. Chờ agent chạy xong rồi mở phiên trong VS Code."
+            />
+          )}
+        </div>
+        {/* Có agent tham gia thì xếp như một cuộc trò chuyện hai người: bạn bên phải, agent bên trái, cả vùng nằm trong một khung. */}
+        <div className={talk ? "thread-frame" : undefined}>
+          <ol className={talk ? "thread thread-chat" : "thread"}>
+            <li className="msg msg-user">
               <span className="msg-meta">
-                {c.author === "agent" ? "Agent" : "Bạn"} · {when(c.createdAt)}
-                {c.runId != null && runs.some((r) => r.id === c.runId) && (
-                  <>
-                    {" · "}
-                    <button type="button" className="textlink" onClick={() => setOpenRun(c.runId ?? null)}>
-                      log lần chạy #{c.runId}
-                    </button>
-                  </>
-                )}
+                {byAgent ? "Bạn giao việc" : "Nội dung"} · {when(task.createdAt)}
               </span>
-              <div className="msg-body">{c.body}</div>
+              <div className="msg-body">{task.prompt || task.title}</div>
             </li>
-          ))}
-        </ol>
-        <CommentBox task={task} onDone={(d) => detail.setData(d)} />
+            {comments.map((c) => (
+              <li key={c.id} className={`msg msg-${c.author}`}>
+                <span className="msg-meta">
+                  {c.author === "agent" ? agentName : "Bạn"} · {when(c.createdAt)}
+                  {c.runId != null && runs.some((r) => r.id === c.runId) && (
+                    <>
+                      {" · "}
+                      <button type="button" className="textlink" onClick={() => setOpenRun(c.runId ?? null)}>
+                        log lần chạy #{c.runId}
+                      </button>
+                    </>
+                  )}
+                </span>
+                {/* Lời của agent thường viết bằng Markdown: hiện dạng đã dựng. Lời của bạn giữ nguyên như đã gõ. */}
+                {c.author === "agent" ? <Markdown text={c.body} /> : <div className="msg-body">{c.body}</div>}
+              </li>
+            ))}
+          </ol>
+          <CommentBox task={task} onDone={(d) => detail.setData(d)} />
+        </div>
       </section>
 
       {(task.worktree || task.baseSha) && <DiffSection taskId={task.id} version={`${runs.length}:${latestRun?.status}`} />}

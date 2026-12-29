@@ -137,6 +137,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/tasks/{id}/undo-reopen", s.undoReopenTask)
 	route("POST /api/tasks/{id}/approve-plan", s.approvePlan)
 	route("POST /api/tasks/{id}/open", s.openTask)
+	route("POST /api/tasks/{id}/open-vscode", s.openTaskSessionInVSCode)
 	route("POST /api/tasks/{id}/discard", s.discardTask)
 
 	route("GET /api/backlog", s.listBacklog)
@@ -152,6 +153,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/chats/{id}/messages", s.sendChatMessage)
 	route("POST /api/chats/{id}/stop", s.stopChat)
 	route("POST /api/chats/{id}/compact", s.compactChat)
+	route("POST /api/chats/{id}/open-vscode", s.openChatSessionInVSCode)
 	route("POST /api/chats/{id}/tasks", s.createChatTasks)
 	mux.HandleFunc("GET /api/chats/{id}/files/{name}", s.chatFile)
 

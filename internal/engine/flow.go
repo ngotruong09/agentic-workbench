@@ -187,6 +187,67 @@ func (e *Engine) SetContinue(ctx context.Context, taskID, from int64) error {
 	return nil
 }
 
+// SetContinueCompact bật hoặc tắt việc tóm gọn trước khi làm cho task đang nối tiếp phiên của task khác: ở lần chạy
+// đầu, bản sao phiên của task kia được tóm gọn rồi agent mới nhận việc. Phiên của task kia không bị đụng tới.
+func (e *Engine) SetContinueCompact(ctx context.Context, taskID int64, on bool) error {
+	t, err := e.st.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if t.ContinueCompact == on {
+		return nil
+	}
+	switch {
+	case t.ContinueFrom == nil:
+		return Error("Task này không nối tiếp phiên của task nào nên không có gì để tóm gọn. Hãy chọn task để nối tiếp phiên trước.")
+	case t.Status == store.StatusQueued || t.Status == store.StatusRunning:
+		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi đổi phiên làm việc.")
+	case t.Closed():
+		return Error("Task đã đóng nên không đổi được phiên làm việc.")
+	case started(t):
+		return Error("Agent đã bắt đầu làm task này nên phiên làm việc của nó không đổi được nữa.")
+	}
+	if err := e.st.SetTaskContinueCompact(ctx, taskID, on); err != nil {
+		return err
+	}
+	if on {
+		e.log(ctx, "task.edited", &taskID, fmt.Sprintf("Tóm gọn phiên của task #%d trước khi làm: agent bắt đầu với bản tóm tắt thay vì toàn bộ phiên đó.", *t.ContinueFrom))
+	} else {
+		e.log(ctx, "task.edited", &taskID, fmt.Sprintf("Thôi tóm gọn trước khi làm: agent bắt đầu với toàn bộ phiên của task #%d.", *t.ContinueFrom))
+	}
+	return nil
+}
+
+// taskCompactFocus dặn Claude Code giữ lại gì khi tóm gọn bản sao phiên của task trước cho task sau.
+const taskCompactFocus = "Giữ nguyên các yêu cầu và quyết định đã chốt, những gì đã tìm hiểu được về mã nguồn, các file đã sửa và lý do sửa, tên file và đường dẫn, và việc còn dang dở."
+
+// compactCopy chép phiên của task from sang một phiên mới rồi tóm gọn bản chép đó, cho task nối tiếp phiên có chọn
+// "tóm gọn trước khi làm". Trả về phiên đã tóm gọn; không tóm gọn được thì ok là false, lý do được ghi lại, và task
+// chạy với bản sao đầy đủ như khi không chọn. Phiên của task from không bị đụng tới trong cả hai trường hợp.
+func (j *job) compactCopy(ctx context.Context, workdir string, from int64, sessionID, sessionData string) (newID, newData string, ok bool) {
+	j.Event(runner.EventSystem, fmt.Sprintf("Tóm gọn bản sao phiên của task #%d trước khi làm. Phiên của task #%d giữ nguyên.", from, from))
+	sink := &partSink{job: j, part: j.newPart()}
+	res, err := j.runner.Run(ctx, runner.Request{
+		Workdir: workdir, Model: j.model, Effort: j.effort, MaxTurns: j.set.MaxTurns, ReadOnly: true,
+		Compact: true, CompactFocus: taskCompactFocus,
+		SessionID: sessionID, SessionData: sessionData, ForkSession: true,
+		BaseURL: j.provider.BaseURL, APIKey: j.provider.APIKey,
+		PriceIn: j.provider.PriceIn, PriceOut: j.provider.PriceOut, ContextLimit: j.provider.ContextLimit,
+	}, sink)
+	sink.Usage(res.Usage)
+	switch {
+	case ctx.Err() != nil:
+		return "", "", false // lần chạy bị dừng: không có gì để báo thêm
+	case err != nil:
+		j.sessionNote(fmt.Sprintf("Không tóm gọn được bản sao phiên của task #%d: %v. Task chạy với bản sao đầy đủ của phiên đó.", from, err))
+		return "", "", false
+	case res.SessionID == "" && res.SessionData == "":
+		j.sessionNote(fmt.Sprintf("Không tóm gọn được bản sao phiên của task #%d: agent không trả về phiên nào. Task chạy với bản sao đầy đủ của phiên đó.", from))
+		return "", "", false
+	}
+	return res.SessionID, res.SessionData, true
+}
+
 // inherit tìm phiên của task mà task đang chạy nối tiếp, dùng cho lần chạy đầu của nó. Không lấy được (task kia chưa
 // chạy, phiên đã mất, hai task không còn cùng agent và cùng thư mục) thì ok là false và lý do được ghi vào log của lần
 // chạy và nhật ký hoạt động: task vẫn chạy, bằng phiên mới.

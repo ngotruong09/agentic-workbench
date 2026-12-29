@@ -46,6 +46,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | POST | `/tasks/{id}/comments` | `{"body", "run"}` |
 | GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án; `noGit` là `true` khi thư mục đó không dùng git, lúc này `stat` và `patch` để trống |
 | POST | `/tasks/{id}/open` | `{"worktree"}`: `false` mở thư mục dự án của task; `true` mở worktree riêng, chỉ task tạo từ bản cũ mới có |
+| POST | `/tasks/{id}/open-vscode` | Mở phiên Claude Code của task trong VS Code: mở thư mục agent đã làm rồi bảo tiện ích Claude Code mở lại phiên. Trả `{"path"}`. 409 nếu task không chạy bằng Claude Code, chưa có phiên (trường `claudeSession` của task là `false`), đang trong hàng chờ hoặc đang chạy, hoặc máy không có VS Code |
 | GET | `/runs/{id}/events?after=` | Log của lần chạy |
 | GET | `/runs/{id}/stream` | Log trực tiếp qua SSE, kết thúc bằng sự kiện `done` |
 
@@ -62,6 +63,7 @@ Các trường của `POST /tasks`:
 | `startAt` | RFC 3339; rỗng là không hẹn |
 | `dependsOn` | Id các task phải xong trước |
 | `continueFrom` | Id task mà task này nối tiếp phiên làm việc: ở lần chạy đầu, agent bắt đầu với một bản sao phiên của task đó. `0` (khi đọc là `null`) là phiên mới. Hai task phải cùng giao cho một agent (cùng provider) và cùng project, không thì trả 409. Task đó tự được thêm vào `dependsOn`; gửi `dependsOn` không còn task đó thì việc nối phiên bị bỏ. Agent đã bắt đầu làm task thì không đổi được nữa (409) |
+| `continueCompact` | `true`: ở lần chạy đầu, bản sao phiên của task trong `continueFrom` được tóm gọn rồi agent mới nhận việc; phiên của task đó giữ nguyên. Chỉ dùng được khi task đang nối tiếp phiên: tạo task có `continueCompact` mà không có `continueFrom` trả 400, bật cho task không nối phiên trả 409. Bỏ nối phiên thì trường này tự về `false`. Agent đã bắt đầu làm task thì không đổi được nữa (409) |
 | `planFirst`, `autoAccept` | Duyệt plan trước; tự nhận kết quả |
 | `mcpIds`, `skills`, `skillsRequired` | Id MCP server; tên skill; bắt buộc dùng skill |
 | `mcpTools` | Tool được chọn của từng server trong `mcpIds`: `{"<id server>": ["tên tool", …]}`. Server không có ở đây thì agent dùng mọi tool của nó; server có danh sách rỗng thì bị bỏ khỏi `mcpIds`. Gửi `{}` để mọi server trở về dùng mọi tool |
@@ -116,6 +118,7 @@ Mục backlog không phải task: không có người nhận, không chạy, kh�
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
 | POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |
+| POST | `/chats/{id}/open-vscode` | Mở phiên Claude Code của phiên chat trong VS Code, ở thư mục của project gắn với phiên hoặc thư mục riêng của phiên. Trả `{"path"}`. 409 nếu phiên không dùng Claude Code, chưa có lượt trả lời nào, agent đang trả lời, hoặc máy không có VS Code |
 | POST | `/chats/{id}/compact` | Nhờ agent tóm gọn ngữ cảnh của phiên; chạy ở nền như một lượt trả lời và trả về phiên. 409 nếu agent đang trả lời, phiên chưa có gì để tóm gọn, hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào. Task nào agent ghi kèm mục backlog (`backlog` trong danh sách) thì được nối với các mục đó; số không phải mục nào thì bị bỏ qua |
 | GET | `/chats/{id}/files/{name}` | Một file đính kèm của phiên |

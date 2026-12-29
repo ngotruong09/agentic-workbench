@@ -1705,6 +1705,90 @@ button.danger:hover:not(:disabled) {
   border-left: 3px solid var(--gold);
 }
 
+/* Tên mục Trao đổi và nút mở phiên trong VS Code nằm trên một hàng. */
+.thread-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.thread-head h3 {
+  margin: 0;
+}
+
+.thread-head + * {
+  margin-top: 12px;
+}
+
+.open-session {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Trao đổi với agent: hội thoại hai người, bạn bên phải, agent bên trái, cả vùng nằm trong một khung như khung chat. */
+.thread-frame {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 18px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+}
+
+/* Ô viết bình luận là đáy của khung, ngăn với các tin nhắn bằng một đường kẻ. */
+.thread-frame .comment-box {
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.thread-frame .msg-agent {
+  background: var(--bg);
+}
+
+.thread-chat {
+  gap: 14px;
+}
+
+.thread-chat .msg {
+  max-width: min(100%, 860px);
+  border-radius: 16px;
+  box-shadow: none;
+}
+
+.thread-chat .msg-user {
+  align-self: flex-end;
+  max-width: min(86%, 720px);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+  border-bottom-right-radius: 4px;
+}
+
+.thread-chat .msg-user .msg-meta {
+  text-align: right;
+}
+
+.thread-chat .msg-agent {
+  align-self: flex-start;
+  border-left: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+
+.thread-chat .msg-meta {
+  margin-bottom: 4px;
+}
+
+.thread-chat .msg-agent .msg-meta {
+  color: var(--gold);
+}
+
+.thread-chat .msg-agent .msg-meta .textlink {
+  font-weight: 600;
+}
+
 .msg-meta {
   display: block;
   margin-bottom: 2px;
@@ -3354,6 +3438,35 @@ button.chat-side-toggle {
   font-weight: 650;
 }
 
+.chat-md h4.chat-md-h1 {
+  font-size: 1.2rem;
+}
+
+.chat-md h4.chat-md-h2 {
+  font-size: 1.1rem;
+}
+
+.chat-md h4.chat-md-h4 {
+  font-size: 0.95rem;
+}
+
+.chat-md blockquote {
+  padding: 2px 0 2px 12px;
+  border-left: 3px solid var(--border-strong);
+  color: var(--muted);
+  white-space: pre-wrap;
+}
+
+.chat-md hr {
+  width: 100%;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+.chat-md a {
+  overflow-wrap: anywhere;
+}
+
 .chat-md ul,
 .chat-md ol {
   padding-left: 22px;
@@ -4541,4 +4654,8 @@ fieldset.pick .pair {
 /* Ô chọn phiên làm việc trong hộp thoại task, nằm dưới danh sách task phải chờ. */
 .session-pick {
   margin-top: 12px;
+}
+
+.session-compact {
+  margin-top: 10px;
 }

@@ -3,6 +3,7 @@ package runner
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -311,7 +312,7 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		if req.SessionID == "" {
 			return Result{}, errors.New("Phiên chưa có gì để tóm gọn.")
 		}
-		prompt = "/compact " + compactFocus
+		prompt = "/compact " + cmp.Or(req.CompactFocus, compactFocus)
 	} else if req.System != "" && req.SessionID == "" {
 		// Lời dặn đi cùng tin nhắn đầu qua stdin thay vì qua tham số dòng lệnh: chữ nhiều dòng, có dấu nháy không an toàn
 		// khi `claude` trên Windows là một file .cmd.

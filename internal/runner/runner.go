@@ -80,8 +80,10 @@ type Request struct {
 	ForkSession bool
 
 	// Compact: lượt này chỉ tóm gọn ngữ cảnh của phiên đang có (SessionID hoặc SessionData), không gửi Prompt. Dùng cho
-	// nút "Tóm gọn" của phiên chat.
+	// nút "Tóm gọn" của phiên chat, và cho task tóm gọn bản sao phiên của task trước rồi mới làm (đi cùng ForkSession).
 	Compact bool
+	// CompactFocus (Claude Code): lời dặn giữ lại gì khi tóm gọn; rỗng = lời dặn dành cho phiên chat.
+	CompactFocus string
 	// ContextLimit là giới hạn ngữ cảnh (token) của provider chuẩn OpenAI; 0 = DefaultContextLimit. Lịch sử gửi đi vượt
 	// khoảng 70% con số này thì runner tự tóm gọn phần cũ. Claude Code tự lo việc đó nên không dùng trường này.
 	ContextLimit int64

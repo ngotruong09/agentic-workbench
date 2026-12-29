@@ -18,6 +18,8 @@
    - **Gửi và chạy tiếp**: viết bình luận để agent sửa thêm.
    - **Bỏ task**: đóng task lại.
 
+   Phần **Trao đổi** của task nằm trong một khung và xếp như một cuộc trò chuyện, ô viết bình luận ở đáy khung: lời của bạn (lời giao việc, bình luận) nằm bên phải, lời của agent nằm bên trái. Lời của agent thường viết bằng Markdown nên được hiện dạng đã dựng: tiêu đề, danh sách, bảng, khối mã, chữ đậm, liên kết. Lời của bạn hiện đúng như đã gõ. Task bạn tự làm thì phần này vẫn là danh sách ghi chú.
+
 Workbench không commit. Khi thấy ổn, bạn tự commit trong thư mục dự án.
 
 **Thu gọn menu bên trái.** Bấm mũi tên cạnh chữ Workbench để menu chỉ còn một dải biểu tượng, nhường chỗ cho nội dung (rê chuột vào biểu tượng để xem tên trang); bấm lần nữa để mở lại. Lựa chọn được nhớ cho lần mở sau.
@@ -253,10 +255,11 @@ Một task có thể bắt đầu bằng trí nhớ của một task khác thay 
 - **Đã chạy thì khóa.** Agent đã bắt đầu làm task thì phiên đã chép xong, không đổi được nữa.
 - **Không nối được thì vẫn chạy.** Task trước chưa từng chạy, phiên của nó đã bị Claude Code xóa (Claude Code tự dọn phiên cũ), hoặc hai task không còn cùng agent và project: task sau chạy bằng phiên mới, và log của lần chạy cùng Nhật ký ghi rõ lý do.
 - **Cái giá.** Task nối tiếp phiên mang theo cả cuộc trò chuyện của task trước, nên tốn token hơn phiên mới. Phiên dài quá thì được tóm gọn như mục dưới, và chi tiết của các task đầu có thể mờ đi.
+- **Tóm gọn trước khi làm.** Tick ô **Tóm gọn phiên đó trước khi làm** (ngay dưới ô Phiên làm việc của agent, hoặc bấm vào đường nối trên trang Sơ đồ) thì ở lần chạy đầu workbench chép phiên của task trước, cho agent tóm gọn **bản chép** thành một bản tóm tắt, rồi mới giao việc. Task sau nhẹ token hơn, đổi lại tốn thêm một lượt tóm gọn lúc bắt đầu và agent không còn nhớ từng chi tiết. Phiên của task trước vẫn giữ nguyên, đầy đủ. Bản tóm tắt hiện trong log của lần chạy. Không tóm gọn được (ví dụ phiên còn quá ngắn) thì task vẫn chạy với bản sao đầy đủ, và log ghi rõ lý do. Mặc định không tick.
 
 Lịch định kỳ, bot Telegram và cổng MCP chưa đặt được việc nối tiếp phiên; task tạo từ đó chạy phiên mới. Task tạo từ chuỗi mẫu (kể cả qua Telegram và MCP) thì theo ô tick của chuỗi.
 
-**Trang Sơ đồ.** Mỗi task là một ô, xếp từ trái sang phải theo thứ tự chạy. Kéo nút tròn ở mép phải của một task rồi thả vào task khác để nối: task được thả vào chờ task kia xong và nối tiếp phiên của nó. Không tiện kéo thì bấm nút tròn rồi bấm task đích. Nét liền là chờ và nối tiếp phiên, nét đứt là chỉ chờ. Bấm vào một đường nối để đổi giữa hai kiểu hoặc xóa. Kéo giữa hai task không nối phiên được thì trang báo lý do và không nối gì. Trang lọc theo project; task đã xong ẩn sẵn, trừ task mà một task còn mở đang nối tới. Sơ đồ không lưu gì riêng: nó chỉ hiển thị và ghi đúng hai thông tin nằm trên task, là “chờ task nào” và “nối phiên của task nào”.
+**Trang Sơ đồ.** Mỗi task là một ô, xếp từ trái sang phải theo thứ tự chạy. Kéo nút tròn ở mép phải của một task rồi thả vào task khác để nối: task được thả vào chờ task kia xong và nối tiếp phiên của nó. Không tiện kéo thì bấm nút tròn rồi bấm task đích. Nét liền là chờ và nối tiếp phiên, nét đứt là chỉ chờ. Bấm vào một đường nối để đổi giữa hai kiểu, bật tắt việc tóm gọn phiên trước khi làm, hoặc xóa. Kéo giữa hai task không nối phiên được thì trang báo lý do và không nối gì. Trang lọc theo project; task đã xong ẩn sẵn, trừ task mà một task còn mở đang nối tới. Sơ đồ không lưu gì riêng: nó chỉ hiển thị và ghi đúng hai thông tin nằm trên task, là “chờ task nào” và “nối phiên của task nào”.
 
 ### Khi phiên quá dài: tóm gọn ngữ cảnh
 
@@ -297,6 +300,14 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 **Biểu đồ Gantt.** Vẽ kế hoạch (giờ bắt đầu tới hạn chót), lần agent chạy thực tế và mũi tên phụ thuộc. Xem theo giờ, ngày hoặc tuần, lọc theo project. Task chưa có mốc thời gian nào được liệt kê riêng bên dưới.
 
 **Mở thư mục.** Nút mở thư mục của project có ở Cài đặt và ở trang của task; thư mục mở bằng trình quản lý file của máy. Ở Cài đặt, mỗi project còn có nút **Mở bằng VS Code** để mở thẳng thư mục đó trong VS Code; máy chưa cài VS Code thì workbench báo là không tìm thấy.
+
+**Mở phiên của agent trong VS Code.** Task giao cho agent Claude Code, sau khi đã chạy ít nhất một lần, có một nút nhỏ hình `</>` cạnh chữ **Trao đổi**; phiên chat với agent Claude Code có nút đó ở đầu phiên. Bấm vào thì workbench mở thư mục dự án bằng VS Code, rồi tiện ích Claude Code trong VS Code mở lại đúng phiên đó: bạn đọc được mọi thứ agent đã làm và gõ tiếp ngay tại đó.
+
+- Máy cần có VS Code và tiện ích Claude Code. Lần đầu VS Code hỏi có cho tiện ích mở link không: bấm **Open** (tick “Do not ask me again” để lần sau khỏi hỏi).
+- Phiên hiện ra sau vài giây. Nếu VS Code mở một cuộc trò chuyện trống thì bấm lại nút lần nữa: link đã tới nhầm cửa sổ của dự án khác.
+- Những gì bạn gõ tiếp trong VS Code nhập vào chính phiên đó: lần sau task chạy lại (hoặc bạn nhắn tiếp ở Chat), agent nhớ cả đoạn đó. Vì vậy nút bị khóa khi agent đang chạy; đừng cho task chạy lại khi phiên trong VS Code còn đang trả lời.
+- Phiên chat không gắn project chạy trong một thư mục riêng của workbench, nên VS Code mở thư mục đó chứ không phải một dự án của bạn.
+- Chỉ có với agent Claude Code. Agent dùng provider chuẩn OpenAI và cụm agent không có phiên kiểu này. Nút chỉ có trên giao diện, không có qua Telegram hay cổng MCP.
 
 ## Theo dõi agent đang chạy
 

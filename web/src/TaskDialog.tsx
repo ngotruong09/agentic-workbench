@@ -117,6 +117,8 @@ export function TaskDialog(props: {
   const [dependsOn, setDependsOn] = useState<number[]>(task?.dependsOn ?? []);
   /** Task mà task này nối tiếp phiên làm việc; 0 = phiên mới. */
   const [continueFrom, setContinueFrom] = useState(task?.continueFrom ?? 0);
+  /** Tóm gọn bản sao phiên của task đó trước khi làm; chỉ có nghĩa khi đang nối tiếp phiên. */
+  const [continueCompact, setContinueCompact] = useState(task?.continueCompact ?? false);
   const [planFirst, setPlanFirst] = useState(seed?.planFirst ?? false);
   const [autoAccept, setAutoAccept] = useState(seed?.autoAccept ?? false);
   const [mcpIds, setMcpIds] = useState<number[]>(seed?.mcpIds ?? []);
@@ -220,6 +222,7 @@ export function TaskDialog(props: {
     .filter((t) => t.id !== task?.id && t.status !== "discarded" && t.assignee === "agent" && t.providerId === providerId && t.projectId === projectId)
     .sort((a, b) => b.id - a.id);
   const continueNow = begun ? continueFrom : isAgent && sessionTasks.some((t) => t.id === continueFrom) ? continueFrom : 0;
+  const compactNow = continueNow !== 0 && continueCompact;
   function chooseContinue(id: number) {
     setContinueFrom(id);
     // Nối tiếp phiên của task nào thì cũng chờ task đó xong.
@@ -265,13 +268,13 @@ export function TaskDialog(props: {
         if (tpl.id === null) await api.createTaskTemplate(saved);
         else await api.updateTaskTemplate(tpl.id, saved);
       } else if (task === null) {
-        await api.createTask({ ...input, dependsOn, continueFrom: continueNow, status: phase, ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}) });
+        await api.createTask({ ...input, dependsOn, continueFrom: continueNow, continueCompact: compactNow, status: phase, ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}) });
       } else {
         await api.updateTask(task.id, {
           ...input,
           // Task đã đóng không đổi được thứ tự; các task khác gửi kèm để lưu thay đổi.
           ...(closed ? {} : { dependsOn }),
-          ...(closed || begun ? {} : { continueFrom: continueNow }),
+          ...(closed || begun ? {} : { continueFrom: continueNow, continueCompact: compactNow }),
           ...(runsNow ? { run: true } : {}),
           ...(starting && who === "me" ? { status: "doing" as const } : {}),
         });
@@ -580,6 +583,18 @@ export function TaskDialog(props: {
                   {begun
                     ? "Agent đã bắt đầu làm task này nên phiên làm việc không đổi được nữa."
                     : "Nối tiếp phiên: agent bắt đầu với một bản sao những gì nó đã tìm hiểu và đã làm ở task được chọn, rồi mới làm task này. Task này tự chờ task đó xong. Chỉ chọn được task cùng agent và cùng project. Phiên càng dài thì mỗi lần chạy càng tốn token."}
+                </span>
+              </label>
+            )}
+            {isAgent && continueNow !== 0 && (
+              <label className="check session-compact">
+                <input type="checkbox" checked={continueCompact} disabled={begun} onChange={(e) => setContinueCompact(e.target.checked)} />
+                <span>
+                  Tóm gọn phiên đó trước khi làm
+                  <span className="small">
+                    Agent nhận một bản tóm tắt thay cho toàn bộ cuộc trò chuyện của task #{continueNow}: task này tốn ít token hơn, đổi lại tốn thêm một
+                    lượt tóm gọn lúc bắt đầu và agent không còn nhớ từng chi tiết. Phiên của task #{continueNow} giữ nguyên.
+                  </span>
                 </span>
               </label>
             )}

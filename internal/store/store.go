@@ -428,6 +428,9 @@ var migrations = []string{
 	// bước đứng trước nó.
 	`ALTER TABLE tasks ADD COLUMN continue_from INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
 	ALTER TABLE task_chains ADD COLUMN share_session INTEGER NOT NULL DEFAULT 0`,
+	// tasks.continue_compact: task nối tiếp phiên thì tóm gọn bản sao phiên trước khi làm, để agent nhận bản tóm tắt
+	// thay vì cả cuộc trò chuyện của task kia. Chỉ có nghĩa khi continue_from khác NULL.
+	`ALTER TABLE tasks ADD COLUMN continue_compact INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -548,15 +551,19 @@ type Task struct {
 	ScheduleID   *int64     `json:"scheduleId"`
 	DependsOn    []int64    `json:"dependsOn"`
 	ContinueFrom *int64     `json:"continueFrom"` // task mà task này nối tiếp phiên làm việc; nil = phiên mới
-	Tokens       int64      `json:"tokens"`       // token mới (vào + ra) của mọi lần chạy
-	Cost         float64    `json:"cost"`
-	QueuedAt     *time.Time `json:"queuedAt"`
-	RunStartedAt *time.Time `json:"runStartedAt"` // lần chạy đầu tiên bắt đầu
-	RunEndedAt   *time.Time `json:"runEndedAt"`   // lần chạy cuối cùng kết thúc; nil khi chưa chạy hoặc còn đang chạy
-	CreatedAt    time.Time  `json:"createdAt"`
-	UpdatedAt    time.Time  `json:"updatedAt"`
-	StatusAt     time.Time  `json:"statusAt"` // lúc task vào trạng thái hiện tại; với task đã xong là lúc xong
-	Reopened     bool       `json:"reopened"` // vừa được mở lại từ Xong và chưa có gì xảy ra sau đó: còn hoàn tác được
+	// ContinueCompact: tóm gọn bản sao phiên của task kia trước khi làm. Chỉ true khi ContinueFrom khác nil.
+	ContinueCompact bool `json:"continueCompact"`
+	// ClaudeSession: task đang giữ một phiên Claude Code, tức là có phiên để mở trong VS Code.
+	ClaudeSession bool       `json:"claudeSession"`
+	Tokens        int64      `json:"tokens"` // token mới (vào + ra) của mọi lần chạy
+	Cost          float64    `json:"cost"`
+	QueuedAt      *time.Time `json:"queuedAt"`
+	RunStartedAt  *time.Time `json:"runStartedAt"` // lần chạy đầu tiên bắt đầu
+	RunEndedAt    *time.Time `json:"runEndedAt"`   // lần chạy cuối cùng kết thúc; nil khi chưa chạy hoặc còn đang chạy
+	CreatedAt     time.Time  `json:"createdAt"`
+	UpdatedAt     time.Time  `json:"updatedAt"`
+	StatusAt      time.Time  `json:"statusAt"` // lúc task vào trạng thái hiện tại; với task đã xong là lúc xong
+	Reopened      bool       `json:"reopened"` // vừa được mở lại từ Xong và chưa có gì xảy ra sau đó: còn hoàn tác được
 }
 
 // Closed cho biết task đã đóng: đã xong hoặc đã bỏ (cột Xong của bảng task).
@@ -608,7 +615,9 @@ type NewTask struct {
 	Status       string // rỗng = cần làm
 	DependsOn    []int64
 	ContinueFrom int64 // task mà task này nối tiếp phiên làm việc; 0 = phiên mới
-	ScheduleID   *int64
+	// ContinueCompact: tóm gọn bản sao phiên đó trước khi làm; bỏ qua khi ContinueFrom bằng 0.
+	ContinueCompact bool
+	ScheduleID      *int64
 }
 
 // IDList viết danh sách id thành chuỗi "1,3": tăng dần, không trùng.
@@ -658,7 +667,7 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
 	COALESCE((SELECT SUM(r.input_tokens + r.output_tokens) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.task_id = t.id), 0),
-	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from
+	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from, t.continue_compact, t.session_id <> ''
 	FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN providers pr ON pr.id = t.provider_id
 	LEFT JOIN crews c ON c.id = t.crew_id`
 
@@ -671,7 +680,7 @@ func scanTask(row scanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Effort, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
-		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom)
+		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom, &t.ContinueCompact, &t.ClaudeSession)
 	if err != nil {
 		return Task{}, err
 	}
@@ -683,6 +692,7 @@ func scanTask(row scanner) (Task, error) {
 	t.Priority = priorityName(priority)
 	t.ProjectID, t.ProviderID, t.CrewID, t.ScheduleID = optID(projectID), optID(providerID), optID(crewID), optID(scheduleID)
 	t.ContinueFrom = optID(continueFrom)
+	t.ContinueCompact = t.ContinueCompact && t.ContinueFrom != nil // task kia bị xóa thì không còn gì để tóm gọn
 	t.DependsOn = []int64{}
 	for _, part := range strings.Split(deps, ",") {
 		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
@@ -718,10 +728,10 @@ func (s *Store) CreateTasks(ctx context.Context, list []NewTask) ([]int64, error
 		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, effort, schedule_id,
-			 continue_from, start_at, auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at, status_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 continue_from, continue_compact, start_at, auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at, status_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.Effort, n.ScheduleID,
-			nullID(n.ContinueFrom), n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.MCPTools, n.Skills, n.SkillsMust, now, now, now)
+			nullID(n.ContinueFrom), n.ContinueCompact && n.ContinueFrom != 0, n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.MCPTools, n.Skills, n.SkillsMust, now, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -950,9 +960,18 @@ func (s *Store) SetTaskDeps(ctx context.Context, id int64, deps []int64) error {
 	return tx.Commit()
 }
 
-// SetTaskContinue ghi task mà task này nối tiếp phiên làm việc; from bằng 0 là bỏ, task chạy bằng phiên mới.
+// SetTaskContinue ghi task mà task này nối tiếp phiên làm việc; from bằng 0 là bỏ, task chạy bằng phiên mới (và
+// lựa chọn tóm gọn trước khi làm cũng bị bỏ theo).
 func (s *Store) SetTaskContinue(ctx context.Context, id, from int64) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET continue_from = ?, updated_at = ? WHERE id = ?`, nullID(from), nowMs(), id)
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET continue_from = ?1, continue_compact = CASE WHEN ?1 IS NULL THEN 0 ELSE continue_compact END, updated_at = ?2 WHERE id = ?3`,
+		nullID(from), nowMs(), id)
+	return err
+}
+
+// SetTaskContinueCompact bật hoặc tắt việc tóm gọn bản sao phiên trước khi làm, cho task đang nối tiếp phiên của task khác.
+func (s *Store) SetTaskContinueCompact(ctx context.Context, id int64, on bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET continue_compact = ?, updated_at = ? WHERE id = ? AND continue_from IS NOT NULL`, on, nowMs(), id)
 	return err
 }
 

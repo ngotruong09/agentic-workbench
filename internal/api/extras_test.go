@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -389,6 +390,37 @@ func TestOpenFolderOverHTTP(t *testing.T) {
 	}
 	if code := e.call("POST", "/api/projects/999/open-vscode", nil, nil); code != http.StatusNotFound {
 		t.Fatalf("mở project không có bằng VS Code: HTTP %d", code)
+	}
+
+	// Mở phiên Claude Code của task trong VS Code: task chưa có phiên thì từ chối kèm lý do; có phiên thì mở thư mục
+	// của project rồi gửi link mang mã phiên, và task báo claudeSession để giao diện biết mà hiện nút.
+	var links []string
+	e.eng.SetVSCodeLinkOpener(func(link string) error {
+		links = append(links, link)
+		return nil
+	})
+	var bad struct{ Error string }
+	var fresh taskView
+	e.call("POST", "/api/tasks", map[string]any{"title": "Việc chưa chạy", "assignee": "agent", "projectId": projectID, "providerId": providerID, "model": "haiku"}, &fresh)
+	if code := e.call("POST", "/api/tasks/"+itoa(fresh.ID)+"/open-vscode", nil, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "chưa có phiên làm việc nào") || fresh.ClaudeSession {
+		t.Fatalf("task chưa có phiên: HTTP %d %q", code, bad.Error)
+	}
+	if err := e.st.SetTaskSession(context.Background(), task.ID, "abc-123", ""); err != nil {
+		t.Fatal(err)
+	}
+	var d detail
+	if code := e.call("GET", "/api/tasks/"+itoa(task.ID), nil, &d); code != http.StatusOK || !d.Task.ClaudeSession {
+		t.Fatalf("task có phiên Claude Code phải báo claudeSession: HTTP %d %t", code, d.Task.ClaudeSession)
+	}
+	out.Path = ""
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/open-vscode", nil, &out); code != http.StatusOK || !sameDir(out.Path, repo) {
+		t.Fatalf("mở phiên của task bằng VS Code: HTTP %d, %q", code, out.Path)
+	}
+	if len(inCode) != 2 || !sameDir(inCode[1], repo) || len(links) != 1 || links[0] != "vscode://anthropic.claude-code/open?session=abc-123" {
+		t.Fatalf("VS Code đã mở %v với link %v", inCode, links)
+	}
+	if code := e.call("POST", "/api/chats/999/open-vscode", nil, nil); code != http.StatusNotFound {
+		t.Fatalf("mở phiên chat không có: HTTP %d", code)
 	}
 }
 

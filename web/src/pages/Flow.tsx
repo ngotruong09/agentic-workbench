@@ -14,6 +14,8 @@ interface Edge {
   from: number;
   to: number;
   session: boolean;
+  /** Với đường nối phiên: bản sao phiên được tóm gọn trước khi task `to` làm. */
+  compact: boolean;
 }
 
 interface Box {
@@ -141,7 +143,7 @@ export default function FlowPage() {
   for (const t of shown) {
     const froms = new Set(t.dependsOn);
     if (t.continueFrom !== null) froms.add(t.continueFrom);
-    for (const from of froms) if (ids.has(from)) edges.push({ from, to: t.id, session: t.continueFrom === from });
+    for (const from of froms) if (ids.has(from)) edges.push({ from, to: t.id, session: t.continueFrom === from, compact: t.continueFrom === from && t.continueCompact });
   }
   const { boxes, width, height } = layout(shown, edges);
   const hiddenDone = inProject.length - shown.length;
@@ -292,7 +294,7 @@ export default function FlowPage() {
                     <path className="flow-hit" d={d} onClick={(ev) => openMenu(e, ev)}>
                       <title>
                         #{e.to} chờ #{e.from}
-                        {e.session ? " và nối tiếp phiên của nó" : ""}. Bấm để đổi hoặc xóa.
+                        {e.session ? (e.compact ? " và nối tiếp phiên của nó (tóm gọn trước khi làm)" : " và nối tiếp phiên của nó") : ""}. Bấm để đổi hoặc xóa.
                       </title>
                     </path>
                   </g>
@@ -354,6 +356,7 @@ export default function FlowPage() {
                 <strong>
                   #{menu.edge.to} chờ #{menu.edge.from}
                   {menu.edge.session ? " và nối tiếp phiên của nó" : ", chạy phiên mới"}
+                  {menu.edge.compact && " (tóm gọn trước khi làm)"}
                 </strong>
                 {menuTask.status === "done" ? (
                   <span className="muted small">Task #{menu.edge.to} đã xong nên đường nối này không đổi được.</span>
@@ -363,6 +366,23 @@ export default function FlowPage() {
                   </span>
                 ) : (
                   <>
+                    {menu.edge.session && (
+                      <button
+                        type="button"
+                        className="ghost"
+                        disabled={busy}
+                        onClick={() =>
+                          act(
+                            () => api.updateTask(menu.edge.to, { continueCompact: !menu.edge.compact }),
+                            menu.edge.compact
+                              ? `Task #${menu.edge.to} bắt đầu với toàn bộ phiên của task #${menu.edge.from}, không tóm gọn.`
+                              : `Task #${menu.edge.to} sẽ tóm gọn bản sao phiên của task #${menu.edge.from} rồi mới làm. Phiên của task #${menu.edge.from} giữ nguyên.`,
+                          )
+                        }
+                      >
+                        {menu.edge.compact ? "Thôi tóm gọn, dùng cả phiên" : "Tóm gọn phiên trước khi làm"}
+                      </button>
+                    )}
                     {menu.edge.session ? (
                       <button
                         type="button"
