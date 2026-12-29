@@ -200,7 +200,7 @@ function McpPicker(props: {
 
 function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers: McpServer[]; onServers: () => void; onCreated: () => void }) {
   const { providers, projects, mcpServers } = props;
-  const [pref, setPref] = useStored("workbench.chatNew", { providerId: 0, model: "", projectId: 0 });
+  const [pref, setPref] = useStored("workbench.chatNew", { providerId: 0, model: "", effort: "", projectId: 0 });
   /** MCP server không được nhớ sang phiên sau: mỗi phiên mở ra với workbench tick sẵn, các server khác bạn tự tick lại. */
   const [workbench, setWorkbench] = useState(true);
   const [mcpIds, setMcpIds] = useState<number[]>([]);
@@ -209,6 +209,9 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
   const provider = providers.find((p) => p.id === pref.providerId) ?? providers[0];
   const byClaude = provider?.kind === "claude_cli";
   const model = provider && (provider.models.includes(pref.model) ? pref.model : (provider.models[0] ?? pref.model));
+  /** Mức effort chỉ có với Claude Code, và chỉ khi Cài đặt có khai báo các mức. Mức đầu là mặc định. */
+  const efforts = byClaude ? (provider?.efforts ?? []) : [];
+  const effort = efforts.includes(pref.effort ?? "") ? pref.effort : (efforts[0] ?? "");
   const projectId = projects.some((p) => p.id === pref.projectId) ? pref.projectId : 0;
 
   const create = () =>
@@ -218,6 +221,7 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
       const chat = await api.createChat({
         providerId: provider.id,
         model: model ?? "",
+        effort,
         projectId,
         workbenchMcp: workbench,
         mcpIds: chosen,
@@ -244,7 +248,7 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
         </p>
         <label>
           Agent
-          <select value={provider?.id ?? 0} onChange={(e) => setPref((v) => ({ ...v, providerId: Number(e.target.value), model: "" }))}>
+          <select value={provider?.id ?? 0} onChange={(e) => setPref((v) => ({ ...v, providerId: Number(e.target.value), model: "", effort: "" }))}>
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}
@@ -269,6 +273,19 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
             <input value={pref.model} onChange={(e) => setPref((v) => ({ ...v, model: e.target.value }))} placeholder="Để trống là model mặc định" />
           </label>
         )}
+        {efforts.length > 0 && (
+          <label>
+            Effort
+            <select value={effort} onChange={(e) => setPref((v) => ({ ...v, effort: e.target.value }))}>
+              {efforts.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+            <span className="small">Mức suy nghĩ của agent: mức cao trả lời kỹ hơn nhưng chậm và tốn token hơn.</span>
+          </label>
+        )}
         <label>
           Project (tùy chọn)
           <select value={projectId} onChange={(e) => setPref((v) => ({ ...v, projectId: Number(e.target.value) }))}>
@@ -281,8 +298,8 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
           </select>
         </label>
         <p className="muted small">
-          Gắn project thì agent đọc được code trong thư mục của project đó. Agent và project giữ nguyên suốt phiên; model và MCP server đổi được giữa
-          chừng.
+          Gắn project thì agent đọc được code trong thư mục của project đó. Agent và project giữ nguyên suốt phiên; model, effort và MCP server đổi được
+          giữa chừng.
         </p>
         <fieldset className="pick">
           <legend>MCP server được dùng</legend>
@@ -499,7 +516,7 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
   const running = chat.status === "running";
   const provider = providers.find((p) => p.id === chat.providerId);
   const gone = chat.providerId === null || (chat.projectId === null && chat.projectName !== "");
-  const patch = (p: { title?: string; model?: string; workbenchMcp?: boolean; mcpIds?: number[]; mcpTools?: ToolPick }) =>
+  const patch = (p: { title?: string; model?: string; effort?: string; workbenchMcp?: boolean; mcpIds?: number[]; mcpTools?: ToolPick }) =>
     action.run(async () => {
       feed.setChat(await api.updateChat(id, p));
       onChanged();
@@ -568,6 +585,19 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
             </label>
           ) : (
             chat.model && <span>{chat.model}</span>
+          )}
+          {provider?.kind === "claude_cli" && provider.efforts.length > 0 && (
+            <label className="inline" title="Mức suy nghĩ của agent. Đổi thì có hiệu lực từ tin nhắn sau.">
+              Effort
+              <select value={chat.effort || provider.efforts[0]} onChange={(e) => void patch({ effort: e.target.value })}>
+                {chat.effort && !provider.efforts.includes(chat.effort) && <option value={chat.effort}>{chat.effort}</option>}
+                {provider.efforts.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
           <span>{chat.projectName ? `Project ${chat.projectName}` : "Không gắn project"}</span>
           {!gone && (

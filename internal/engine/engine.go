@@ -297,7 +297,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 		return
 	}
 	// Task giao cho cụm lấy provider và model từ định nghĩa cụm, đọc lại ở mỗi lần chạy.
-	providerID, model, kind, runBy := t.ProviderID, t.Model, "", ""
+	providerID, model, effort, kind, runBy := t.ProviderID, t.Model, t.Effort, "", ""
 	var crew *store.Crew
 	if t.Assignee == store.AssigneeCrew {
 		if t.CrewID == nil {
@@ -309,7 +309,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 			e.fail(ctx, t, "Không đọc được cụm agent của task: "+err.Error())
 			return
 		}
-		crew, providerID, model, kind, runBy = &c, &c.ProviderID, c.Model, store.KindCrew, "cụm "+c.Name
+		crew, providerID, model, effort, kind, runBy = &c, &c.ProviderID, c.Model, c.Effort, store.KindCrew, "cụm "+c.Name
 	}
 	if providerID == nil {
 		e.fail(ctx, t, "Task chưa có provider.")
@@ -333,6 +333,12 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	}
 	if model == "" && len(provider.Models) > 0 {
 		model = provider.Models[0]
+	}
+	// Mức effort chỉ có với Claude Code: không chọn thì lấy mức đứng đầu danh sách của provider.
+	effort = provider.EffortFor(effort)
+	with := runBy + " · " + model
+	if effort != "" {
+		with += " · effort " + effort
 	}
 	applog.Secret(provider.APIKey)
 	comments, err := e.st.ListComments(ctx, t.ID, 0, store.AuthorUser)
@@ -376,15 +382,15 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 		return
 	}
 	if opts.planning {
-		e.log(ctx, "run.started", &t.ID, fmt.Sprintf("Bắt đầu lần chạy #%d bằng %s · %s (chỉ lập plan).", rec.ID, runBy, model))
+		e.log(ctx, "run.started", &t.ID, fmt.Sprintf("Bắt đầu lần chạy #%d bằng %s (chỉ lập plan).", rec.ID, with))
 	} else {
-		e.log(ctx, "run.started", &t.ID, fmt.Sprintf("Bắt đầu lần chạy #%d bằng %s · %s.", rec.ID, runBy, model))
+		e.log(ctx, "run.started", &t.ID, fmt.Sprintf("Bắt đầu lần chạy #%d bằng %s.", rec.ID, with))
 	}
 
 	runCtx, cancel := context.WithCancelCause(ctx)
 	job := &job{
 		e: e, bg: context.WithoutCancel(ctx), cancel: cancel,
-		task: t, project: project, provider: provider, crew: crew, run: rec, set: set, runner: run, model: model,
+		task: t, project: project, provider: provider, crew: crew, run: rec, set: set, runner: run, model: model, effort: effort,
 		dayStart: e.dayStart(), planning: opts.planning,
 	}
 	job.prog.started = e.now()
@@ -438,6 +444,7 @@ type job struct {
 	set      store.Settings
 	runner   runner.Runner
 	model    string
+	effort   string // mức effort gửi cho Claude Code; rỗng = không gửi
 	dayStart time.Time
 	planning bool // lần chạy này chỉ lập plan để bạn duyệt
 
@@ -607,7 +614,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	closeScope, claudeURL := func() {}, ""
 	if j.crew != nil {
 		byClaude := j.provider.Kind == store.KindClaudeCLI
-		a2a, closeScope = j.e.openScope(ctx, j, *j.crew, []int64{j.crew.ID}, workdir, byClaude, j.model)
+		a2a, closeScope = j.e.openScope(ctx, j, *j.crew, []int64{j.crew.ID}, workdir, byClaude, j.model, j.effort)
 		if byClaude {
 			if claudeURL = j.e.crewClaudeURL(); claudeURL == "" || a2a == nil {
 				closeScope()
@@ -616,7 +623,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		}
 	}
 	req := runner.Request{
-		Workdir: workdir, Prompt: prompt, Model: j.model,
+		Workdir: workdir, Prompt: prompt, Model: j.model, Effort: j.effort,
 		MaxTurns: j.set.MaxTurns, AllowCommands: j.set.AllowCommands, AllTools: j.set.ClaudeAllTools, Chrome: j.set.ClaudeChrome,
 		Crew: crewSpec(j.crew), A2A: a2a, CrewClaudeURL: claudeURL,
 		SessionID: sessionID, SessionData: sessionData,
@@ -792,6 +799,7 @@ func (e *Engine) Edit(ctx context.Context, taskID int64, f store.TaskFields) err
 		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi sửa.")
 	}
 	cur := t.Fields()
+	// Mức effort không nằm trong phần cốt lõi: đổi được cả khi agent đã bắt đầu, lần chạy sau dùng mức mới.
 	coreChanged := f.Prompt != cur.Prompt || f.Assignee != cur.Assignee || f.ProjectID != cur.ProjectID || f.ProviderID != cur.ProviderID ||
 		f.CrewID != cur.CrewID || f.Model != cur.Model
 	if coreChanged {

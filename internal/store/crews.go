@@ -19,12 +19,14 @@ const (
 
 // CrewAgent là một agent trong cụm.
 type CrewAgent struct {
-	Key       string   `json:"key"` // mã ngắn để các bước trỏ tới, duy nhất trong cụm
-	Role      string   `json:"role"`
-	Goal      string   `json:"goal"`
-	Backstory string   `json:"backstory"`
-	Model     string   `json:"model"` // rỗng = model mặc định của cụm
-	Tools     []string `json:"tools"`
+	Key       string `json:"key"` // mã ngắn để các bước trỏ tới, duy nhất trong cụm
+	Role      string `json:"role"`
+	Goal      string `json:"goal"`
+	Backstory string `json:"backstory"`
+	Model     string `json:"model"` // rỗng = model mặc định của cụm
+	// Mức effort khi cụm chạy bằng Claude Code; rỗng = mức mặc định của cụm. Bản cũ không có trường này nên bỏ qua khi rỗng.
+	Effort string   `json:"effort,omitempty"`
+	Tools  []string `json:"tools"`
 }
 
 // CrewStep là một bước việc của cụm. Các bước chạy nối tiếp theo thứ tự, bước sau nhận kết quả bước trước.
@@ -42,6 +44,7 @@ type Crew struct {
 	ProviderID   int64       `json:"providerId"`
 	ProviderName string      `json:"providerName"`
 	Model        string      `json:"model"`
+	Effort       string      `json:"effort"` // mức effort mặc định của cụm khi chạy bằng Claude Code; rỗng = mức mặc định của provider
 	Agents       []CrewAgent `json:"agents"`
 	Steps        []CrewStep  `json:"steps"`
 	Calls        []int64     `json:"calls"` // id các cụm mà cụm này được giao việc sang (qua A2A)
@@ -54,7 +57,7 @@ type crewDefinition struct {
 	Steps  []CrewStep  `json:"steps"`
 }
 
-const crewSelect = `SELECT c.id, c.name, c.description, c.provider_id, COALESCE(pr.name, ''), c.model, c.definition,
+const crewSelect = `SELECT c.id, c.name, c.description, c.provider_id, COALESCE(pr.name, ''), c.model, c.effort, c.definition,
 	COALESCE((SELECT group_concat(k.callee_id) FROM crew_calls k WHERE k.crew_id = c.id), ''),
 	c.created_at, c.updated_at
 	FROM crews c LEFT JOIN providers pr ON pr.id = c.provider_id`
@@ -63,7 +66,7 @@ func scanCrew(row scanner) (Crew, error) {
 	var c Crew
 	var definition, calls string
 	var created, updated int64
-	if err := row.Scan(&c.ID, &c.Name, &c.Description, &c.ProviderID, &c.ProviderName, &c.Model, &definition, &calls, &created, &updated); err != nil {
+	if err := row.Scan(&c.ID, &c.Name, &c.Description, &c.ProviderID, &c.ProviderName, &c.Model, &c.Effort, &definition, &calls, &created, &updated); err != nil {
 		return Crew{}, err
 	}
 	var def crewDefinition
@@ -157,8 +160,8 @@ func (s *Store) SaveCrew(ctx context.Context, c Crew) (Crew, error) {
 	id := c.ID
 	if id == 0 {
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO crews (name, description, provider_id, model, definition, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			c.Name, c.Description, c.ProviderID, c.Model, string(definition), now, now)
+			`INSERT INTO crews (name, description, provider_id, model, effort, definition, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			c.Name, c.Description, c.ProviderID, c.Model, c.Effort, string(definition), now, now)
 		if err != nil {
 			return Crew{}, err
 		}
@@ -167,8 +170,8 @@ func (s *Store) SaveCrew(ctx context.Context, c Crew) (Crew, error) {
 		}
 	} else {
 		res, err := tx.ExecContext(ctx,
-			`UPDATE crews SET name = ?, description = ?, provider_id = ?, model = ?, definition = ?, updated_at = ? WHERE id = ?`,
-			c.Name, c.Description, c.ProviderID, c.Model, string(definition), now, id)
+			`UPDATE crews SET name = ?, description = ?, provider_id = ?, model = ?, effort = ?, definition = ?, updated_at = ? WHERE id = ?`,
+			c.Name, c.Description, c.ProviderID, c.Model, c.Effort, string(definition), now, id)
 		if err != nil {
 			return Crew{}, err
 		}

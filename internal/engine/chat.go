@@ -292,7 +292,7 @@ func (e *Engine) chatTurn(ctx context.Context, chatID int64, in *ChatInput) (sto
 	applog.Infof("chat", "phiên chat #%d bắt đầu lượt #%d (%s) bằng %s · %s", chatID, turnID, what, provider.Name, chat.Model)
 
 	req := runner.Request{
-		Workdir: workdir, Prompt: prompt, Model: chat.Model, Compact: in == nil,
+		Workdir: workdir, Prompt: prompt, Model: chat.Model, Effort: provider.EffortFor(chat.Effort), Compact: in == nil,
 		MaxTurns: set.MaxTurns, ReadOnly: true,
 		SessionID: sessionID, SessionData: sessionData,
 		BaseURL: provider.BaseURL, APIKey: provider.APIKey, PriceIn: provider.PriceIn, PriceOut: provider.PriceOut,

@@ -88,7 +88,7 @@ export default function TemplatesPage() {
   const who = (t: TaskTemplate) => {
     if (t.assignee === "agent") {
       const p = providers.data?.find((x) => x.id === t.providerId);
-      return p ? `Agent: ${p.name}${t.model ? ` · ${t.model}` : ""}` : "Agent đã bị xóa";
+      return p ? `Agent: ${p.name}${t.model ? ` · ${t.model}` : ""}${t.effort ? ` · ${t.effort}` : ""}` : "Agent đã bị xóa";
     }
     if (t.assignee === "crew") {
       const c = crews.data?.crews.find((x) => x.id === t.crewId);

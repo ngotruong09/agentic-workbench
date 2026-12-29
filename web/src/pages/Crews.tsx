@@ -208,6 +208,7 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
   const [description, setDescription] = useState(crew?.description ?? "");
   const [providerId, setProviderId] = useState(crew?.providerId ?? providers[0]?.id ?? 0);
   const [model, setModel] = useState(crew?.model ?? "");
+  const [effort, setEffort] = useState(crew?.effort ?? "");
   const [agents, setAgents] = useState<CrewAgent[]>(crew?.agents ?? [blankAgent("a1")]);
   const [steps, setSteps] = useState<CrewStep[]>(crew?.steps ?? [blankStep("a1")]);
   const [calls, setCalls] = useState<number[]>(crew?.calls ?? []);
@@ -217,6 +218,10 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
   // Model đã lưu mà provider không còn liệt kê thì vẫn giữ trong danh sách, để không tự đổi model của cụm.
   const withCurrent = (current: string) => (current && !models.includes(current) ? [current, ...models] : models);
   const defaultModel = model || models[0] || "";
+  /** Mức effort chỉ có khi cụm chạy bằng Claude Code và Cài đặt có khai báo các mức. Mức đầu là mặc định. */
+  const efforts = provider?.kind === "claude_cli" ? provider.efforts : [];
+  const defaultEffort = efforts.length === 0 ? "" : effort || efforts[0];
+  const effortsWith = (current: string) => (current && !efforts.includes(current) ? [current, ...efforts] : efforts);
 
   const setAgent = (i: number, patch: Partial<CrewAgent>) => setAgents((prev) => prev.map((a, j) => (j === i ? { ...a, ...patch } : a)));
   const setStep = (i: number, patch: Partial<CrewStep>) => setSteps((prev) => prev.map((s, j) => (j === i ? { ...s, ...patch } : s)));
@@ -252,7 +257,16 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready) return;
-    const input: CrewInput = { name, description, providerId, model: defaultModel, agents, steps, calls };
+    const input: CrewInput = {
+      name,
+      description,
+      providerId,
+      model: defaultModel,
+      effort: defaultEffort,
+      agents: agents.map((a) => ({ ...a, effort: efforts.length === 0 ? "" : (a.effort ?? "") })),
+      steps,
+      calls,
+    };
     const ok = await action.run(() => (crew ? api.updateCrew(crew.id, input) : api.createCrew(input)));
     if (ok) props.onSaved();
   }
@@ -287,7 +301,8 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
               onChange={(e) => {
                 setProviderId(Number(e.target.value));
                 setModel("");
-                setAgents((prev) => prev.map((a) => ({ ...a, model: "" })));
+                setEffort("");
+                setAgents((prev) => prev.map((a) => ({ ...a, model: "", effort: "" })));
               }}
             >
               {providers.map((p) => (
@@ -307,6 +322,18 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
               ))}
             </select>
           </label>
+          {efforts.length > 0 && (
+            <label>
+              Effort mặc định
+              <select value={defaultEffort} onChange={(e) => setEffort(e.target.value)}>
+                {effortsWith(effort).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
         </div>
         {provider?.kind === "claude_cli" ? (
           <p className="muted small">
@@ -342,6 +369,19 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
                     ))}
                   </select>
                 </label>
+                {efforts.length > 0 && (
+                  <label>
+                    Effort
+                    <select value={a.effort ?? ""} onChange={(e) => setAgent(i, { effort: e.target.value })}>
+                      <option value="">Theo cụm ({defaultEffort})</option>
+                      {effortsWith(a.effort ?? "").map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </div>
               <label>
                 Mục tiêu

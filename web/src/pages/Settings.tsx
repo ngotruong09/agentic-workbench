@@ -203,7 +203,7 @@ function ProjectsSection() {
   );
 }
 
-const EMPTY = { name: "", baseUrl: "", apiKey: "", models: "", priceIn: "0", priceOut: "0", contextLimit: "" };
+const EMPTY = { name: "", baseUrl: "", apiKey: "", models: "", efforts: "", priceIn: "0", priceOut: "0", contextLimit: "" };
 
 function ProvidersSection() {
   const providers = usePoll(api.providers, 15000);
@@ -223,6 +223,7 @@ function ProvidersSection() {
             baseUrl: target.baseUrl,
             apiKey: "",
             models: target.models.join(", "),
+            efforts: target.efforts.join(", "),
             priceIn: String(target.priceIn),
             priceOut: String(target.priceOut),
             contextLimit: target.contextLimit > 0 ? String(target.contextLimit) : "",
@@ -238,6 +239,7 @@ function ProvidersSection() {
       baseUrl: form.baseUrl,
       apiKey: form.apiKey,
       models: form.models.split(","),
+      efforts: form.efforts.split(","),
       priceIn: Number(form.priceIn) || 0,
       priceOut: Number(form.priceOut) || 0,
       contextLimit: Math.round(Number(form.contextLimit)) || 0,
@@ -287,6 +289,7 @@ function ProvidersSection() {
                   </>
                 )}
                 model: {p.models.join(", ")}
+                {p.kind === "claude_cli" && <> · effort: {p.efforts.length > 0 ? p.efforts.join(", ") : "theo Claude Code"}</>}
               </span>
               {result && result !== "busy" && <span className={result.ok && result.toolCalling ? "ok small" : "error small"}>{result.message}</span>}
               <span className="actions">
@@ -348,6 +351,18 @@ function ProvidersSection() {
               </span>
             )}
           </label>
+          {!isOpenAI && (
+            <label>
+              Effort (cách nhau bằng dấu phẩy; mức đầu tiên là mặc định)
+              <input value={form.efforts} onChange={set("efforts")} spellCheck={false} placeholder="high, low, medium, xhigh, max" />
+              <span className="small">
+                Mức suy nghĩ của agent: mức cao làm kỹ hơn nhưng chậm và tốn token hơn. Claude Code nhận các mức <code>low</code>,{" "}
+                <code>medium</code>, <code>high</code>, <code>xhigh</code>, <code>max</code>; thêm, bớt hoặc đổi thứ tự tùy ý. Các mức này chọn
+                được ở hộp thoại task, mẫu task, chat và cụm agent. Chỗ nào chưa chọn (task cũ, lịch, Telegram) thì dùng mức đầu tiên. Để trống
+                ô này thì không còn ô chọn effort và Claude Code tự quyết mức như trước.
+              </span>
+            </label>
+          )}
           {isOpenAI && (
             <div className="pair">
               <label>

@@ -474,7 +474,7 @@ func (s *server) mcpCrewFields(ctx context.Context, a mcpArgs, q *crewReq, all [
 			return badRequest(fmt.Sprintf("Có %d provider cùng tên %q.", n, name))
 		}
 		if p.ID != q.ProviderID {
-			q.ProviderID, q.Model = p.ID, "" // model cũ thuộc provider cũ
+			q.ProviderID, q.Model, q.Effort = p.ID, "", "" // model và mức effort cũ thuộc provider cũ
 		}
 	}
 	if a.has("model") {
@@ -484,6 +484,15 @@ func (s *server) mcpCrewFields(ctx context.Context, a mcpArgs, q *crewReq, all [
 		var agents []store.CrewAgent
 		if err := a.decode("agents", &agents); err != nil {
 			return badRequest("agents phải là một mảng các đối tượng {key, role, goal, backstory, model, tools}, trong đó tools là mảng chuỗi.")
+		}
+		// Mức effort của từng agent do người dùng chọn trên giao diện: agent gửi lại danh sách mà không nói mức thì giữ
+		// mức đang có của agent cùng mã.
+		for i := range agents {
+			for _, old := range q.Agents {
+				if agents[i].Effort == "" && old.Key == strings.TrimSpace(agents[i].Key) {
+					agents[i].Effort = old.Effort
+				}
+			}
 		}
 		q.Agents = agents
 	}
@@ -549,7 +558,7 @@ func (s *server) mcpUpdateCrew(ctx context.Context, a mcpArgs) (any, int64, erro
 		return nil, 0, err
 	}
 	q := crewReq{
-		Name: c.Name, Description: c.Description, ProviderID: c.ProviderID, Model: c.Model,
+		Name: c.Name, Description: c.Description, ProviderID: c.ProviderID, Model: c.Model, Effort: c.Effort,
 		Agents: c.Agents, Steps: c.Steps, Calls: c.Calls,
 	}
 	if name := a.text("newName"); name != "" {

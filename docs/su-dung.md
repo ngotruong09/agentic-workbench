@@ -7,7 +7,7 @@
 ## Bắt đầu dùng
 
 1. Vào **Cài đặt**, thêm một **project**: đường dẫn tới một thư mục trên máy, có dùng git hay không đều được. Agent sẽ làm việc ngay trong thư mục này. Khi có nhiều project, danh sách cuộn trong khung và có ô tìm theo tên hoặc đường dẫn (gõ không dấu cũng được); danh sách MCP server cũng vậy, tìm được theo tên, lệnh, URL hoặc tên tool. Mỗi thẻ của trang Cài đặt thu gọn được: bấm vào tên thẻ để thu gọn hoặc mở lại, hoặc bấm **Thu gọn tất cả** ở đầu trang; workbench nhớ thẻ nào đang thu gọn cho lần mở sau.
-2. Provider **Claude Code** có sẵn, với các model `sonnet`, `haiku`, `opus`, `fable`. Danh sách này sửa được: bấm **Sửa** ở provider Claude Code rồi thêm, bớt hoặc đổi thứ tự trong ô **Model** (model đầu tiên là mặc định). Muốn dùng endpoint chuẩn OpenAI thì thêm **provider** (base URL, API key, tên model, đơn giá) rồi bấm **Thử kết nối**.
+2. Provider **Claude Code** có sẵn, với các model `sonnet`, `haiku`, `opus`, `fable`. Danh sách này sửa được: bấm **Sửa** ở provider Claude Code rồi thêm, bớt hoặc đổi thứ tự trong ô **Model** (model đầu tiên là mặc định). Ô **Effort** ngay bên dưới cũng vậy: đó là các mức suy nghĩ của agent (`low`, `medium`, `high`, `xhigh`, `max`), xem [Mức effort](agent.md#mức-effort-của-claude-code). Muốn dùng endpoint chuẩn OpenAI thì thêm **provider** (base URL, API key, tên model, đơn giá) rồi bấm **Thử kết nối**.
 3. Ở trang **Task**, bấm **Task mới**, viết việc cần làm và chọn **người nhận**:
    - **Chưa gán** hoặc **Tôi**: task chỉ nằm trong danh mục, bạn tự chuyển trạng thái.
    - **Agent: tên provider**: chọn thêm model và project.
@@ -151,7 +151,7 @@ Việc lặp lại theo giờ cố định thì dùng [lịch định kỳ](#đi
 
 Trang **Chat** dùng để trao đổi với agent trước khi giao việc: làm rõ yêu cầu, đưa tài liệu, rồi để agent soạn danh sách task cho bạn duyệt.
 
-**Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model và MCP server đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
+**Mở phiên.** Bấm **Phiên mới**, chọn agent (Claude Code hoặc một provider), model, [mức effort](agent.md#mức-effort-của-claude-code) (chỉ có với Claude Code; đổi được giữa chừng ở đầu phiên, có hiệu lực từ tin nhắn sau), và project nếu muốn agent đọc code của project đó. Agent và project giữ nguyên suốt phiên; model và MCP server đổi được giữa chừng. Các phiên được lưu lại ở cột bên trái, đổi tên và xóa được.
 
 **Thu gọn danh sách phiên.** Bấm mũi tên cạnh nút **Phiên mới** để khung danh sách phiên bên trái thu lại thành một dải hẹp, nhường chỗ cho cuộc trò chuyện; dải đó vẫn có nút mở lại, nút tạo phiên mới và số phiên đang trả lời. Lựa chọn được nhớ cho lần mở sau.
 

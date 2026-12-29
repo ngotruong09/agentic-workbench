@@ -30,6 +30,7 @@ type crewReq struct {
 	Description string            `json:"description"`
 	ProviderID  int64             `json:"providerId"`
 	Model       string            `json:"model"`
+	Effort      string            `json:"effort"` // mức effort mặc định của cụm khi chạy bằng Claude Code
 	Agents      []store.CrewAgent `json:"agents"`
 	Steps       []store.CrewStep  `json:"steps"`
 	Calls       []int64           `json:"calls"`
@@ -67,6 +68,9 @@ func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew
 	if c.Model == "" && len(provider.Models) > 0 {
 		c.Model = provider.Models[0]
 	}
+	if c.Effort, err = pickEffort(provider, q.Effort); err != nil {
+		return c, err
+	}
 
 	if len(q.Agents) == 0 {
 		return c, badRequest("Cụm cần ít nhất một agent.")
@@ -78,6 +82,12 @@ func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew
 	for i, a := range q.Agents {
 		a.Key, a.Role, a.Goal = strings.TrimSpace(a.Key), strings.TrimSpace(a.Role), strings.TrimSpace(a.Goal)
 		a.Backstory, a.Model = strings.TrimSpace(a.Backstory), strings.TrimSpace(a.Model)
+		// Agent để trống mức effort là theo mức của cụm. Cụm không có mức nào thì agent cũng không có.
+		if a.Effort = strings.ToLower(strings.TrimSpace(a.Effort)); a.Effort != "" {
+			if a.Effort, err = pickEffort(provider, a.Effort); err != nil {
+				return c, err
+			}
+		}
 		switch {
 		case !crewKeyRe.MatchString(a.Key):
 			return c, badRequest(fmt.Sprintf("Agent thứ %d có mã không hợp lệ (chỉ gồm chữ thường, số, gạch ngang, gạch dưới).", i+1))

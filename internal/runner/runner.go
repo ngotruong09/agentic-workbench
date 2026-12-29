@@ -44,6 +44,7 @@ type Request struct {
 	Workdir       string
 	Prompt        string
 	Model         string
+	Effort        string // Claude Code: mức effort (low, medium, high, ...); rỗng = không gửi, Claude Code tự quyết
 	MaxTurns      int
 	AllowCommands bool // provider chuẩn OpenAI: có thêm tool run_command (lệnh shell tùy ý)
 	AllTools      bool // Claude Code: cấp sẵn mọi tool (shell, web, agent con...) để không bị từ chối giữa chừng

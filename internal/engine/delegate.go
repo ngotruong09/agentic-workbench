@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -32,6 +33,7 @@ type callScope struct {
 	workdir string
 	claude  bool            // cụm chạy bằng Claude Code: token còn dùng để chạy từng bước
 	model   string          // model mặc định của cụm
+	effort  string          // mức effort mặc định của cụm khi chạy bằng Claude Code; rỗng = không gửi mức nào
 	a2a     *runner.A2ASpec // token và các cụm được giao việc sang
 	mu      sync.Mutex      // mỗi lúc một cụm chỉ giao một việc: các cụm dùng chung thư mục làm việc của task
 }
@@ -59,7 +61,7 @@ func (e *Engine) crewClaudeURL() string {
 // openScope cấp cho một cụm sắp chạy một token: để giao việc sang các cụm nó được phép gọi, và (cụm chạy bằng Claude
 // Code, byClaude) để chạy từng bước. Trả về đặc tả gửi cho runner (nil nếu cụm không cần token) và hàm thu hồi,
 // phải gọi khi cụm chạy xong.
-func (e *Engine) openScope(ctx context.Context, j *job, crew store.Crew, chain []int64, workdir string, byClaude bool, model string) (*runner.A2ASpec, func()) {
+func (e *Engine) openScope(ctx context.Context, j *job, crew store.Crew, chain []int64, workdir string, byClaude bool, model, effort string) (*runner.A2ASpec, func()) {
 	none := func() {}
 	e.mu.Lock()
 	url := e.a2aURL
@@ -90,7 +92,7 @@ func (e *Engine) openScope(ctx context.Context, j *job, crew store.Crew, chain [
 	token := hex.EncodeToString(raw)
 	spec := &runner.A2ASpec{URL: url, Token: token, Peers: peers}
 	e.mu.Lock()
-	e.scopes[token] = &callScope{job: j, ctx: ctx, crew: crew, chain: chain, workdir: workdir, claude: byClaude, model: model, a2a: spec}
+	e.scopes[token] = &callScope{job: j, ctx: ctx, crew: crew, chain: chain, workdir: workdir, claude: byClaude, model: model, effort: effort, a2a: spec}
 	e.mu.Unlock()
 	return spec, func() {
 		e.mu.Lock()
@@ -171,7 +173,7 @@ func (e *Engine) Delegate(ctx context.Context, token string, crewID int64, messa
 	defer context.AfterFunc(ctx, cancel)()
 
 	j.Event(runner.EventSystem, fmt.Sprintf("Cụm %s giao việc cho cụm %s (A2A):\n%s", caller.Name, callee.Name, clip(message, 2000)))
-	a2a, closeScope := e.openScope(runCtx, j, callee, append(slices.Clone(scope.chain), callee.ID), scope.workdir, byClaude, model)
+	a2a, closeScope := e.openScope(runCtx, j, callee, append(slices.Clone(scope.chain), callee.ID), scope.workdir, byClaude, model, provider.EffortFor(callee.Effort))
 	sink := &delegateSink{job: j, part: j.newPart(), label: "Cụm " + callee.Name}
 	// Mức dùng của việc được giao = phần lần chạy tăng thêm trong lúc bên gọi chờ: gồm các phiên Claude Code của cụm
 	// được giao và cả những cụm mà nó giao tiếp.
@@ -277,6 +279,11 @@ func (e *Engine) CrewClaude(ctx context.Context, token, agentKey, prompt string)
 	}
 	if req.Model == "" {
 		req.Model = scope.model
+	}
+	// Agent chọn mức riêng thì dùng mức đó, không thì theo mức của cụm. Cụm không có mức nào (provider để trống danh
+	// sách effort) thì không gửi gì.
+	if scope.effort != "" {
+		req.Effort = cmp.Or(agent.Effort, scope.effort)
 	}
 	// Cụm được giao việc sang cụm khác: phiên Claude Code có thêm tool call_crew qua một server MCP của workbench.
 	if scope.a2a != nil && len(scope.a2a.Peers) > 0 {

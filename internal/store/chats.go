@@ -34,6 +34,7 @@ type Chat struct {
 	ProviderName string `json:"providerName"`
 	ProviderKind string `json:"providerKind"` // rỗng nếu provider đã bị xóa
 	Model        string `json:"model"`
+	Effort       string `json:"effort"` // mức effort của Claude Code; rỗng = mức mặc định của provider
 	ProjectID    *int64 `json:"projectId"`
 	ProjectName  string `json:"projectName"` // khác rỗng mà ProjectID nil: project của phiên đã bị xóa
 	// WorkbenchMCP: phiên được dùng tool của chính workbench (xem và làm việc với task, project, lịch…), trong phạm vi
@@ -67,7 +68,7 @@ type ChatMessage struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 
-const chatSelect = `SELECT c.id, c.title, c.provider_id, COALESCE(p.name, c.provider_name), COALESCE(p.kind, ''), c.model,
+const chatSelect = `SELECT c.id, c.title, c.provider_id, COALESCE(p.name, c.provider_name), COALESCE(p.kind, ''), c.model, c.effort,
 	c.project_id, COALESCE(j.name, c.project_name), c.workbench_mcp, c.mcp_ids, c.mcp_tools, c.status, c.error,
 	(SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE chat_id = c.id),
 	(SELECT COALESCE(SUM(cost), 0) FROM chat_turns WHERE chat_id = c.id),
@@ -80,7 +81,7 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 	var providerID, projectID sql.NullInt64
 	var created, updated int64
 	var mcp, mcpTools string
-	err := row.Scan(&c.ID, &c.Title, &providerID, &c.ProviderName, &c.ProviderKind, &c.Model, &projectID, &c.ProjectName,
+	err := row.Scan(&c.ID, &c.Title, &providerID, &c.ProviderName, &c.ProviderKind, &c.Model, &c.Effort, &projectID, &c.ProjectName,
 		&c.WorkbenchMCP, &mcp, &mcpTools, &c.Status, &c.Error, &c.Tokens, &c.Cost, &c.ContextTokens, &c.ContextLimit, &c.HasSession, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Chat{}, ErrNotFound
@@ -92,7 +93,7 @@ func scanChat(row interface{ Scan(...any) error }) (Chat, error) {
 
 // CreateChat tạo phiên chat với provider và project (nil = không có) đã được kiểm tra là tồn tại. workbench: phiên
 // được dùng tool của chính workbench; mcpIDs là các MCP server bạn chọn thêm cho phiên, tools là tool được chọn của chúng.
-func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model string, project *Project, workbench bool, mcpIDs []int64, tools ToolPick) (Chat, error) {
+func (s *Store) CreateChat(ctx context.Context, title string, provider Provider, model, effort string, project *Project, workbench bool, mcpIDs []int64, tools ToolPick) (Chat, error) {
 	now := nowMs()
 	var projectID int64
 	projectName := ""
@@ -100,9 +101,9 @@ func (s *Store) CreateChat(ctx context.Context, title string, provider Provider,
 		projectID, projectName = project.ID, project.Name
 	}
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO chats (title, provider_id, provider_name, model, project_id, project_name, workbench_mcp, mcp_ids, mcp_tools, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		title, provider.ID, provider.Name, model, nullID(projectID), projectName, workbench, IDList(mcpIDs), tools.String(), now, now)
+		`INSERT INTO chats (title, provider_id, provider_name, model, effort, project_id, project_name, workbench_mcp, mcp_ids, mcp_tools, created_at, updated_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		title, provider.ID, provider.Name, model, effort, nullID(projectID), projectName, workbench, IDList(mcpIDs), tools.String(), now, now)
 	if err != nil {
 		return Chat{}, err
 	}
@@ -146,9 +147,9 @@ func (s *Store) CountChats(ctx context.Context) (int, error) {
 	return n, err
 }
 
-// UpdateChat đổi tên và model của phiên.
-func (s *Store) UpdateChat(ctx context.Context, id int64, title, model string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE chats SET title = ?, model = ? WHERE id = ?`, title, model, id)
+// UpdateChat đổi tên, model và mức effort của phiên.
+func (s *Store) UpdateChat(ctx context.Context, id int64, title, model, effort string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE chats SET title = ?, model = ?, effort = ? WHERE id = ?`, title, model, effort, id)
 	if err != nil {
 		return err
 	}

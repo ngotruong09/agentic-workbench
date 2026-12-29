@@ -40,6 +40,7 @@ export function templateFields(task: Task): TemplateFields {
     providerId: task.providerId ?? 0,
     crewId: task.crewId ?? 0,
     model: task.model,
+    effort: task.effort,
     autoAccept: task.autoAccept,
     planFirst: task.planFirst,
     mcpIds: task.mcpIds,
@@ -105,6 +106,7 @@ export function TaskDialog(props: {
   const [who, setWho] = useState(seed ? whoOf(seed) : "");
   const [projectId, setProjectId] = useState(seed?.projectId ?? (from ? backlogProject(from.items, projects) : 0));
   const [model, setModel] = useState(seed?.model ?? "");
+  const [effort, setEffort] = useState(seed?.effort ?? "");
   const [priority, setPriority] = useState<Priority>(seed?.priority ?? "normal");
   const [phase, setPhase] = useState<ManualStatus>(from?.phase ?? "todo");
   const [startAt, setStartAt] = useState(task?.startAt ? localStamp(new Date(task.startAt)) : "");
@@ -156,6 +158,7 @@ export function TaskDialog(props: {
     setWho(gone ? "" : whoOf(t));
     setProjectId(projects.some((p) => p.id === t.projectId) ? t.projectId : 0);
     setModel(t.model);
+    setEffort(t.effort);
     setPriority(t.priority);
     setPlanFirst(t.planFirst);
     setAutoAccept(t.autoAccept);
@@ -185,6 +188,9 @@ export function TaskDialog(props: {
   useEffect(() => {
     if (provider && !provider.models.includes(model)) setModel(provider.models[0] ?? "");
   }, [provider, model]);
+  /** Mức effort chỉ có với agent chạy bằng Claude Code, và chỉ khi Cài đặt có khai báo các mức. Mức đầu là mặc định. */
+  const efforts = isAgent && provider?.kind === "claude_cli" ? provider.efforts : [];
+  const effortNow = efforts.includes(effort) ? effort : (efforts[0] ?? "");
   // Agent và cụm agent chỉ có hai phase khi tạo: chưa chạy hoặc chạy ngay.
   useEffect(() => {
     if (isAuto && (phase === "review" || phase === "done")) setPhase("todo");
@@ -215,7 +221,7 @@ export function TaskDialog(props: {
     event.preventDefault();
     if (!ready) return;
     const start = startAt === "" ? null : new Date(startAt);
-    const input: TaskInput & { mcpTools: ToolPick } = {
+    const input: TaskInput & { mcpTools: ToolPick; effort: string } = {
       title,
       prompt,
       assignee: (isAgent ? "agent" : isCrew ? "crew" : who) as Assignee,
@@ -225,6 +231,7 @@ export function TaskDialog(props: {
       providerId,
       crewId,
       model: isAgent ? model : "",
+      effort: effortNow,
       startAt: start && !Number.isNaN(start.getTime()) ? start.toISOString() : "",
       autoAccept: isAuto && autoAccept,
       planFirst: isAgent && planFirst,
@@ -408,6 +415,22 @@ export function TaskDialog(props: {
               Model
               <select value={model} onChange={(e) => setModel(e.target.value)} disabled={locked}>
                 {provider?.models.map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {efforts.length > 0 && (
+            <label>
+              Effort
+              <select
+                value={effortNow}
+                onChange={(e) => setEffort(e.target.value)}
+                title="Mức suy nghĩ của agent: mức cao làm kỹ hơn nhưng chậm và tốn token hơn. Các mức sửa được ở Cài đặt, mục Provider."
+              >
+                {efforts.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>

@@ -498,7 +498,7 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	if p, err = st.UpdateProvider(ctx, p); err != nil || p.ContextLimit != 0 {
 		t.Fatalf("UpdateProvider: %+v %v", p, err)
 	}
-	chat, err := st.CreateChat(ctx, "", p, "m", nil, true, []int64{7, 3, 7}, ToolPick{7: {"xem", " doc ", "xem"}})
+	chat, err := st.CreateChat(ctx, "", p, "m", "", nil, true, []int64{7, 3, 7}, ToolPick{7: {"xem", " doc ", "xem"}})
 	if err != nil || chat.HasSession || chat.ContextTokens != 0 || !chat.WorkbenchMCP || !slices.Equal(chat.MCPIDs, []int64{3, 7}) ||
 		len(chat.MCPTools) != 1 || !slices.Equal(chat.MCPTools[7], []string{"doc", "xem"}) {
 		t.Fatalf("CreateChat: %+v %v", chat, err)
@@ -512,7 +512,7 @@ func TestChatContextAndProviderLimit(t *testing.T) {
 	if err := st.SetChatWorkbench(ctx, chat.ID+100, true); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("phiên không tồn tại: %v", err)
 	}
-	if off, err := st.CreateChat(ctx, "", p, "m", nil, false, nil, nil); err != nil || off.WorkbenchMCP || off.MCPTools == nil || len(off.MCPTools) != 0 {
+	if off, err := st.CreateChat(ctx, "", p, "m", "", nil, false, nil, nil); err != nil || off.WorkbenchMCP || off.MCPTools == nil || len(off.MCPTools) != 0 {
 		t.Fatalf("tạo phiên không có tool của workbench: %+v %v", off, err)
 	}
 	if err := st.SetChatMCP(ctx, chat.ID, []int64{3}, ToolPick{3: {"a"}}); err != nil {
@@ -591,5 +591,57 @@ func TestUpgradeAddsFableToClaudeModels(t *testing.T) {
 	defer st.Close()
 	if p, err := st.GetProvider(ctx, 1); err != nil || !slices.Equal(p.Models, []string{"haiku", "claude-opus-5-6"}) {
 		t.Errorf("sau khi sửa và mở lại: %q (%v)", p.Models, err)
+	}
+}
+
+// Database của bản trước khi có effort: provider Claude Code có sẵn năm mức với high đứng đầu, provider chuẩn OpenAI
+// không có mức nào. Xóa trống danh sách ở Cài đặt rồi thì mở lại nó không tự quay về.
+func TestUpgradeGivesClaudeProviderEfforts(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := len(migrations) - 1 // schema ngay trước khi thêm effort
+	for _, q := range append(slices.Clone(migrations[:old]),
+		`INSERT INTO providers (id, name, kind, base_url, models, created_at) VALUES (2, 'hub', 'openai', 'https://x/v1', 'm1', 1)`,
+		`INSERT INTO projects (id, name, repo_path, created_at) VALUES (1, 'demo', 'x', 1)`,
+		`INSERT INTO tasks (id, title, assignee, project_id, provider_id, model, created_at, updated_at) VALUES (1, 'việc cũ', 'agent', 1, 1, 'haiku', 1, 1)`,
+		fmt.Sprintf(`PRAGMA user_version = %d`, old)) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claude, _ := st.GetProvider(ctx, 1)
+	hub, _ := st.GetProvider(ctx, 2)
+	if !slices.Equal(claude.Efforts, []string{"high", "low", "medium", "xhigh", "max"}) || len(hub.Efforts) != 0 {
+		t.Fatalf("mức effort sau khi nâng cấp: Claude Code %q, chuẩn OpenAI %q", claude.Efforts, hub.Efforts)
+	}
+	// Task cũ chưa chọn mức: chạy bằng mức đứng đầu. Provider chuẩn OpenAI không bao giờ có mức.
+	if task, err := st.GetTask(ctx, 1); err != nil || task.Effort != "" || claude.EffortFor(task.Effort) != "high" {
+		t.Fatalf("task cũ: %+v (%v)", task, err)
+	}
+	if claude.EffortFor("max") != "max" || hub.EffortFor("max") != "" {
+		t.Fatalf("EffortFor: %q %q", claude.EffortFor("max"), hub.EffortFor("max"))
+	}
+	claude.Efforts = []string{}
+	if _, err := st.UpdateProvider(ctx, claude); err != nil {
+		t.Fatalf("UpdateProvider: %v", err)
+	}
+	st.Close()
+
+	if st, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if p, err := st.GetProvider(ctx, 1); err != nil || len(p.Efforts) != 0 || p.EffortFor("max") != "" {
+		t.Errorf("xóa trống danh sách rồi mở lại: %q (%v)", p.Efforts, err)
 	}
 }

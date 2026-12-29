@@ -207,6 +207,21 @@ func (s *server) listChats(r *http.Request) (any, error) {
 	return map[string]any{"chats": chats, "total": total}, err
 }
 
+// chatEffort kiểm mức effort cho phiên, như chatModel: để trống thì lấy mức đứng đầu của provider, còn lại phải là một
+// mức trong danh sách. Provider không phải Claude Code, hoặc danh sách rỗng, thì phiên không có mức nào.
+func chatEffort(p store.Provider, effort string) (string, error) {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	switch {
+	case p.Kind != store.KindClaudeCLI || len(p.Efforts) == 0:
+		return "", nil
+	case effort == "":
+		return p.Efforts[0], nil
+	case !slices.Contains(p.Efforts, effort):
+		return "", badRequest(fmt.Sprintf("Provider %s không có mức effort %q. Các mức đang có: %s.", p.Name, effort, strings.Join(p.Efforts, ", ")))
+	}
+	return effort, nil
+}
+
 // chatModel kiểm model cho phiên: để trống thì lấy model đầu của provider; provider có danh sách model thì model phải
 // nằm trong đó.
 func chatModel(p store.Provider, model string) (string, error) {
@@ -228,6 +243,7 @@ func (s *server) createChat(r *http.Request) (any, error) {
 		Title      string `json:"title"`
 		ProviderID int64  `json:"providerId"`
 		Model      string `json:"model"`
+		Effort     string `json:"effort"` // mức effort của Claude Code; để trống là mức mặc định của provider
 		ProjectID  int64  `json:"projectId"`
 		// WorkbenchMCP: phiên được dùng tool của chính workbench. Bỏ trống là có.
 		WorkbenchMCP *bool          `json:"workbenchMcp"`
@@ -249,6 +265,10 @@ func (s *server) createChat(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	effort, err := chatEffort(provider, req.Effort)
+	if err != nil {
+		return nil, err
+	}
 	title := strings.TrimSpace(req.Title)
 	if utf8.RuneCountInString(title) > maxTitleRunes {
 		return nil, badRequest("Tên phiên dài quá " + strconv.Itoa(maxTitleRunes) + " ký tự.")
@@ -265,7 +285,7 @@ func (s *server) createChat(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	chat, err := s.store.CreateChat(ctx, title, provider, model, project, req.WorkbenchMCP == nil || *req.WorkbenchMCP, mcp, tools)
+	chat, err := s.store.CreateChat(ctx, title, provider, model, effort, project, req.WorkbenchMCP == nil || *req.WorkbenchMCP, mcp, tools)
 	if err != nil {
 		return nil, err
 	}
@@ -313,6 +333,7 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 	var req struct {
 		Title        *string         `json:"title"`
 		Model        *string         `json:"model"`
+		Effort       *string         `json:"effort"`
 		WorkbenchMCP *bool           `json:"workbenchMcp"`
 		MCPIDs       *[]int64        `json:"mcpIds"`
 		MCPTools     *store.ToolPick `json:"mcpTools"`
@@ -325,13 +346,13 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	title, model := chat.Title, chat.Model
+	title, model, effort := chat.Title, chat.Model, chat.Effort
 	if req.Title != nil {
 		if title = strings.TrimSpace(*req.Title); utf8.RuneCountInString(title) > maxTitleRunes {
 			return nil, badRequest("Tên phiên dài quá " + strconv.Itoa(maxTitleRunes) + " ký tự.")
 		}
 	}
-	if req.Model != nil {
+	if req.Model != nil || req.Effort != nil {
 		if chat.ProviderID == nil {
 			return nil, badRequest("Provider của phiên này đã bị xóa.")
 		}
@@ -339,8 +360,15 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if model, err = chatModel(provider, *req.Model); err != nil {
-			return nil, err
+		if req.Model != nil {
+			if model, err = chatModel(provider, *req.Model); err != nil {
+				return nil, err
+			}
+		}
+		if req.Effort != nil {
+			if effort, err = chatEffort(provider, *req.Effort); err != nil {
+				return nil, err
+			}
 		}
 	}
 	// Đổi server mà không gửi phần chọn tool thì giữ phần chọn tool đang có của các server còn lại, và ngược lại.
@@ -357,7 +385,7 @@ func (s *server) updateChat(r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
-	if err := s.store.UpdateChat(ctx, id, title, model); err != nil {
+	if err := s.store.UpdateChat(ctx, id, title, model, effort); err != nil {
 		return nil, err
 	}
 	if req.WorkbenchMCP != nil {
@@ -685,7 +713,7 @@ func (s *server) sendChatMessage(r *http.Request) (any, error) {
 		if r := []rune(title); len(r) > chatTitleRunes {
 			title = string(r[:chatTitleRunes]) + "…"
 		}
-		if err := s.store.UpdateChat(ctx, id, title, chat.Model); err != nil {
+		if err := s.store.UpdateChat(ctx, id, title, chat.Model, chat.Effort); err != nil {
 			return nil, err
 		}
 	}

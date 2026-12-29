@@ -36,6 +36,8 @@ export interface Task {
   crewId: number | null;
   crewName: string;
   model: string;
+  /** Mức effort của Claude Code; rỗng = mức mặc định của provider. */
+  effort: string;
   branch: string;
   /** Worktree riêng của task tạo từ bản workbench cũ; task mới chạy ngay trong thư mục dự án nên để trống. */
   worktree: string;
@@ -104,6 +106,8 @@ export interface TaskInput {
   providerId: number;
   crewId: number;
   model: string;
+  /** Mức effort của Claude Code; không gửi hoặc rỗng = mức mặc định của provider. */
+  effort?: string;
   /** Giờ bắt đầu dạng ISO, rỗng = không hẹn. */
   startAt: string;
   autoAccept: boolean;
@@ -124,6 +128,7 @@ export interface TemplateFields {
   providerId: number;
   crewId: number;
   model: string;
+  effort: string;
   autoAccept: boolean;
   planFirst: boolean;
   mcpIds: number[];
@@ -261,6 +266,8 @@ export interface Provider {
   baseUrl: string;
   hasKey: boolean;
   models: string[];
+  /** Các mức effort chọn được cho agent chạy bằng Claude Code, mức đầu là mặc định. Rỗng = không có ô chọn effort. */
+  efforts: string[];
   priceIn: number;
   priceOut: number;
   /** Giới hạn ngữ cảnh (token) của provider chuẩn OpenAI; 0 = mặc định 100.000. */
@@ -272,6 +279,7 @@ export interface ProviderInput {
   baseUrl: string;
   apiKey: string;
   models: string[];
+  efforts: string[];
   priceIn: number;
   priceOut: number;
   contextLimit: number;
@@ -288,6 +296,8 @@ export interface CrewAgent {
   backstory: string;
   /** Rỗng = model mặc định của cụm. */
   model: string;
+  /** Mức effort khi cụm chạy bằng Claude Code; không có hoặc rỗng = mức của cụm. */
+  effort?: string;
   tools: CrewTool[];
 }
 
@@ -303,6 +313,8 @@ export interface CrewInput {
   description: string;
   providerId: number;
   model: string;
+  /** Mức effort mặc định của cụm khi chạy bằng Claude Code; rỗng = mức mặc định của provider. */
+  effort: string;
   agents: CrewAgent[];
   steps: CrewStep[];
   /** Id các cụm mà cụm này được giao việc sang. */
@@ -677,6 +689,8 @@ export interface Chat {
   providerName: string;
   providerKind: Provider["kind"] | "";
   model: string;
+  /** Mức effort của Claude Code; rỗng = mức mặc định của provider. */
+  effort: string;
   projectId: number | null;
   projectName: string;
   /** Phiên được dùng tool của chính workbench (xem và làm việc với task, project…), trong các nhóm đang bật ở Cài đặt. */
@@ -771,11 +785,11 @@ export const api = {
   importTasks: (file: { name: string; data: string }, dryRun: boolean) => request<ImportResult>("POST", "/api/tasks/import", { ...file, dryRun }),
   /** limit phiên vừa hoạt động nhất, kèm tổng số phiên đang có. */
   chats: (limit: number) => get<{ chats: Chat[]; total: number }>(`/api/chats?limit=${limit}`),
-  createChat: (input: { providerId: number; model: string; projectId: number; workbenchMcp: boolean; mcpIds: number[]; mcpTools: ToolPick }) =>
+  createChat: (input: { providerId: number; model: string; effort: string; projectId: number; workbenchMcp: boolean; mcpIds: number[]; mcpTools: ToolPick }) =>
     request<Chat>("POST", "/api/chats", input),
   /** Phiên và các tin nhắn có id lớn hơn after. */
   chat: (id: number, after = 0) => get<{ chat: Chat; messages: ChatMessage[] }>(`/api/chats/${id}?after=${after}`),
-  updateChat: (id: number, patch: { title?: string; model?: string; workbenchMcp?: boolean; mcpIds?: number[]; mcpTools?: ToolPick }) =>
+  updateChat: (id: number, patch: { title?: string; model?: string; effort?: string; workbenchMcp?: boolean; mcpIds?: number[]; mcpTools?: ToolPick }) =>
     request<Chat>("PATCH", `/api/chats/${id}`, patch),
   deleteChat: (id: number) => request<{ ok: boolean }>("DELETE", `/api/chats/${id}`),
   /** Gửi tin nhắn; finalize là nhờ agent chốt danh sách task theo mẫu của workbench. */

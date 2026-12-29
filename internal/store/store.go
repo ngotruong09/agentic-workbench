@@ -413,6 +413,16 @@ var migrations = []string{
 	BEGIN
 		UPDATE tasks SET reopened_from = 0 WHERE id = NEW.id;
 	END`,
+	// Effort: mức suy nghĩ của agent chạy bằng Claude Code (low, medium, high, ...). providers.efforts là danh sách mức
+	// được chọn, viết như providers.models: mức đứng đầu là mặc định, danh sách rỗng là không gửi mức nào và Claude Code
+	// tự quyết như trước. Provider Claude Code có sẵn năm mức, high đứng đầu. Cột effort ở task, mẫu task, phiên chat và
+	// cụm agent là mức đã chọn; rỗng = mức mặc định của provider.
+	`ALTER TABLE providers ADD COLUMN efforts TEXT NOT NULL DEFAULT '';
+	UPDATE providers SET efforts = 'high,low,medium,xhigh,max' WHERE kind = 'claude_cli';
+	ALTER TABLE tasks ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+	ALTER TABLE task_templates ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+	ALTER TABLE chats ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+	ALTER TABLE crews ADD COLUMN effort TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -525,6 +535,7 @@ type Task struct {
 	CrewID       *int64     `json:"crewId"`
 	CrewName     string     `json:"crewName"`
 	Model        string     `json:"model"`
+	Effort       string     `json:"effort"` // mức effort của Claude Code; rỗng = mức mặc định của provider
 	Branch       string     `json:"branch"`
 	Worktree     string     `json:"worktree"`
 	BaseSHA      string     `json:"baseSha"`
@@ -556,6 +567,7 @@ type TaskFields struct {
 	ProviderID int64
 	CrewID     int64
 	Model      string
+	Effort     string // mức effort của Claude Code; rỗng = mức mặc định của provider
 	StartAt    int64  // giờ bắt đầu (ms), 0 = không hẹn
 	AutoAccept bool   // agent chạy xong thì tự nhận kết quả (merge), không chờ duyệt
 	PlanFirst  bool   // agent lập plan trước, bạn duyệt rồi mới làm
@@ -567,7 +579,7 @@ type TaskFields struct {
 
 // Fields trả về phần người dùng nhập của task, để sửa rồi ghi lại bằng UpdateTask.
 func (t Task) Fields() TaskFields {
-	f := TaskFields{Title: t.Title, Prompt: t.Prompt, Assignee: t.Assignee, Priority: t.Priority, DueDate: t.DueDate, Model: t.Model,
+	f := TaskFields{Title: t.Title, Prompt: t.Prompt, Assignee: t.Assignee, Priority: t.Priority, DueDate: t.DueDate, Model: t.Model, Effort: t.Effort,
 		AutoAccept: t.AutoAccept, PlanFirst: t.PlanFirst, MCP: IDList(t.MCPIDs), MCPTools: t.MCPTools.String(),
 		Skills: NameList(t.Skills), SkillsMust: t.SkillsMust}
 	if t.StartAt != nil {
@@ -632,7 +644,7 @@ func NameList(names []string) string {
 func ParseNames(s string) []string { return splitList(s) }
 
 const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.priority, t.due_date, t.project_id, COALESCE(p.name, ''), t.provider_id, COALESCE(pr.name, ''),
-	t.crew_id, COALESCE(c.name, ''), t.model, t.branch, t.worktree, t.base_sha, t.error, t.schedule_id,
+	t.crew_id, COALESCE(c.name, ''), t.model, t.effort, t.branch, t.worktree, t.base_sha, t.error, t.schedule_id,
 	t.start_at, t.auto_accept, t.plan_first, t.plan_approved, t.waiting_for, t.mcp_ids, t.mcp_tools, t.skills, t.skills_required,
 	COALESCE((SELECT MIN(r.started_at) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT CASE WHEN MIN(r.finished_at) = 0 THEN 0 ELSE MAX(r.finished_at) END FROM runs r WHERE r.task_id = t.id), 0),
@@ -650,7 +662,7 @@ func scanTask(row scanner) (Task, error) {
 	var queued, created, updated, statusAt, startAt, runStart, runEnd int64
 	var priority int
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
-		&crewID, &t.CrewName, &t.Model, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
+		&crewID, &t.CrewName, &t.Model, &t.Effort, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
 		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened)
 	if err != nil {
@@ -697,10 +709,10 @@ func (s *Store) CreateTasks(ctx context.Context, list []NewTask) ([]int64, error
 			status = StatusTodo
 		}
 		res, err := tx.ExecContext(ctx,
-			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, schedule_id,
+			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, effort, schedule_id,
 			 start_at, auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at, status_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.ScheduleID,
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.Effort, n.ScheduleID,
 			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.MCPTools, n.Skills, n.SkillsMust, now, now, now)
 		if err != nil {
 			return nil, err
@@ -796,11 +808,11 @@ func (s *Store) TaskCounts(ctx context.Context) (map[string]int, error) {
 // UpdateTask ghi lại các trường người dùng nhập và trạng thái của task. Đổi giờ bắt đầu thì giờ mới có hiệu lực trở lại.
 func (s *Store) UpdateTask(ctx context.Context, id int64, f TaskFields, status string) error {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE tasks SET title = ?, prompt = ?, assignee = ?, priority = ?, due_date = ?, project_id = ?, provider_id = ?, crew_id = ?, model = ?,
+		`UPDATE tasks SET title = ?, prompt = ?, assignee = ?, priority = ?, due_date = ?, project_id = ?, provider_id = ?, crew_id = ?, model = ?, effort = ?,
 		 start_fired = CASE WHEN start_at = ? THEN start_fired ELSE 0 END, start_at = ?,
 		 auto_accept = ?, plan_first = ?, mcp_ids = ?, mcp_tools = ?, skills = ?, skills_required = ?,
 		 status = ?, error = CASE WHEN status = ? THEN error ELSE '' END, updated_at = ? WHERE id = ?`,
-		f.Title, f.Prompt, f.Assignee, rankOf(f.Priority), f.DueDate, nullID(f.ProjectID), nullID(f.ProviderID), nullID(f.CrewID), f.Model,
+		f.Title, f.Prompt, f.Assignee, rankOf(f.Priority), f.DueDate, nullID(f.ProjectID), nullID(f.ProviderID), nullID(f.CrewID), f.Model, f.Effort,
 		f.StartAt, f.StartAt, f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust,
 		status, status, nowMs(), id)
 	if err != nil {
@@ -1047,13 +1059,16 @@ func (s *Store) DeleteProject(ctx context.Context, id int64) error {
 // ---------- Provider ----------
 
 type Provider struct {
-	ID       int64    `json:"id"`
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	BaseURL  string   `json:"baseUrl"`
-	APIKey   string   `json:"-"` // không bao giờ trả về giao diện
-	HasKey   bool     `json:"hasKey"`
-	Models   []string `json:"models"`
+	ID      int64    `json:"id"`
+	Name    string   `json:"name"`
+	Kind    string   `json:"kind"`
+	BaseURL string   `json:"baseUrl"`
+	APIKey  string   `json:"-"` // không bao giờ trả về giao diện
+	HasKey  bool     `json:"hasKey"`
+	Models  []string `json:"models"`
+	// Các mức effort chọn được cho agent chạy bằng Claude Code, mức đứng đầu là mặc định. Rỗng = không gửi mức nào,
+	// Claude Code tự quyết. Provider chuẩn OpenAI không dùng.
+	Efforts  []string `json:"efforts"`
 	PriceIn  float64  `json:"priceIn"`  // giá mỗi 1 triệu token vào
 	PriceOut float64  `json:"priceOut"` // giá mỗi 1 triệu token ra
 	// Giới hạn ngữ cảnh (token) của provider chuẩn OpenAI: lịch sử gửi đi vượt khoảng 70% con số này thì workbench tự
@@ -1062,17 +1077,29 @@ type Provider struct {
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
-const providerSelect = `SELECT id, name, kind, base_url, api_key, models, price_in, price_out, context_limit, created_at FROM providers`
+// EffortFor trả về mức effort gửi cho Claude Code khi người dùng đã chọn chosen: để trống thì lấy mức đứng đầu danh
+// sách của provider. Provider không phải Claude Code, hoặc danh sách rỗng, thì không gửi mức nào.
+func (p Provider) EffortFor(chosen string) string {
+	if p.Kind != KindClaudeCLI || len(p.Efforts) == 0 {
+		return ""
+	}
+	if chosen == "" {
+		return p.Efforts[0]
+	}
+	return chosen
+}
+
+const providerSelect = `SELECT id, name, kind, base_url, api_key, models, efforts, price_in, price_out, context_limit, created_at FROM providers`
 
 func scanProvider(row scanner) (Provider, error) {
 	var p Provider
-	var models string
+	var models, efforts string
 	var created int64
-	if err := row.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &models, &p.PriceIn, &p.PriceOut, &p.ContextLimit, &created); err != nil {
+	if err := row.Scan(&p.ID, &p.Name, &p.Kind, &p.BaseURL, &p.APIKey, &models, &efforts, &p.PriceIn, &p.PriceOut, &p.ContextLimit, &created); err != nil {
 		return Provider{}, err
 	}
 	p.HasKey = p.APIKey != ""
-	p.Models = splitList(models)
+	p.Models, p.Efforts = splitList(models), splitList(efforts)
 	p.CreatedAt = fromMs(created)
 	return p, nil
 }
@@ -1114,8 +1141,8 @@ func (s *Store) GetProvider(ctx context.Context, id int64) (Provider, error) {
 
 func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error) {
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO providers (name, kind, base_url, api_key, models, price_in, price_out, context_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.Name, p.Kind, p.BaseURL, p.APIKey, strings.Join(p.Models, ","), p.PriceIn, p.PriceOut, p.ContextLimit, nowMs())
+		`INSERT INTO providers (name, kind, base_url, api_key, models, efforts, price_in, price_out, context_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.Name, p.Kind, p.BaseURL, p.APIKey, strings.Join(p.Models, ","), strings.Join(p.Efforts, ","), p.PriceIn, p.PriceOut, p.ContextLimit, nowMs())
 	if err != nil {
 		return Provider{}, err
 	}
@@ -1126,9 +1153,9 @@ func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error
 // UpdateProvider ghi lại mọi trường trừ kind; APIKey rỗng nghĩa là giữ key cũ.
 func (s *Store) UpdateProvider(ctx context.Context, p Provider) (Provider, error) {
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE providers SET name = ?, base_url = ?, models = ?, price_in = ?, price_out = ?, context_limit = ?,
+		`UPDATE providers SET name = ?, base_url = ?, models = ?, efforts = ?, price_in = ?, price_out = ?, context_limit = ?,
 		 api_key = CASE WHEN ? = '' THEN api_key ELSE ? END WHERE id = ?`,
-		p.Name, p.BaseURL, strings.Join(p.Models, ","), p.PriceIn, p.PriceOut, p.ContextLimit, p.APIKey, p.APIKey, p.ID)
+		p.Name, p.BaseURL, strings.Join(p.Models, ","), strings.Join(p.Efforts, ","), p.PriceIn, p.PriceOut, p.ContextLimit, p.APIKey, p.APIKey, p.ID)
 	if err != nil {
 		return Provider{}, err
 	}

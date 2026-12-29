@@ -293,6 +293,9 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	if req.Model != "" {
 		args = append(args, "--model", req.Model)
 	}
+	if req.Effort != "" {
+		args = append(args, "--effort", req.Effort)
+	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
 	}
@@ -507,6 +510,10 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		msg := strings.TrimSpace(stderr.String())
 		if msg == "" && waitErr != nil {
 			msg = waitErr.Error()
+		}
+		if req.Effort != "" && strings.Contains(msg, "--effort") {
+			// Bản Claude Code cũ chưa có tùy chọn --effort, hoặc không nhận mức đã chọn.
+			return res, fmt.Errorf("Claude Code trên máy này không nhận mức effort %q. Hãy cập nhật Claude Code, hoặc vào Cài đặt, sửa provider Claude Code và sửa lại ô Effort (để trống ô đó thì workbench không gửi mức nào). Claude Code báo: %s", req.Effort, truncate(msg, 500))
 		}
 		return res, fmt.Errorf("claude không trả kết quả: %s", truncate(msg, 2000))
 	}

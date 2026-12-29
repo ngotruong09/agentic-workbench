@@ -204,6 +204,9 @@ func (q choiceReq) onTemplate(f *store.TaskFields) {
 	case f.ProviderID != provider:
 		f.Model = "" // sang provider khác mà không nói model: dùng model đầu của provider đó, không mang model của mẫu sang
 	}
+	if f.ProviderID != provider || f.Assignee != store.AssigneeAgent {
+		f.Effort = "" // mức effort của mẫu chỉ đi theo khi vẫn giao cho đúng provider đó
+	}
 }
 
 // wide trả về lựa chọn chung của một chuỗi sau khi thay bằng những gì gửi lên. Người nhận đi cả cụm: gửi người nhận

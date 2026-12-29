@@ -28,6 +28,17 @@ Hai ô tool viết theo cú pháp quyền của Claude Code, cách nhau bằng d
 
 **Lệnh shell của provider chuẩn OpenAI.** `run_command` chạy với quyền của bạn và không bị giới hạn trong thư mục dự án. Provider chuẩn OpenAI chưa có tool web.
 
+### Mức effort của Claude Code
+
+Effort là mức suy nghĩ của agent chạy bằng Claude Code: mức cao làm kỹ hơn nhưng chậm và tốn token hơn. Claude Code nhận năm mức `low`, `medium`, `high`, `xhigh`, `max`.
+
+- **Khai báo ở Cài đặt.** Bấm **Sửa** ở provider Claude Code, ô **Effort** là danh sách các mức cách nhau bằng dấu phẩy, giống ô Model: thêm, bớt, đổi thứ tự tùy ý, và **mức đầu tiên là mặc định**. Có sẵn `high, low, medium, xhigh, max`.
+- **Chọn ở đâu.** Hộp thoại task, mẫu task, phiên chat (lúc mở phiên và giữa chừng), và cụm agent chạy bằng Claude Code (mức mặc định của cụm, và mức riêng của từng agent nếu muốn). Task tạo từ mẫu mang theo mức của mẫu.
+- **Chỗ chưa chọn** (task và phiên chat có từ trước, task do lịch, Telegram hay agent tạo) dùng mức đầu tiên trong danh sách.
+- **Để trống ô Effort** thì không còn ô chọn ở đâu nữa và workbench không gửi mức nào: Claude Code tự quyết như trước khi có tính năng này.
+- Mức của task sửa được cả khi agent đã chạy; lần chạy sau dùng mức mới. Nhật ký ghi mức của từng lần chạy, ví dụ "bằng Claude Code (CLI) · sonnet · effort high".
+- Workbench chuyển nguyên mức này cho lệnh `claude --effort`. Bản Claude Code quá cũ chưa có tùy chọn đó thì lần chạy báo lỗi và chỉ cách xử lý: cập nhật Claude Code, hoặc để trống ô Effort. Provider chuẩn OpenAI không có effort.
+
 ## Skill và MCP server
 
 Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](su-dung.md#chat-với-agent); task tạo bằng `/new` trên Telegram thì không kèm skill hay MCP server nào. Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.

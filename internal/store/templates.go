@@ -22,6 +22,7 @@ type TaskTemplate struct {
 	ProviderID int64     `json:"providerId"` // 0 = không có
 	CrewID     int64     `json:"crewId"`     // 0 = không có
 	Model      string    `json:"model"`
+	Effort     string    `json:"effort"` // mức effort của Claude Code; rỗng = mức mặc định của provider
 	AutoAccept bool      `json:"autoAccept"`
 	PlanFirst  bool      `json:"planFirst"`
 	MCPIDs     []int64   `json:"mcpIds"`
@@ -35,19 +36,19 @@ type TaskTemplate struct {
 // Fields trả về các trường của task sẽ được tạo từ mẫu.
 func (t TaskTemplate) Fields() TaskFields {
 	return TaskFields{Title: t.Title, Prompt: t.Prompt, Assignee: t.Assignee, Priority: t.Priority,
-		ProjectID: t.ProjectID, ProviderID: t.ProviderID, CrewID: t.CrewID, Model: t.Model,
+		ProjectID: t.ProjectID, ProviderID: t.ProviderID, CrewID: t.CrewID, Model: t.Model, Effort: t.Effort,
 		AutoAccept: t.AutoAccept, PlanFirst: t.PlanFirst, MCP: IDList(t.MCPIDs), MCPTools: t.MCPTools.String(),
 		Skills: NameList(t.Skills), SkillsMust: t.SkillsMust}
 }
 
-const templateSelect = `SELECT id, name, title, prompt, assignee, priority, project_id, provider_id, crew_id, model,
+const templateSelect = `SELECT id, name, title, prompt, assignee, priority, project_id, provider_id, crew_id, model, effort,
 	auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at FROM task_templates`
 
 func scanTemplate(row interface{ Scan(...any) error }) (TaskTemplate, error) {
 	var t TaskTemplate
 	var mcp, mcpTools, skills string
 	var created, updated int64
-	err := row.Scan(&t.ID, &t.Name, &t.Title, &t.Prompt, &t.Assignee, &t.Priority, &t.ProjectID, &t.ProviderID, &t.CrewID, &t.Model,
+	err := row.Scan(&t.ID, &t.Name, &t.Title, &t.Prompt, &t.Assignee, &t.Priority, &t.ProjectID, &t.ProviderID, &t.CrewID, &t.Model, &t.Effort,
 		&t.AutoAccept, &t.PlanFirst, &mcp, &mcpTools, &skills, &t.SkillsMust, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TaskTemplate{}, ErrNotFound
@@ -83,10 +84,10 @@ func (s *Store) GetTaskTemplate(ctx context.Context, id int64) (TaskTemplate, er
 func (s *Store) CreateTaskTemplate(ctx context.Context, name string, f TaskFields) (TaskTemplate, error) {
 	now := nowMs()
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO task_templates (name, title, prompt, assignee, priority, project_id, provider_id, crew_id, model,
+		`INSERT INTO task_templates (name, title, prompt, assignee, priority, project_id, provider_id, crew_id, model, effort,
 			auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		name, f.Title, f.Prompt, f.Assignee, f.Priority, f.ProjectID, f.ProviderID, f.CrewID, f.Model,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		name, f.Title, f.Prompt, f.Assignee, f.Priority, f.ProjectID, f.ProviderID, f.CrewID, f.Model, f.Effort,
 		f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust, now, now)
 	if err != nil {
 		return TaskTemplate{}, duplicate(err)
@@ -102,10 +103,10 @@ func (s *Store) CreateTaskTemplate(ctx context.Context, name string, f TaskField
 func (s *Store) UpdateTaskTemplate(ctx context.Context, id int64, name string, f TaskFields) (TaskTemplate, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE task_templates SET name = ?, title = ?, prompt = ?, assignee = ?, priority = ?, project_id = ?, provider_id = ?,
-			crew_id = ?, model = ?, auto_accept = ?, plan_first = ?, mcp_ids = ?, mcp_tools = ?, skills = ?, skills_required = ?,
+			crew_id = ?, model = ?, effort = ?, auto_accept = ?, plan_first = ?, mcp_ids = ?, mcp_tools = ?, skills = ?, skills_required = ?,
 			updated_at = ?
 		 WHERE id = ?`,
-		name, f.Title, f.Prompt, f.Assignee, f.Priority, f.ProjectID, f.ProviderID, f.CrewID, f.Model,
+		name, f.Title, f.Prompt, f.Assignee, f.Priority, f.ProjectID, f.ProviderID, f.CrewID, f.Model, f.Effort,
 		f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust, nowMs(), id)
 	if err != nil {
 		return TaskTemplate{}, duplicate(err)
@@ -153,10 +154,15 @@ func (c TaskChoice) Tidy() TaskChoice {
 }
 
 // assign giao f cho người nhận của lựa chọn. Chọn đúng provider mẫu đang dùng mà không nói model thì giữ model của mẫu.
+// Mức effort của mẫu chỉ đi theo khi vẫn là provider đó; sang người nhận khác thì dùng mức mặc định của người nhận mới.
 func (c TaskChoice) assign(f *TaskFields) {
 	model := c.Model
-	if model == "" && c.Assignee == AssigneeAgent && f.Assignee == AssigneeAgent && f.ProviderID == c.ProviderID {
+	same := c.Assignee == AssigneeAgent && f.Assignee == AssigneeAgent && f.ProviderID == c.ProviderID
+	if model == "" && same {
 		model = f.Model
+	}
+	if !same {
+		f.Effort = ""
 	}
 	f.Assignee, f.ProviderID, f.CrewID, f.Model = c.Assignee, c.ProviderID, c.CrewID, model
 }

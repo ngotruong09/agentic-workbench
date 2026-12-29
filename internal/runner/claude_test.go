@@ -76,6 +76,9 @@ func fakeClaude(mode string) {
 	case "silent":
 		fmt.Fprintln(os.Stderr, "chưa đăng nhập")
 		os.Exit(1)
+	case "noeffort":
+		fmt.Fprintln(os.Stderr, "error: unknown option '--effort'")
+		os.Exit(1)
 	case "hang":
 		// 400 byte nội dung nhưng usage chỉ báo 1 token ra, như khi tin nhắn còn đang được sinh.
 		assistant("m1", `{"type":"text","text":"`+strings.Repeat("a", 400)+`"}`, usage(10, 1000, 0, 1))
@@ -180,8 +183,27 @@ func TestClaudeResumeFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.Text, "--resume phien-cu") || strings.Contains(res.Text, "--model") {
+	if !strings.Contains(res.Text, "--resume phien-cu") || strings.Contains(res.Text, "--model") || strings.Contains(res.Text, "--effort") {
 		t.Fatalf("dòng lệnh: %s", res.Text)
+	}
+}
+
+// Mức effort đã chọn đi thành tùy chọn --effort; không chọn thì không gửi gì. Bản Claude Code không nhận tùy chọn đó
+// thì lỗi nói rõ phải làm gì.
+func TestClaudeEffortFlag(t *testing.T) {
+	res, err := fake(t, "ok").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "làm", Model: "opus", Effort: "xhigh"}, &recSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "--model opus --effort xhigh") {
+		t.Fatalf("dòng lệnh: %s", res.Text)
+	}
+	_, err = fake(t, "noeffort").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "làm", Effort: "xhigh"}, &recSink{})
+	if err == nil || !strings.Contains(err.Error(), `không nhận mức effort "xhigh"`) || !strings.Contains(err.Error(), "cập nhật Claude Code") {
+		t.Fatalf("lỗi khi Claude Code không có --effort: %v", err)
+	}
+	if _, err = fake(t, "noeffort").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "làm"}, &recSink{}); err == nil || strings.Contains(err.Error(), "mức effort") {
+		t.Fatalf("không chọn effort thì giữ lỗi gốc: %v", err)
 	}
 }
 

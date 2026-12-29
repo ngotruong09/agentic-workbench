@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,10 +166,31 @@ type providerReq struct {
 	BaseURL  string   `json:"baseUrl"`
 	APIKey   string   `json:"apiKey"`
 	Models   []string `json:"models"`
+	Efforts  []string `json:"efforts"` // chỉ provider Claude Code dùng; rỗng = không gửi mức effort nào
 	PriceIn  float64  `json:"priceIn"`
 	PriceOut float64  `json:"priceOut"`
 	// Giới hạn ngữ cảnh (token) của provider chuẩn OpenAI; 0 = dùng mặc định.
 	ContextLimit int64 `json:"contextLimit"`
+}
+
+// effortRe là dạng của một mức effort: một từ ngắn viết thường như low, medium, high, xhigh, max. Workbench không giữ
+// danh sách cứng vì các mức do Claude Code quy định và có thể thêm bớt theo phiên bản.
+var effortRe = regexp.MustCompile(`^[a-z][a-z0-9-]{0,19}$`)
+
+// cleanEfforts chuẩn hóa danh sách mức effort nhập ở Cài đặt: viết thường, bỏ khoảng trắng và mức trùng.
+func cleanEfforts(list []string) ([]string, error) {
+	out := []string{}
+	for _, e := range list {
+		e = strings.ToLower(strings.TrimSpace(e))
+		switch {
+		case e == "" || slices.Contains(out, e):
+			continue
+		case !effortRe.MatchString(e):
+			return nil, badRequest(fmt.Sprintf("Mức effort %q không hợp lệ. Mỗi mức là một từ viết liền không dấu, ví dụ: low, medium, high, xhigh, max.", e))
+		}
+		out = append(out, e)
+	}
+	return out, nil
 }
 
 // minContextLimit là giới hạn ngữ cảnh nhỏ nhất được đặt cho một provider: thấp hơn thì phần mô tả tool và lời dặn đã
@@ -200,8 +223,14 @@ func (q *providerReq) clean(kind string) error {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return badRequest("Base URL phải có dạng http(s)://máy-chủ/v1.")
 		}
+		q.Efforts = []string{} // effort là tính năng của Claude Code
 	} else {
 		q.BaseURL, q.APIKey, q.PriceIn, q.PriceOut, q.ContextLimit = "", "", 0, 0, 0
+		efforts, err := cleanEfforts(q.Efforts)
+		if err != nil {
+			return err
+		}
+		q.Efforts = efforts
 	}
 	return nil
 }
@@ -221,7 +250,7 @@ func (s *server) createProvider(r *http.Request) (any, error) {
 	}
 	p, err := s.store.CreateProvider(r.Context(), store.Provider{
 		Name: req.Name, Kind: store.KindOpenAI, BaseURL: req.BaseURL, APIKey: req.APIKey,
-		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut, ContextLimit: req.ContextLimit,
+		Models: req.Models, Efforts: req.Efforts, PriceIn: req.PriceIn, PriceOut: req.PriceOut, ContextLimit: req.ContextLimit,
 	})
 	if err != nil {
 		return nil, err
@@ -248,7 +277,7 @@ func (s *server) updateProvider(r *http.Request) (any, error) {
 	}
 	return s.store.UpdateProvider(r.Context(), store.Provider{
 		ID: id, Name: req.Name, BaseURL: req.BaseURL, APIKey: req.APIKey,
-		Models: req.Models, PriceIn: req.PriceIn, PriceOut: req.PriceOut, ContextLimit: req.ContextLimit,
+		Models: req.Models, Efforts: req.Efforts, PriceIn: req.PriceIn, PriceOut: req.PriceOut, ContextLimit: req.ContextLimit,
 	})
 }
 
@@ -339,6 +368,7 @@ type taskReq struct {
 	ProviderID *int64   `json:"providerId"`
 	CrewID     *int64   `json:"crewId"`
 	Model      *string  `json:"model"`
+	Effort     *string  `json:"effort"`  // mức effort của Claude Code; chuỗi rỗng = mức mặc định của provider
 	StartAt    *string  `json:"startAt"` // giờ bắt đầu dạng RFC 3339; chuỗi rỗng = bỏ giờ bắt đầu
 	AutoAccept *bool    `json:"autoAccept"`
 	PlanFirst  *bool    `json:"planFirst"`
@@ -396,6 +426,7 @@ func (q taskReq) apply(f *store.TaskFields) error {
 	set(&f.Priority, q.Priority)
 	set(&f.DueDate, q.DueDate)
 	set(&f.Model, q.Model)
+	set(&f.Effort, q.Effort)
 	if q.ProjectID != nil {
 		f.ProjectID = *q.ProjectID
 	}
@@ -438,6 +469,7 @@ func (s *server) cleanTemplate(ctx context.Context, f *store.TaskFields) error {
 
 func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveProject bool) error {
 	f.Title, f.Prompt, f.Model, f.DueDate = strings.TrimSpace(f.Title), strings.TrimSpace(f.Prompt), strings.TrimSpace(f.Model), strings.TrimSpace(f.DueDate)
+	f.Effort = strings.ToLower(strings.TrimSpace(f.Effort))
 	if f.Priority == "" {
 		f.Priority = store.PriorityNormal
 	}
@@ -466,7 +498,7 @@ func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveP
 		}
 	}
 	if !store.Automated(f.Assignee) {
-		f.ProviderID, f.CrewID, f.Model = 0, 0, ""
+		f.ProviderID, f.CrewID, f.Model, f.Effort = 0, 0, "", ""
 		f.AutoAccept, f.PlanFirst, f.MCP, f.MCPTools, f.Skills, f.SkillsMust = false, false, "", "", "", false
 		return nil
 	}
@@ -496,7 +528,7 @@ func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveP
 	}
 	if f.Assignee == store.AssigneeCrew {
 		// Provider và model của task giao cho cụm nằm trong định nghĩa cụm. Cụm có quy trình riêng nên không có bước duyệt plan.
-		f.ProviderID, f.Model, f.PlanFirst = 0, "", false
+		f.ProviderID, f.Model, f.Effort, f.PlanFirst = 0, "", "", false
 		if _, err := s.store.GetCrew(ctx, f.CrewID); err != nil {
 			return badRequest("Hãy chọn một cụm agent có sẵn.")
 		}
@@ -513,7 +545,26 @@ func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveP
 	if provider.Kind != store.KindClaudeCLI {
 		f.MCP, f.MCPTools = "", "" // MCP server là tính năng của Claude Code
 	}
+	if f.Effort, err = pickEffort(provider, f.Effort); err != nil {
+		return err
+	}
 	return nil
+}
+
+// pickEffort kiểm mức effort đã chọn cho một agent chạy bằng provider p. Để trống thì lấy mức đứng đầu danh sách của
+// provider. Provider không phải Claude Code, hoặc danh sách của nó rỗng, thì không có mức nào. Mức đã lưu từ trước mà
+// nay không còn trong danh sách vẫn được giữ, như model.
+func pickEffort(p store.Provider, effort string) (string, error) {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	switch {
+	case p.Kind != store.KindClaudeCLI || len(p.Efforts) == 0:
+		return "", nil
+	case effort == "":
+		return p.Efforts[0], nil
+	case !effortRe.MatchString(effort):
+		return "", badRequest(fmt.Sprintf("Mức effort %q không hợp lệ. Hãy chọn một trong các mức: %s.", effort, strings.Join(p.Efforts, ", ")))
+	}
+	return effort, nil
 }
 
 func (s *server) createTask(r *http.Request) (any, error) {
