@@ -324,7 +324,7 @@ export default function TemplatesPage() {
             tiêu đề hay nội dung thì mở “Task mới” ở trang Task rồi chọn “Dùng mẫu”. Một task có sẵn lưu được thành mẫu bằng nút “Lưu thành mẫu” trong
             trang của task đó. Rê chuột lên tên mẫu để xem nội dung giao việc.
           </p>
-          <div className="table-wrap">
+          <div className="table-wrap grid-fit">
             <table className="grid">
               <thead>
                 <tr>
@@ -333,7 +333,7 @@ export default function TemplatesPage() {
                   ))}
                   <th>Tùy chọn</th>
                   {TEMPLATE_COLUMNS.slice(5).map((c) => (
-                    <SortHeader key={c.key} title={c.title} active={tv.sort === c.key} dir={tv.dir} onSort={() => setTemplates({ sort: c.key, dir: nextDir(tv.sort === c.key, tv.dir, c.key), page: 1 })} />
+                    <SortHeader key={c.key} className="grid-extra" title={c.title} active={tv.sort === c.key} dir={tv.dir} onSort={() => setTemplates({ sort: c.key, dir: nextDir(tv.sort === c.key, tv.dir, c.key), page: 1 })} />
                   ))}
                   <th className="grid-actions">Thao tác</th>
                 </tr>
@@ -361,7 +361,7 @@ export default function TemplatesPage() {
                     <td className="grid-clip small" title={options(t)}>
                       {options(t)}
                     </td>
-                    <td className="nowrap">{when(t.updatedAt)}</td>
+                    <td className="nowrap grid-extra">{when(t.updatedAt)}</td>
                     <td className="grid-actions">
                       <button type="button" disabled={action.busy} title="Chọn lại project, người nhận, ưu tiên rồi tạo task" onClick={() => setUse({ template: t })}>
                         Tạo task
@@ -434,9 +434,9 @@ export default function TemplatesPage() {
 }
 
 /** Tiêu đề một cột sắp xếp được, giống lưới Danh sách. */
-function SortHeader(props: { title: string; active: boolean; dir: Dir; numeric?: boolean; onSort: () => void }) {
+function SortHeader(props: { title: string; active: boolean; dir: Dir; numeric?: boolean; className?: string; onSort: () => void }) {
   return (
-    <th className={props.numeric ? "num" : undefined} aria-sort={props.active ? (props.dir === "asc" ? "ascending" : "descending") : undefined}>
+    <th className={[props.numeric ? "num" : "", props.className ?? ""].filter(Boolean).join(" ") || undefined} aria-sort={props.active ? (props.dir === "asc" ? "ascending" : "descending") : undefined}>
       <button type="button" className="sort" onClick={props.onSort} title={`Sắp xếp theo ${props.title.toLowerCase()}`}>
         {props.title}
         {props.active && <Icon name={props.dir === "asc" ? "up" : "down"} size={13} />}

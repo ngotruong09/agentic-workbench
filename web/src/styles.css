@@ -1478,11 +1478,13 @@ button.danger:hover:not(:disabled) {
   cursor: grabbing;
 }
 
+/* Số task và nhãn trạng thái cùng một hàng; thẻ hẹp không đủ chỗ thì nhãn xuống dòng, không chui xuống dưới ô tick. */
 .tcard-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   min-height: 20px;
 }
 
@@ -3911,8 +3913,9 @@ path.chart-s2 {
 /* Lưới mẫu task và chuỗi tuần tự: tên bấm được để sửa, chữ dài thì cắt bằng dấu ba chấm (xem đủ khi rê chuột), và một
    cột nút thao tác ở cuối dòng. */
 table.grid td.grid-name {
-  min-width: 180px;
-  max-width: 300px;
+  width: 24%;
+  min-width: 170px;
+  max-width: 0;
 }
 
 .grid-name button.link {
@@ -3951,16 +3954,35 @@ table.grid td.grid-name {
   white-space: normal;
 }
 
+/* Các cột chữ dài co giãn theo chỗ còn lại: max-width 0 để chữ không đẩy rộng cột, width chia phần chỗ trống. Nhờ vậy
+   cửa sổ hẹp thì các cột này thu lại trước, các cột ngắn phía sau (ưu tiên, cập nhật) không bị cột nút thao tác che. */
 table.grid td.grid-clip,
 table.grid td.grid-steps {
-  max-width: 240px;
+  width: 22%;
+  max-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+table.grid td.grid-clip.small {
+  width: 14%;
+}
+
 table.grid td.grid-steps {
-  max-width: 420px;
+  width: 44%;
+}
+
+/* Lưới mẫu độc lập có tám cột. Khung hẹp hơn mức đủ chỗ cho cả tám thì giấu cột Cập nhật (ít cần nhất), để các cột còn
+   lại hiện trọn thay vì bị cột nút thao tác che; khung rộng lại thì cột hiện ra. */
+.grid-fit {
+  container-type: inline-size;
+}
+
+@container (max-width: 1084px) {
+  .grid-fit .grid-extra {
+    display: none;
+  }
 }
 
 /* Cột nút thao tác dính ở mép phải: bảng hẹp phải cuộn ngang thì các nút vẫn luôn nằm trong tầm mắt. */
