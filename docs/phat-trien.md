@@ -25,6 +25,19 @@ Test không gọi model thật:
 - Bot Telegram: một máy chủ Telegram giả.
 - Cụm agent: CrewAI thật với một LLM giả (`crew/tests/fake_llm.py`) trả lời theo chỉ thị trong prompt; cụm chạy bằng Claude Code dùng một runner Claude Code giả. Các bài này tự bỏ qua khi chưa có `crew\.venv`.
 
+**Phát triển cùng Claude Code.** Thư mục `.claude` chứa hướng dẫn chung của dự án (`.claude/CLAUDE.md`, Claude Code tự đọc khi mở repo) và các skill cho việc hay làm. Gõ `/` kèm tên skill, hoặc cứ nói việc cần làm:
+
+| Skill | Dùng khi |
+|---|---|
+| `/build-workbench` | Build giao diện và file chạy vào `bin\` |
+| `/kiem-tra` | Chạy đủ các bước kiểm tra trước khi coi là xong |
+| `/chay-thu` | Chạy một bản workbench riêng ở cổng khác với database tạm, để thử thay đổi mà không đụng dữ liệu thật |
+| `/them-tinh-nang` | Thêm hoặc sửa một tính năng đi qua nhiều tầng: database, API, giao diện, cổng MCP, Telegram, tài liệu |
+| `/them-tool-mcp` | Thêm hoặc sửa một tool của cổng MCP của workbench |
+| `/gui-thay-doi` | Soát lại, commit và gửi pull request. Chỉ chạy khi bạn tự gõ |
+
+Không dùng Claude Code thì các file đó vẫn đọc được như tài liệu: quy ước của dự án, những việc không được làm, và trình tự từng việc.
+
 **Cấu trúc mã nguồn.**
 
 | Đường dẫn | Nội dung |

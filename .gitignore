@@ -10,6 +10,9 @@
 /crew/.venv/
 __pycache__/
 
+# Cài đặt Claude Code riêng của từng người (quyền đã cho, đường dẫn trên máy)
+/.claude/settings.local.json
+
 # Frontend
 /web/node_modules/
 /web/dist/*
