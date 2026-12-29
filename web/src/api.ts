@@ -798,6 +798,7 @@ export const api = {
   runTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/run`),
   cancelTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/cancel`),
   acceptTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/accept`),
+  reopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/reopen`),
   discardTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/discard`),
   comment: (id: number, body: string, run: boolean) =>
     request<TaskDetail>("POST", `/api/tasks/${id}/comments`, { body, run }),

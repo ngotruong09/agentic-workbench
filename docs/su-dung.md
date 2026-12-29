@@ -33,13 +33,25 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 | Chờ duyệt | `Chờ duyệt` | `Chờ duyệt`, hoặc agent đang chờ bạn duyệt plan hay trả lời câu hỏi |
 | Xong | `Xong` | `Xong` (đã nhận kết quả), `Đã bỏ` (ẩn, trừ khi tích “Hiện task đã bỏ”) |
 
-**Vòng đời của task giao cho agent.** `Cần làm` → `Trong hàng chờ` → `Agent đang chạy` → `Chờ duyệt` → `Xong` hoặc `Đã bỏ`. Lần chạy lỗi hoặc bị dừng đưa task về `Lỗi` hoặc `Đã hủy`; từ đó chạy tiếp được, phần đã làm vẫn còn. Hàng chờ chạy task ưu tiên cao trước; cùng độ ưu tiên thì task vào hàng trước chạy trước.
+**Vòng đời của task giao cho agent.** `Cần làm` → `Trong hàng chờ` → `Agent đang chạy` → `Chờ duyệt` → `Xong` hoặc `Đã bỏ`. Lần chạy lỗi hoặc bị dừng đưa task về `Lỗi` hoặc `Đã hủy`; từ đó chạy tiếp được, phần đã làm vẫn còn. Task đã `Xong` mở lại được về `Chờ duyệt`, xem [Mở lại task đã xong](#mở-lại-task-đã-xong). Hàng chờ chạy task ưu tiên cao trước; cùng độ ưu tiên thì task vào hàng trước chạy trước.
 
 **Kéo thẻ giữa các cột.**
 
 - Task bạn tự làm: thả vào cột nào thì nhận trạng thái của cột đó. Thả một task chưa gán vào “Đang làm” thì workbench hỏi ai làm.
-- Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ.
+- Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ; thả một task đã xong về “Chờ duyệt” là mở lại nó.
 - Dừng agent đang chạy, nhận kết quả, bỏ task, duyệt plan và trả lời câu hỏi của agent thì làm trong trang của task.
+
+### Mở lại task đã xong
+
+Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần tạo task mới: kéo thẻ từ cột **Xong** về **Chờ duyệt**, hoặc mở task rồi bấm **Mở lại**.
+
+- **Mở lại không tự chạy gì.** Task chỉ quay về chờ duyệt, thư mục dự án giữ nguyên. Muốn agent sửa thêm thì viết bình luận rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong phiên cũ của task nếu phiên đó còn, không còn thì bắt đầu phiên mới từ đề bài và các bình luận. Xong thì nhận kết quả lại như thường.
+- **Task đang chờ nó.** Task xếp sau mà chưa chạy sẽ chờ lại cho tới khi bạn nhận kết quả lần nữa. Task đã chạy rồi thì không bị kéo lùi.
+- **Báo cáo.** Task mở lại không còn tính là xong; lần nhận kết quả sau mới tính, vào kỳ của lần đó.
+- **Phần “Thay đổi”** vẫn tính từ lần chạy đầu của task, nên với task xong đã lâu nó gồm cả những gì bạn hoặc task khác sửa từ đó tới giờ.
+- **Tự nhận kết quả.** Task có bật tùy chọn này thì lần chạy sau khi mở lại cũng tự chuyển sang `Xong`.
+- Task **Đã bỏ** không mở lại được. Task bạn tự làm thì chuyển trạng thái như cũ.
+- Chỉ bạn mở lại được task, trên giao diện. Agent nối qua cổng MCP và bot Telegram không có lệnh này. Mỗi lần mở lại có một dòng trong Nhật ký.
 
 **Cột Backlog** đứng trước cột Cần làm, viền nét đứt. Đó là nơi ghi ý tưởng chưa thành task, xem mục [Backlog](#backlog) bên dưới.
 

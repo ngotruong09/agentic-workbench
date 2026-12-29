@@ -465,6 +465,95 @@ func TestDiscardLeavesProjectFolderAlone(t *testing.T) {
 	}
 }
 
+// Mở lại task đã xong: task về chờ duyệt, không có gì tự chạy, thư mục dự án giữ nguyên; bình luận rồi chạy tiếp thì agent
+// nối đúng phiên cũ, và nhận kết quả lần nữa được như thường.
+func TestReopenBringsDoneTaskBackToReview(t *testing.T) {
+	f := setup(t)
+	task := f.task("Việc cần sửa thêm")
+	f.runToReview(task.ID)
+	refused(t, f.e.Reopen(f.ctx, task.ID), "Chỉ mở lại được task đã xong")
+	if err := f.e.Accept(f.ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.e.Reopen(f.ctx, task.ID); err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	f.e.Tick(f.ctx)
+	if f.status(task.ID) != store.StatusReview || f.fake.count() != 1 || f.kinds(task.ID)["task.reopened"] != 1 {
+		t.Fatalf("sau khi mở lại: status=%s, số lần chạy=%d, nhật ký=%v", f.status(task.ID), f.fake.count(), f.kinds(task.ID))
+	}
+	if got := testutil.Read(t, filepath.Join(f.repo, "out.txt")); got != "kết quả\n" {
+		t.Fatalf("mở lại không được đụng vào thư mục dự án: %q", got)
+	}
+	refused(t, f.e.Reopen(f.ctx, task.ID), "Chỉ mở lại được task đã xong")
+
+	if _, err := f.st.AddComment(f.ctx, task.ID, store.AuthorUser, "sửa thêm phần B", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.fake.fn = writes("out.txt", "bản hai\n", 50)
+	if err := f.e.Enqueue(f.ctx, task.ID, "comment"); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	for f.fake.count() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	f.waitFor(task.ID, store.StatusReview)
+	if again := f.fake.request(1); again.SessionID != "phiên-1" || again.Prompt != "sửa thêm phần B" {
+		t.Fatalf("lần chạy sau khi mở lại phải nối phiên cũ và chỉ gửi bình luận mới: %+v", again)
+	}
+	if err := f.e.Accept(f.ctx, task.ID); err != nil || f.status(task.ID) != store.StatusDone {
+		t.Fatalf("nhận kết quả lần hai: %v, status=%s", err, f.status(task.ID))
+	}
+}
+
+// Task đang chờ một task bị mở lại thì chờ lại cho tới khi task đó được nhận kết quả lần nữa.
+func TestReopenedTaskHoldsBackTasksWaitingOnIt(t *testing.T) {
+	f := setup(t)
+	a := f.task("A")
+	b := f.task("B", a.ID)
+	f.runToReview(a.ID)
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.Reopen(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.enqueue(b.ID)
+	f.e.Tick(f.ctx)
+	if f.status(b.ID) != store.StatusQueued || f.fake.count() != 1 {
+		t.Fatalf("B phải chờ A được nhận lại: status=%s, số lần chạy=%d", f.status(b.ID), f.fake.count())
+	}
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(b.ID, store.StatusReview)
+}
+
+// Chỉ task của agent đã xong mới mở lại được: task bạn tự làm thì tự chuyển trạng thái, task đã bỏ thì đóng hẳn.
+func TestReopenRefusesOwnAndDiscardedTasks(t *testing.T) {
+	f := setup(t)
+	mine := f.own("Gọi cho khách", store.AssigneeMe)
+	if err := f.e.Move(f.ctx, mine.ID, store.StatusDone); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, f.e.Reopen(f.ctx, mine.ID), "chỉ dành cho task giao cho agent")
+
+	fresh := f.task("Chưa chạy")
+	refused(t, f.e.Reopen(f.ctx, fresh.ID), "Chỉ mở lại được task đã xong")
+
+	dropped := f.task("Bỏ đi")
+	if err := f.e.Discard(f.ctx, dropped.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, f.e.Reopen(f.ctx, dropped.ID), "Task đã bỏ thì không mở lại được")
+	if f.status(dropped.ID) != store.StatusDiscarded || f.kinds(dropped.ID)["task.reopened"] != 0 {
+		t.Fatalf("task đã bỏ phải giữ nguyên: %s", f.status(dropped.ID))
+	}
+}
+
 // Agent sửa ngay trong thư mục dự án nên mỗi dự án chỉ chạy một task một lúc; dự án khác vẫn chạy song song.
 func TestOneTaskPerProjectAtATime(t *testing.T) {
 	f := setup(t)
@@ -528,6 +617,18 @@ func TestTaskWithOldWorktreeKeepsItsFlow(t *testing.T) {
 	after := mustTask(f, task.ID)
 	if after.Status != store.StatusDone || after.Worktree != "" || testutil.Exists(old.Worktree) {
 		t.Fatalf("sau Accept: %+v", after)
+	}
+
+	// Mở lại task cũ đã merge: nhánh và worktree riêng không còn, nên lần chạy sau làm ngay trong thư mục dự án, phiên mới.
+	if err := f.e.Reopen(f.ctx, task.ID); err != nil {
+		t.Fatalf("Reopen: %v", err)
+	}
+	f.runToReview(task.ID)
+	if again := f.fake.request(1); again.Workdir != f.project.RepoPath || again.SessionID != "" || !strings.HasSuffix(again.Prompt, promptFooter) {
+		t.Fatalf("task cũ mở lại phải chạy trong thư mục dự án với phiên mới: %+v", again)
+	}
+	if err := f.e.Accept(f.ctx, task.ID); err != nil {
+		t.Fatalf("Accept sau khi mở lại: %v", err)
 	}
 
 	dropped := f.task("Việc cũ bị bỏ")

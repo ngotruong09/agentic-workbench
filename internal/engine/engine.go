@@ -36,7 +36,7 @@ var (
 
 const (
 	errAgentOnly = Error("Thao tác này chỉ dành cho task giao cho agent hoặc cụm agent. Task bạn tự làm thì chuyển trạng thái hoặc xóa.")
-	errHumanOnly = Error("Task này giao cho agent hoặc cụm agent nên trạng thái đổi theo lần chạy. Hãy dùng Chạy, Hủy, Duyệt plan, Nhận kết quả hoặc Bỏ.")
+	errHumanOnly = Error("Task này giao cho agent hoặc cụm agent nên trạng thái đổi theo lần chạy. Hãy dùng Chạy, Hủy, Duyệt plan, Nhận kết quả, Mở lại hoặc Bỏ.")
 )
 
 const interruptedMsg = "Workbench bị tắt khi task đang chạy."
@@ -946,6 +946,31 @@ func (e *Engine) Accept(ctx context.Context, taskID int64) error {
 		return err
 	}
 	e.Wake() // task phụ thuộc có thể chạy được rồi
+	return nil
+}
+
+// Reopen mở lại một task của agent hoặc cụm agent đã xong: đưa task từ Xong về Chờ duyệt để bạn xem lại, viết bình luận
+// cho agent sửa thêm, rồi nhận kết quả lần nữa. Mở lại không tự chạy gì và không đụng tới thư mục dự án. Task đang chờ
+// task này mà chưa chạy sẽ chờ lại cho tới khi bạn nhận kết quả; task đã chạy rồi thì không bị ảnh hưởng.
+func (e *Engine) Reopen(ctx context.Context, taskID int64) error {
+	t, err := e.st.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if !store.Automated(t.Assignee) {
+		return errAgentOnly
+	}
+	switch t.Status {
+	case store.StatusDone:
+	case store.StatusDiscarded:
+		return Error("Task đã bỏ thì không mở lại được. Hãy tạo task mới.")
+	default:
+		return Error("Chỉ mở lại được task đã xong.")
+	}
+	if err := e.st.SetTaskStatus(ctx, taskID, store.StatusReview, ""); err != nil {
+		return err
+	}
+	e.log(ctx, "task.reopened", &taskID, "Mở lại task: đưa từ Xong về Chờ duyệt.")
 	return nil
 }
 

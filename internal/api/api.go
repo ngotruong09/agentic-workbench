@@ -132,6 +132,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/tasks/{id}/comments", s.addComment)
 	route("GET /api/tasks/{id}/diff", s.taskDiff)
 	route("POST /api/tasks/{id}/accept", s.acceptTask)
+	route("POST /api/tasks/{id}/reopen", s.reopenTask)
 	route("POST /api/tasks/{id}/approve-plan", s.approvePlan)
 	route("POST /api/tasks/{id}/open", s.openTask)
 	route("POST /api/tasks/{id}/discard", s.discardTask)

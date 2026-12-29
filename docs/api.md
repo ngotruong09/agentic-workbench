@@ -39,6 +39,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | DELETE | `/tasks/{id}` | Chỉ xóa được task chưa từng chạy |
 | POST | `/tasks/delete` | Xóa nhiều task một lần: `{"ids": [..]}`, tối đa 500. Trả `{"deleted": [id], "failed": [{"id", "title", "reason"}]}`; task không xóa được thì để nguyên |
 | POST | `/tasks/{id}/run`, `/cancel`, `/accept`, `/discard` | |
+| POST | `/tasks/{id}/reopen` | Mở lại task của agent đã xong: task về chờ duyệt, không có gì tự chạy. Lỗi nếu task chưa xong, đã bỏ, hoặc là task không giao cho agent |
 | POST | `/tasks/{id}/approve-plan` | Duyệt plan và cho agent làm; lỗi nếu không có plan nào đang chờ |
 | POST | `/tasks/{id}/comments` | `{"body", "run"}` |
 | GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án |

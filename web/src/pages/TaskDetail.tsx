@@ -458,6 +458,19 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
           {discard("Bỏ task")}
         </>
       );
+    case "done":
+      // Mở lại chỉ đưa task về chờ duyệt, agent chưa chạy gì: muốn agent sửa thêm thì viết bình luận rồi gửi và chạy tiếp.
+      return (
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy}
+          title="Đưa task về Chờ duyệt để xem lại hoặc nhờ agent sửa thêm. Agent chưa chạy gì cho tới khi bạn bảo."
+          onClick={() => act(() => api.reopenTask(id))}
+        >
+          Mở lại
+        </button>
+      );
     default:
       return null;
   }

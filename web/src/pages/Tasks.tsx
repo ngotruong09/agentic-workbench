@@ -40,6 +40,7 @@ type Drop =
   | { kind: "status"; status: ManualStatus }
   | { kind: "run" }
   | { kind: "cancel" }
+  | { kind: "reopen" }
   | { kind: "assign" }
   | { kind: "deny"; reason: string };
 
@@ -52,7 +53,11 @@ function dropAction(task: Task, column: ColumnKey): Drop {
   const deny = (reason: string): Drop => ({ kind: "deny", reason });
 
   if (automated(task)) {
-    if (task.status === "done" || task.status === "discarded") return deny("Task đã đóng.");
+    if (task.status === "discarded") return deny("Task đã bỏ thì không mở lại được.");
+    if (task.status === "done") {
+      // Task đã xong chỉ đi được một đường: về Chờ duyệt, để xem lại hoặc nhờ agent sửa thêm rồi nhận kết quả lần nữa.
+      return column === "review" ? { kind: "reopen" } : deny("Task đã xong. Kéo về “Chờ duyệt” nếu muốn mở lại.");
+    }
     if (task.status === "waiting") {
       return deny(task.waitingFor === "plan" ? "Mở task để duyệt plan hoặc góp ý cho agent." : "Mở task để trả lời câu hỏi của agent.");
     }
@@ -193,6 +198,11 @@ export default function TasksPage() {
         case "cancel":
           await api.cancelTask(task.id);
           break;
+        case "reopen":
+          await api.reopenTask(task.id);
+          await tasks.reload();
+          setNotice(`#${task.id}: Đã mở lại. Agent chưa chạy gì: mở task, viết bình luận rồi bấm “Gửi và chạy tiếp” nếu muốn agent sửa thêm.`);
+          return;
       }
       await tasks.reload();
     } catch (err) {

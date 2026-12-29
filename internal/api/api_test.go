@@ -241,6 +241,17 @@ func TestTaskFlowOverHTTP(t *testing.T) {
 		t.Fatalf("accept lần hai: HTTP %d %v", code, errBody)
 	}
 
+	// Mở lại task đã xong: task về chờ duyệt, không có lần chạy mới; nhận lại thì xong như cũ.
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/reopen", nil, &d); code != http.StatusOK || d.Task.Status != store.StatusReview || len(d.Runs) != 2 {
+		t.Fatalf("reopen: HTTP %d %+v, số lần chạy=%d", code, d.Task, len(d.Runs))
+	}
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/reopen", nil, &errBody); code != http.StatusConflict || errBody["error"] == "" {
+		t.Fatalf("reopen task chưa xong: HTTP %d %v", code, errBody)
+	}
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/accept", nil, &d); code != http.StatusOK || d.Task.Status != store.StatusDone {
+		t.Fatalf("accept sau khi mở lại: HTTP %d %+v", code, d.Task)
+	}
+
 	var usage struct {
 		Today  usageTotals   `json:"today"`
 		ByDay  []usageGroup  `json:"byDay"`
@@ -263,7 +274,7 @@ func TestTaskFlowOverHTTP(t *testing.T) {
 	for _, a := range activity.Activity {
 		kinds[a.Kind] = true
 	}
-	for _, want := range []string{"project.created", "task.created", "task.queued", "run.started", "run.succeeded", "task.accepted"} {
+	for _, want := range []string{"project.created", "task.created", "task.queued", "run.started", "run.succeeded", "task.accepted", "task.reopened"} {
 		if !kinds[want] {
 			t.Errorf("nhật ký thiếu loại %s", want)
 		}
