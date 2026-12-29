@@ -576,7 +576,13 @@ function DiffSection({ taskId, version }: { taskId: number; version: string }) {
     <section aria-labelledby="diff-heading">
       <h3 id="diff-heading">Thay đổi</h3>
       <ErrorText>{error}</ErrorText>
-      {diff && (diff.direct || diff.hasWorktree) && (
+      {diff && diff.noGit && (
+        <p className="muted">
+          Thư mục dự án này không dùng git nên workbench không liệt kê được thay đổi của agent. Hãy đọc tóm tắt của agent ở phần Trao đổi và mở
+          thư mục dự án để kiểm tra.
+        </p>
+      )}
+      {diff && !diff.noGit && (diff.direct || diff.hasWorktree) && (
         <>
           {diff.direct ? (
             <p className="muted small">

@@ -44,7 +44,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | **Cụm agent** | Bật | `create_crew`, `update_crew` | Tạo cụm (agent, bước việc, cụm được gọi sang); sửa cụm có sẵn |
 | **Skill** | Bật | `create_skill`, `update_skill` | Thêm skill vào thư viện; sửa mô tả hoặc nội dung skill |
 | **Lịch định kỳ** | Bật | `create_schedule` | Tạo lịch: tới giờ, lịch tự tạo task và cho agent hoặc cụm agent chạy |
-| **Project** | Bật | `create_project` | Thêm project trỏ tới một thư mục git đã có trên máy |
+| **Project** | Bật | `create_project` | Thêm project trỏ tới một thư mục đã có trên máy (không cần dùng git) |
 | **Provider** | Tắt | `create_provider` | Thêm provider chuẩn OpenAI, không kèm API key |
 | **MCP server cho agent** | Tắt | `list_mcp_servers`, `create_mcp_server` | Xem và khai báo MCP server cho agent Claude Code, không kèm biến môi trường hay header |
 | **Quyền của agent** | Tắt | `update_permissions` | Bật tắt: Claude Code dùng mọi tool, điều khiển Chrome, provider chuẩn OpenAI chạy lệnh shell, tool cấp thêm, tool cấm |

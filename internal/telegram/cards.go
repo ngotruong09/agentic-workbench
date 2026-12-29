@@ -103,18 +103,23 @@ func (s *session) card(ctx context.Context, t store.Task, note string) (string, 
 	case t.Status == store.StatusReview:
 		row := []button{{Text: "✏️ Yêu cầu sửa", Data: taskData("cm", t.ID)}}
 		if t.Worktree != "" || t.BaseSHA != "" {
+			noGit := false
 			if d, err := b.eng.Diff(ctx, t.ID); err == nil && (d.HasWorktree || d.Direct) {
+				noGit = d.NoGit
 				change := statLine(d.Stat)
 				if change == "" {
 					change = "không có file nào đổi"
 				}
-				if d.Direct {
+				switch {
+				case d.NoGit:
+					sb.WriteString("\n\nThư mục dự án không dùng git nên workbench không liệt kê được thay đổi: hãy xem tóm tắt của agent và mở thư mục để kiểm tra.")
+				case d.Direct:
 					sb.WriteString("\n\nThay đổi trong thư mục dự án: " + change + ". Workbench không commit.")
-				} else {
+				default:
 					sb.WriteString("\n\nThay đổi: " + change + ". Nhận kết quả sẽ merge vào nhánh " + d.TargetBranch + ".")
 				}
 			}
-			if details {
+			if details && !noGit {
 				row = append(row, button{Text: "📄 Xem diff", Data: taskData("diff", t.ID)})
 			}
 		}

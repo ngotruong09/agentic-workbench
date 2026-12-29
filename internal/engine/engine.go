@@ -358,6 +358,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	opts := promptOpts{
 		planning: crew == nil && t.PlanFirst && !t.PlanApproved,
 		worktree: t.Worktree != "",
+		noGit:    t.Worktree == "" && !gitx.IsRepo(ctx, project.RepoPath),
 		approved: cause == "plan",
 		skills:   e.skillNote(t, provider.Kind == store.KindClaudeCLI),
 	}
@@ -712,7 +713,11 @@ func (e *Engine) workdir(ctx context.Context, t store.Task, project store.Projec
 		return "", false, fmt.Errorf("Thư mục dự án %s không còn trên máy.", project.RepoPath)
 	}
 	if t.BaseSHA == "" {
-		if err := e.st.SetTaskWorktree(ctx, t.ID, "", "", gitx.Head(ctx, project.RepoPath)); err != nil {
+		base := noGitBase
+		if gitx.IsRepo(ctx, project.RepoPath) {
+			base = gitx.Head(ctx, project.RepoPath)
+		}
+		if err := e.st.SetTaskWorktree(ctx, t.ID, "", "", base); err != nil {
 			return "", false, err
 		}
 	}
@@ -874,12 +879,18 @@ func (e *Engine) Delete(ctx context.Context, taskID int64) error {
 	return nil
 }
 
+// noGitBase là mốc ghi cho task chạy lần đầu trong thư mục dự án không dùng git: task đã bắt đầu, nhưng không có commit
+// nào để so thay đổi.
+const noGitBase = "no-git"
+
 // Diff là thay đổi của task. Task chạy ngay trong thư mục dự án (Direct): mọi thay đổi trong thư mục đó kể từ lần chạy
 // đầu của task, gồm cả phần chưa commit và phần người khác sửa trong lúc đó. Task cũ còn worktree riêng (HasWorktree):
-// phần đã commit trên nhánh của task so với lúc tách nhánh.
+// phần đã commit trên nhánh của task so với lúc tách nhánh. Thư mục dự án không dùng git (NoGit) thì workbench không
+// liệt kê được thay đổi.
 type Diff struct {
 	gitx.Diff
 	Direct       bool   `json:"direct"`
+	NoGit        bool   `json:"noGit"`
 	HasWorktree  bool   `json:"hasWorktree"`
 	Branch       string `json:"branch"`
 	TargetBranch string `json:"targetBranch"` // nhánh đang checkout ở thư mục dự án
@@ -898,6 +909,10 @@ func (e *Engine) Diff(ctx context.Context, taskID int64) (Diff, error) {
 		return Diff{}, err
 	}
 	if t.Worktree == "" {
+		// Không có mốc git (task bắt đầu khi thư mục chưa dùng git) hoặc thư mục giờ không còn là repo git.
+		if t.BaseSHA == noGitBase || !gitx.IsRepo(ctx, project.RepoPath) {
+			return Diff{Direct: true, NoGit: true}, nil
+		}
 		d, err := gitx.DiffWorking(ctx, project.RepoPath, t.BaseSHA, 400_000)
 		if err != nil {
 			return Diff{}, Error("Không đọc được thay đổi trong thư mục dự án: " + err.Error())

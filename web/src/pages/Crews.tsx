@@ -3,8 +3,8 @@ import { api, type Crew, type CrewAgent, type CrewInput, type CrewRuntime, type 
 import { ConfirmButton, ErrorText, Icon, useAction, usePoll } from "../ui";
 
 const TOOL_LABELS: { key: CrewTool; label: string; hint: string }[] = [
-  { key: "read", label: "Đọc file", hint: "liệt kê, đọc và tìm trong repo" },
-  { key: "write", label: "Sửa file", hint: "tạo và sửa file trong repo" },
+  { key: "read", label: "Đọc file", hint: "liệt kê, đọc và tìm trong thư mục dự án" },
+  { key: "write", label: "Sửa file", hint: "tạo và sửa file trong thư mục dự án" },
   { key: "commands", label: "Chạy lệnh", hint: "lệnh shell; chỉ có hiệu lực khi quyền tương ứng của provider được bật trong Cài đặt" },
 ];
 
@@ -352,7 +352,7 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
                 <textarea value={a.backstory} onChange={(e) => setAgent(i, { backstory: e.target.value })} rows={2} placeholder="Kinh nghiệm, cách làm việc, điều cần tránh" />
               </label>
               <fieldset className="crew-tools">
-                <legend>Quyền trong repo</legend>
+                <legend>Quyền trong thư mục dự án</legend>
                 {TOOL_LABELS.map((t) => (
                   <label key={t.key} className="check" title={t.hint}>
                     <input

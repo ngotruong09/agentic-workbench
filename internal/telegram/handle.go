@@ -469,6 +469,10 @@ func (s *session) sendDiff(ctx context.Context, t store.Task) result {
 		s.say(ctx, head(t)+"\nTask chưa có thay đổi nào để xem: agent chưa chạy lần nào.")
 		return result{toast: "Chưa có thay đổi"}
 	}
+	if d.NoGit {
+		s.say(ctx, head(t)+"\nThư mục dự án của task không dùng git nên workbench không liệt kê được thay đổi. Hãy xem tóm tắt của agent và mở thư mục để kiểm tra.")
+		return result{toast: "Không có diff"}
+	}
 	stat := strings.TrimSpace(d.Stat)
 	if stat == "" {
 		s.say(ctx, head(t)+"\nChưa có file nào thay đổi kể từ khi task bắt đầu.")

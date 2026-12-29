@@ -11,9 +11,9 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET | `/health` | Workbench tự giới thiệu: `app`, `pid`, `exe`, `db`, `build`, `startedAt`, số task và lượt chat đang chạy dở (`runningTasks`, `runningChats`), `canStop`. Một bản workbench vừa được mở đọc nó để biết ai đang giữ cổng |
 | POST | `/shutdown` | Tắt workbench đàng hoàng: dừng agent, ghi xong trạng thái rồi thoát. `{"reason"}` tùy chọn, được ghi vào nhật ký. Dùng cho `-restart` và `-stop` |
 | GET | `/status` | Số task đang chạy, đang chờ, chờ duyệt; token hôm nay; lý do hàng chờ tạm dừng |
-| GET, POST | `/projects` | POST `{"repoPath", "name"}` |
+| GET, POST | `/projects` | POST `{"repoPath", "name"}`. `repoPath` là đường dẫn đầy đủ tới một thư mục trên máy, không cần dùng git; thư mục nằm trong một repo git thì lấy gốc của repo đó |
 | DELETE | `/projects/{id}` | 409 nếu còn task hoặc lịch dùng |
-| POST | `/projects/{id}/open` | Mở thư mục repo trên máy |
+| POST | `/projects/{id}/open` | Mở thư mục của project trên máy |
 | GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "priceIn", "priceOut", "contextLimit"}`. `contextLimit` là giới hạn ngữ cảnh tính bằng token: 0 là mặc định 100.000, nhỏ nhất 8.000 |
 | PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
@@ -43,7 +43,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | POST | `/tasks/{id}/undo-reopen` | Hoàn tác việc mở lại: task về xong với giờ xong cũ. Chỉ được khi task còn `"reopened": true` |
 | POST | `/tasks/{id}/approve-plan` | Duyệt plan và cho agent làm; lỗi nếu không có plan nào đang chờ |
 | POST | `/tasks/{id}/comments` | `{"body", "run"}` |
-| GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án |
+| GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án; `noGit` là `true` khi thư mục đó không dùng git, lúc này `stat` và `patch` để trống |
 | POST | `/tasks/{id}/open` | `{"worktree"}`: `false` mở thư mục dự án của task; `true` mở worktree riêng, chỉ task tạo từ bản cũ mới có |
 | GET | `/runs/{id}/events?after=` | Log của lần chạy |
 | GET | `/runs/{id}/stream` | Log trực tiếp qua SSE, kết thúc bằng sự kiện `done` |

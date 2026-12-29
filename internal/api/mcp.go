@@ -46,7 +46,7 @@ const MCPName = engine.WorkbenchMCP
 // Các phiên bản giao thức MCP mà server trả lời được, mới nhất đứng đầu.
 var mcpVersions = []string{"2025-06-18", "2025-03-26", "2024-11-05"}
 
-const mcpInstructions = `Workbench là công cụ giao việc cho AI agent trên máy của người dùng. Một task có tiêu đề, nội dung giao việc, người nhận (người dùng, một agent, hoặc một cụm agent), project (thư mục git mà agent làm việc) và trạng thái.
+const mcpInstructions = `Workbench là công cụ giao việc cho AI agent trên máy của người dùng. Một task có tiêu đề, nội dung giao việc, người nhận (người dùng, một agent, hoặc một cụm agent), project (thư mục trên máy mà agent làm việc) và trạng thái.
 - Muốn biết workbench đang có gì thì gọi overview trước; tên project, người nhận và skill lấy từ list_projects, list_assignees, list_skills.
 - Người dùng nhắc tới một mẫu task (task soạn sẵn cho việc hay lặp lại) thì xem bằng list_templates và tạo task từ mẫu bằng create_task_from_template, đừng tự điền lại bằng create_task. Chuỗi tuần tự (nhiều mẫu nối nhau, cũng nằm trong list_templates) thì tạo cả dãy task bằng create_tasks_from_chain: các task tự chờ nhau theo thứ tự. Soạn mẫu mới bằng create_template, sửa mẫu bằng update_template, và chỉ khi người dùng bảo.
 - Backlog là nơi người dùng ghi ý tưởng, user story chưa thành task; đọc bằng list_backlog. Một mục có thể tách thành nhiều task và nhiều mục có thể gộp thành một task: khi tạo task từ backlog, ghi số các mục đó vào trường backlog của create_task. Bạn không sửa, không xóa và không đánh dấu xong mục backlog: đó là việc của người dùng.
@@ -173,7 +173,7 @@ var mcpGroups = []mcpGroup{
 	{store.MCPGroupCrew, "Cụm agent", "Tạo và sửa cụm agent.", false},
 	{store.MCPGroupSkill, "Skill", "Tạo và sửa skill trong thư viện.", false},
 	{store.MCPGroupSchedule, "Lịch định kỳ", "Tạo lịch: tới giờ, lịch tự tạo task và cho agent chạy.", false},
-	{store.MCPGroupProject, "Project", "Thêm project trỏ tới một thư mục git trên máy.", false},
+	{store.MCPGroupProject, "Project", "Thêm project trỏ tới một thư mục trên máy.", false},
 	{store.MCPGroupProvider, "Provider", "Thêm provider chuẩn OpenAI, không kèm API key (bạn tự điền key ở mục Provider). Task giao cho provider đó sẽ gửi nội dung tới địa chỉ của nó.", true},
 	{store.MCPGroupMCP, "MCP server cho agent", "Xem và khai báo MCP server, không kèm token. Server loại stdio là một lệnh sẽ chạy trên máy này khi một task chọn nó.", true},
 	{store.MCPGroupPermission, "Quyền của agent", "Bật tắt: Claude Code dùng mọi tool, điều khiển Chrome, provider chuẩn OpenAI chạy lệnh shell, tool cấp thêm, tool cấm. Bật nhóm này là agent tự mở được quyền cho các task.", true},
@@ -272,7 +272,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		name: "list_projects", group: store.MCPGroupView, title: "Danh sách project",
-		desc: "Các project của workbench: tên và thư mục git trên máy. Đây là nơi trả lời câu hỏi “workbench có project X không”.",
+		desc: "Các project của workbench: tên và thư mục trên máy. Đây là nơi trả lời câu hỏi “workbench có project X không”.",
 		run: func(s *server, ctx context.Context, _ mcpArgs) (any, int64, error) {
 			projects, err := s.store.ListProjects(ctx)
 			if err != nil {

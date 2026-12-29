@@ -315,9 +315,9 @@ func mcpMoreTools() []mcpTool {
 		// ---------- Project ----------
 		{
 			name: "create_project", group: store.MCPGroupProject, title: "Thêm project",
-			desc: "Thêm một project trỏ tới một thư mục git đã có trên máy chạy workbench. Agent nhận task của project sẽ đọc và sửa file trong thư mục đó.",
+			desc: "Thêm một project trỏ tới một thư mục đã có trên máy chạy workbench. Agent nhận task của project sẽ đọc và sửa file trong thư mục đó. Thư mục không cần dùng git; thư mục có git thì người dùng xem được thay đổi của agent ngay trong workbench.",
 			props: map[string]any{
-				"repoPath": pStr("Đường dẫn đầy đủ tới thư mục git trên máy, ví dụ D:\\GITHUB\\ten-du-an. Thư mục phải là một git repo."),
+				"repoPath": pStr("Đường dẫn đầy đủ tới thư mục trên máy, ví dụ D:\\GITHUB\\ten-du-an. Thư mục nằm trong một git repo thì project trỏ tới gốc của repo đó."),
 				"name":     pStr("Tên project. Bỏ trống thì lấy tên thư mục."),
 			},
 			required: []string{"repoPath"},

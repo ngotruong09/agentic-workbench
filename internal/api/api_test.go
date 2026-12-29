@@ -285,6 +285,41 @@ func TestTaskFlowOverHTTP(t *testing.T) {
 	}
 }
 
+// Project không bắt buộc là repo git: thư mục thường thêm được, agent chạy trong đó, chỉ có phần Thay đổi là không
+// liệt kê được gì.
+func TestProjectFolderWithoutGit(t *testing.T) {
+	e := newEnv(t)
+	_, providerID, _ := e.seed()
+	dir := filepath.Join(t.TempDir(), "tai-lieu")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var project store.Project
+	if code := e.call("POST", "/api/projects", map[string]any{"repoPath": dir + string(filepath.Separator)}, &project); code != http.StatusCreated {
+		t.Fatalf("thêm thư mục không dùng git: HTTP %d", code)
+	}
+	if project.Name != "tai-lieu" || project.RepoPath != dir {
+		t.Fatalf("project: %+v, muốn thư mục %s", project, dir)
+	}
+
+	var task store.Task
+	body := map[string]any{"title": "Viết ghi chú", "prompt": "đề bài", "assignee": store.AssigneeAgent, "projectId": project.ID, "providerId": providerID, "model": "haiku", "run": true}
+	if code := e.call("POST", "/api/tasks", body, &task); code != http.StatusCreated {
+		t.Fatalf("tạo task: HTTP %d", code)
+	}
+	d := e.waitStatus(task.ID, store.StatusReview)
+	if d.Task.BaseSHA == "" || !testutil.Exists(filepath.Join(dir, "out.txt")) {
+		t.Fatalf("agent phải chạy trong thư mục của project: %+v", d.Task)
+	}
+	var diff engine.Diff
+	if code := e.call("GET", "/api/tasks/"+itoa(task.ID)+"/diff", nil, &diff); code != http.StatusOK || !diff.NoGit || !diff.Direct || diff.Patch != "" {
+		t.Fatalf("diff của thư mục không dùng git: HTTP %d %+v", code, diff)
+	}
+	if code := e.call("POST", "/api/tasks/"+itoa(task.ID)+"/accept", nil, &d); code != http.StatusOK || d.Task.Status != store.StatusDone {
+		t.Fatalf("accept: HTTP %d %+v", code, d.Task)
+	}
+}
+
 // Danh mục: tạo task chưa gán, tự làm, rồi giao cho agent; sửa và xóa theo đúng quy tắc.
 func TestCatalogOverHTTP(t *testing.T) {
 	e := newEnv(t)
@@ -381,7 +416,9 @@ func TestValidation(t *testing.T) {
 		"task project lạ":              {"POST", "/api/tasks", with("projectId", 999)},
 		"task provider lạ":             {"POST", "/api/tasks", with("providerId", 999)},
 		"task phụ thuộc lạ":            {"POST", "/api/tasks", with("dependsOn", []int64{999})},
-		"project không phải repo":      {"POST", "/api/projects", map[string]any{"repoPath": t.TempDir()}},
+		"project thư mục không có":     {"POST", "/api/projects", map[string]any{"repoPath": filepath.Join(t.TempDir(), "khong-co")}},
+		"project đường dẫn tương đối":  {"POST", "/api/projects", map[string]any{"repoPath": "."}},
+		"project là cả ổ đĩa":          {"POST", "/api/projects", map[string]any{"repoPath": filepath.VolumeName(t.TempDir()) + string(filepath.Separator)}},
 		"project thiếu đường dẫn":      {"POST", "/api/projects", map[string]any{"name": "x"}},
 		"provider thiếu model":         {"POST", "/api/providers", map[string]any{"name": "x", "baseUrl": "https://a/v1"}},
 		"provider url sai":             {"POST", "/api/providers", map[string]any{"name": "x", "baseUrl": "ftp://a", "models": []string{"m"}}},

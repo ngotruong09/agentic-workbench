@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -103,18 +104,31 @@ func (s *server) createProject(r *http.Request) (any, error) {
 	return created{p}, nil
 }
 
-// addProject thêm một project trỏ tới thư mục git repoPath; name rỗng thì lấy tên thư mục gốc của repo. unique: từ
-// chối nếu đã có project cùng tên hoặc cùng thư mục (agent gọi project bằng tên nên tên phải riêng).
+// addProject thêm một project trỏ tới thư mục repoPath trên máy; name rỗng thì lấy tên thư mục. Thư mục không cần dùng
+// git: agent làm việc ngay trong đó và workbench không commit hay merge gì. Thư mục nằm trong một repo git thì project
+// trỏ tới gốc của repo đó. unique: từ chối nếu đã có project cùng tên hoặc cùng thư mục (agent gọi project bằng tên nên
+// tên phải riêng).
 func (s *server) addProject(ctx context.Context, name, repoPath string, unique bool) (store.Project, error) {
 	repoPath = strings.Trim(strings.TrimSpace(repoPath), `"`)
 	if repoPath == "" {
-		return store.Project{}, badRequest("Thiếu đường dẫn repo.")
+		return store.Project{}, badRequest("Thiếu đường dẫn thư mục.")
+	}
+	// Đường dẫn tương đối sẽ được tính từ nơi workbench đang chạy, không phải nơi người dùng nghĩ tới.
+	if !filepath.IsAbs(repoPath) {
+		return store.Project{}, badRequest(`Hãy nhập đường dẫn đầy đủ tới thư mục, ví dụ D:\du-an\ten-du-an.`)
+	}
+	if info, err := os.Stat(repoPath); err != nil || !info.IsDir() {
+		return store.Project{}, badRequest("Đường dẫn không dùng được: thư mục không tồn tại.")
 	}
 	root, err := gitx.RepoRoot(ctx, repoPath)
 	if err != nil {
-		return store.Project{}, badRequest("Đường dẫn không dùng được: " + err.Error())
+		// Thư mục không dùng git (hoặc máy không cài git): project là chính thư mục đó.
+		root = repoPath
 	}
-	root = filepath.FromSlash(root)
+	root = filepath.Clean(filepath.FromSlash(root))
+	if filepath.Dir(root) == root {
+		return store.Project{}, badRequest("Hãy chọn một thư mục cụ thể, không chọn cả ổ đĩa: agent sẽ đọc và sửa file trong thư mục của project.")
+	}
 	if name = strings.TrimSpace(name); name == "" {
 		name = filepath.Base(root)
 	}

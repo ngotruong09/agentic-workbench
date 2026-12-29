@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -462,6 +463,56 @@ func TestDiscardLeavesProjectFolderAlone(t *testing.T) {
 	}
 	if err := f.e.Enqueue(f.ctx, task.ID, "manual"); err == nil {
 		t.Fatal("task đã bỏ không được chạy lại")
+	}
+}
+
+// Thư mục dự án không dùng git: task vẫn chạy, duyệt, nhận như thường; agent được dặn riêng vì không có cách quay lui;
+// phần thay đổi không liệt kê được gì thay vì báo lỗi. Thư mục về sau có git thì chỉ task mới mới có mốc để so.
+func TestProjectFolderWithoutGit(t *testing.T) {
+	f := setup(t)
+	dir := filepath.Join(t.TempDir(), "tai-lieu")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := f.st.CreateProject(f.ctx, "tài liệu", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.project = plain
+	task := f.task("Viết ghi chú")
+	done := f.runToReview(task.ID)
+
+	req := f.fake.request(0)
+	if req.Workdir != dir || done.BaseSHA != noGitBase || !strings.HasSuffix(req.Prompt, noGitFooter) || strings.Contains(req.Prompt, "nhánh") {
+		t.Fatalf("request: %+v, task: %+v", req, done)
+	}
+	if got := testutil.Read(t, filepath.Join(dir, "out.txt")); got != "kết quả\n" || testutil.Exists(filepath.Join(dir, ".git")) {
+		t.Fatalf("agent ghi vào thư mục dự án, workbench không tự tạo repo git: %q", got)
+	}
+	diff, err := f.e.Diff(f.ctx, task.ID)
+	if err != nil || !diff.NoGit || !diff.Direct || diff.Patch != "" || diff.Stat != "" {
+		t.Fatalf("diff: %+v %v", diff, err)
+	}
+	// Task đã chạy thì theo đúng quy tắc của task đã chạy: không sửa được đề bài, không xóa được.
+	changed := done.Fields()
+	changed.Prompt = "đề bài khác"
+	refused(t, f.e.Edit(f.ctx, task.ID, changed), "Agent đã bắt đầu làm task này")
+	refused(t, f.e.Delete(f.ctx, task.ID), "đã có lần chạy")
+	if err := f.e.Accept(f.ctx, task.ID); err != nil || f.status(task.ID) != store.StatusDone {
+		t.Fatalf("Accept: %v, status=%s", err, f.status(task.ID))
+	}
+
+	// Sau này thư mục dùng git: task cũ không có mốc nên vẫn không liệt kê được; task mới thì xem được thay đổi.
+	testutil.Git(t, dir, "init", "-q", "-b", "main")
+	if old, err := f.e.Diff(f.ctx, task.ID); err != nil || !old.NoGit {
+		t.Fatalf("task bắt đầu trước khi có git: %+v %v", old, err)
+	}
+	next := f.task("Việc sau khi có git")
+	f.fake.fn = writes("moi.txt", "mới\n", 10)
+	after := f.runToReview(next.ID)
+	fresh, err := f.e.Diff(f.ctx, next.ID)
+	if err != nil || fresh.NoGit || after.BaseSHA == noGitBase || !strings.Contains(fresh.Patch, "+mới") || !strings.HasSuffix(f.fake.request(1).Prompt, promptFooter) {
+		t.Fatalf("task tạo sau khi có git: base=%s diff=%+v %v", after.BaseSHA, fresh, err)
 	}
 }
 

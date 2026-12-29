@@ -39,8 +39,12 @@ function ProjectsSection() {
     <section className="card" aria-labelledby="projects-heading">
       <h3 id="projects-heading">Project</h3>
       <p className="muted small">
-        Mỗi project là một repo git trên máy này. Agent làm việc ngay trong thư mục đó, trên nhánh đang checkout, và không tự commit: bạn xem
-        thay đổi rồi tự commit. Mỗi project chỉ chạy một task một lúc; task khác của cùng project chờ trong hàng.
+        Mỗi project là một thư mục trên máy này. Agent làm việc ngay trong thư mục đó và workbench không commit gì. Mỗi project chỉ chạy một
+        task một lúc; task khác của cùng project chờ trong hàng.
+      </p>
+      <p className="muted small">
+        Thư mục không cần dùng git. Có git thì trang của task liệt kê được những gì agent đã sửa, và bạn quay lui được bằng git khi agent sửa
+        hỏng. Không có git thì bạn tự mở thư mục để kiểm tra, và nên giữ một bản sao của những file quan trọng.
       </p>
       <ErrorText>{projects.error}</ErrorText>
       <ul className="list">
@@ -68,8 +72,8 @@ function ProjectsSection() {
       {projects.data?.length === 0 && <p className="muted">Chưa có project nào.</p>}
       <form className="form-row" onSubmit={submit}>
         <label>
-          Đường dẫn repo
-          <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="D:\GITHUB\ten-repo" required spellCheck={false} />
+          Đường dẫn thư mục
+          <input value={repoPath} onChange={(e) => setRepoPath(e.target.value)} placeholder="D:\du-an\ten-du-an" required spellCheck={false} />
         </label>
         <label>
           Tên hiển thị (để trống sẽ lấy tên thư mục)

@@ -237,6 +237,8 @@ export interface BacklogItem {
 export interface Diff {
   /** Agent làm ngay trong thư mục dự án: diff là mọi thay đổi trong thư mục đó kể từ lần chạy đầu của task. */
   direct: boolean;
+  /** Thư mục dự án không dùng git: workbench không liệt kê được thay đổi, stat và patch để trống. */
+  noGit: boolean;
   /** Task cũ còn worktree và nhánh riêng: diff là phần đã commit trên nhánh đó. */
   hasWorktree: boolean;
   stat: string;

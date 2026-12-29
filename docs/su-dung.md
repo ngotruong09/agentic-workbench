@@ -6,7 +6,7 @@
 
 ## Bắt đầu dùng
 
-1. Vào **Cài đặt**, thêm một **project**: đường dẫn tới một repo git trên máy. Agent sẽ làm việc ngay trong thư mục này.
+1. Vào **Cài đặt**, thêm một **project**: đường dẫn tới một thư mục trên máy, có dùng git hay không đều được. Agent sẽ làm việc ngay trong thư mục này.
 2. Provider **Claude Code** có sẵn, với các model `sonnet`, `haiku`, `opus`, `fable`. Danh sách này sửa được: bấm **Sửa** ở provider Claude Code rồi thêm, bớt hoặc đổi thứ tự trong ô **Model** (model đầu tiên là mặc định). Muốn dùng endpoint chuẩn OpenAI thì thêm **provider** (base URL, API key, tên model, đơn giá) rồi bấm **Thử kết nối**.
 3. Ở trang **Task**, bấm **Task mới**, viết việc cần làm và chọn **người nhận**:
    - **Chưa gán** hoặc **Tôi**: task chỉ nằm trong danh mục, bạn tự chuyển trạng thái.
@@ -196,7 +196,7 @@ Mỗi task trong một bảng chỉ tạo được một lần. Một bảng t�
 
 ## Agent làm việc ở đâu
 
-Mọi task, kể cả task của cụm, chạy thẳng trong thư mục repo của project, trên nhánh đang checkout. Workbench không tạo worktree hay nhánh riêng và **không commit**: thay đổi của agent nằm đó ở dạng chưa commit, lẫn với phần bạn đang sửa dở, để bạn tự xem và commit.
+Mọi task, kể cả task của cụm, chạy thẳng trong thư mục của project. Thư mục có dùng git thì agent làm trên nhánh đang checkout; workbench không tạo worktree hay nhánh riêng và **không commit**: thay đổi của agent nằm đó ở dạng chưa commit, lẫn với phần bạn đang sửa dở, để bạn tự xem và commit.
 
 Hệ quả cần biết:
 
@@ -205,6 +205,13 @@ Hệ quả cần biết:
 - **Phần “Thay đổi” của task** là mọi thay đổi trong thư mục dự án kể từ lần chạy đầu của task: phần đã commit sau mốc đó, phần chưa commit và file mới. Nó gồm cả phần bạn hoặc task khác sửa trong thời gian đó.
 - **Nhận kết quả** chỉ đánh dấu task `Xong`, để task phụ thuộc chạy được. Không merge, không commit.
 - **Bỏ task** chỉ đóng task lại. Workbench không hoàn tác phần agent đã sửa, vì nó nằm lẫn với việc của bạn; muốn bỏ phần đó thì bạn tự làm bằng git.
+
+**Thư mục không dùng git.** Project không bắt buộc là repo git: thư mục tài liệu, thư mục ghi chú hay bất cứ thư mục nào trên máy đều thêm được (trừ cả một ổ đĩa). Thư mục nằm trong một repo git thì project trỏ tới gốc của repo đó. Với thư mục không dùng git:
+
+- Agent chạy, hàng chờ, nhận kết quả, bỏ task, mở lại đều như thường.
+- **Phần “Thay đổi” không liệt kê được gì**, trên trang của task lẫn lệnh `/diff` của Telegram: workbench dùng git để so thư mục với lúc task bắt đầu. Bạn đọc tóm tắt của agent (agent được dặn kể rõ file đã tạo, sửa, xóa) rồi mở thư mục để kiểm tra.
+- **Không có cách quay lui** khi agent sửa hỏng. Nên giữ bản sao của file quan trọng, hoặc bật “Duyệt plan trước”.
+- Sau này bạn chạy `git init` trong thư mục thì task tạo từ đó trở đi xem được thay đổi; task đã chạy từ trước thì vẫn không, vì không có mốc để so.
 
 Task tạo từ bản workbench cũ, đã có worktree riêng trong `data\worktrees\`, vẫn theo cách cũ: làm tiếp trong worktree đó, tự commit sau mỗi lần chạy, merge khi nhận kết quả, xóa worktree và nhánh khi bỏ.
 

@@ -158,7 +158,10 @@ const (
 	promptFooter = "\n\n(Bạn đang làm việc ngay trong thư mục dự án của người giao việc, trên nhánh đang checkout. Đừng commit hay push, trừ khi đề bài yêu cầu rõ: người giao việc tự xem thay đổi rồi commit. Thư mục có thể đang có thay đổi dang dở của người khác: đừng hoàn tác hay sửa những phần không thuộc việc của bạn. Khi xong, hãy tóm tắt ngắn gọn việc đã làm bằng ngôn ngữ của đề bài. " + askNote + ")"
 	// worktreeFooter dùng cho task cũ còn worktree riêng: workbench tự commit sau mỗi lần chạy.
 	worktreeFooter = "\n\n(Bạn đang làm việc trong một git worktree riêng của task này. Không cần commit hay push: workbench tự commit sau mỗi lần chạy, rồi người giao việc duyệt diff trước khi merge. Khi xong, hãy tóm tắt ngắn gọn việc đã làm bằng ngôn ngữ của đề bài. " + askNote + ")"
-	askNote        = "Nếu thiếu thông tin mà bạn không thể tự quyết định hợp lý thì đừng đoán: dừng lại và kết thúc câu trả lời bằng một dòng bắt đầu bằng \"CẦN HỎI:\" kèm câu hỏi cho người giao việc."
+	// noGitFooter dùng khi thư mục dự án không dùng git: không có diff để duyệt và không có cách quay lui, nên agent phải
+	// dè dặt hơn và kể rõ đã đụng tới file nào.
+	noGitFooter = "\n\n(Bạn đang làm việc ngay trong thư mục dự án của người giao việc. Thư mục này không dùng git nên không có cách quay lui: chỉ tạo và sửa những gì đề bài cần, đừng xóa hay ghi đè file không thuộc việc của bạn, và đừng tự tạo repo git. Khi xong, hãy tóm tắt ngắn gọn việc đã làm bằng ngôn ngữ của đề bài, kể rõ những file đã tạo, sửa hoặc xóa. " + askNote + ")"
+	askNote     = "Nếu thiếu thông tin mà bạn không thể tự quyết định hợp lý thì đừng đoán: dừng lại và kết thúc câu trả lời bằng một dòng bắt đầu bằng \"CẦN HỎI:\" kèm câu hỏi cho người giao việc."
 	// planFooter dùng cho bước lập plan của task có "duyệt plan trước".
 	planFooter     = "\n\n(Đây là bước lập kế hoạch. Bạn đang ở trong thư mục dự án của người giao việc và chỉ có tool đọc, tìm kiếm. Hãy tìm hiểu rồi trình bày kế hoạch thực hiện cụ thể bằng ngôn ngữ của đề bài: các bước, những file sẽ sửa và cách kiểm tra kết quả. Chưa sửa gì cả: người giao việc duyệt kế hoạch xong bạn mới bắt tay vào làm. Điều gì cần người giao việc quyết định thì nêu rõ trong kế hoạch.)"
 	planResumeNote = "\n\n(Vẫn là bước lập kế hoạch: hãy trình bày lại toàn bộ kế hoạch đã cập nhật, chưa sửa file nào.)"
@@ -172,13 +175,17 @@ type promptOpts struct {
 	approvedPlan string // nội dung plan vừa duyệt, dùng khi không nối lại được phiên đã lập plan
 	skills       string // đoạn giới thiệu skill của task; rỗng = không có
 	worktree     bool   // task cũ còn worktree riêng, workbench tự commit cho nó
+	noGit        bool   // thư mục dự án không dùng git
 }
 
 // composePrompt dựng nội dung gửi agent khi bắt đầu phiên mới: đề bài kèm mọi ghi chú của người giao việc.
 func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o promptOpts) prompts {
 	footer := promptFooter
-	if o.worktree {
+	switch {
+	case o.worktree:
 		footer = worktreeFooter
+	case o.noGit:
+		footer = noGitFooter
 	}
 	var full strings.Builder
 	full.WriteString(t.Title)

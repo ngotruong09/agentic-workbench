@@ -1,4 +1,5 @@
-// Package gitx bọc các lệnh git mà workbench dùng để cách ly và duyệt kết quả của từng task.
+// Package gitx bọc các lệnh git mà workbench dùng để xem thay đổi của từng task trong thư mục dự án có dùng git, và để
+// xử lý nốt các task cũ còn worktree riêng.
 package gitx
 
 import (
@@ -41,6 +42,12 @@ func RepoRoot(ctx context.Context, path string) (string, error) {
 		return "", errors.New("thư mục không nằm trong repo git nào")
 	}
 	return strings.TrimSpace(out), nil
+}
+
+// IsRepo cho biết path có nằm trong một repo git hay không. Máy không cài git cũng tính là không.
+func IsRepo(ctx context.Context, path string) bool {
+	out, err := git(ctx, path, "rev-parse", "--is-inside-work-tree")
+	return err == nil && strings.TrimSpace(out) == "true"
 }
 
 // CurrentBranch trả về tên nhánh đang checkout ("HEAD" nếu đang ở trạng thái detached).

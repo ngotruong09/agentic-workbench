@@ -31,7 +31,7 @@ Task có thứ tự với task khác (ví dụ các bước của một [chuỗi
 | `/run 12`, `/stop 12` | Chạy hoặc chạy tiếp; dừng agent hoặc rút khỏi hàng chờ |
 | `/approve 12` | Duyệt plan |
 | `/accept 12`, `/discard 12` | Nhận kết quả hoặc bỏ task; cả hai đều hỏi lại |
-| `/diff 12` | Tóm tắt thay đổi và file diff |
+| `/diff 12` | Tóm tắt thay đổi và file diff (thư mục dự án phải dùng git) |
 | `/c 12 nội dung` | Gửi bình luận cho task |
 
 **Các chốt an toàn.**

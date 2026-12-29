@@ -8,7 +8,7 @@ Hướng dẫn cho một máy Windows mới: Windows 10 trở lên, bản 64-bit
 
 | Thành phần | Workbench dùng để làm gì | Có cần không |
 |---|---|---|
-| **Git** | Đọc thay đổi của agent trong thư mục dự án | Bắt buộc |
+| **Git** | Liệt kê thay đổi của agent trong thư mục dự án có dùng git | Nên có. Không có git thì workbench vẫn chạy, chỉ không xem được thay đổi của agent |
 | **Claude Code** | Chạy agent bằng lệnh `claude` | Cần nếu giao việc cho Claude Code |
 | **uv** | Tải Python và CrewAI cho cụm agent | Cần nếu dùng trang Cụm agent |
 

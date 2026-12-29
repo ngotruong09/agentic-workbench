@@ -21,7 +21,7 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     label: "Task",
     icon: "board",
     title: "Bảng task",
-    desc: "Danh mục việc cần làm. Task giao cho agent hoặc một cụm agent chạy khi bạn chuyển nó sang Đang làm hoặc khi tới giờ bắt đầu; bạn duyệt kết quả trước khi đưa vào repo.",
+    desc: "Danh mục việc cần làm. Task giao cho agent hoặc một cụm agent chạy khi bạn chuyển nó sang Đang làm hoặc khi tới giờ bắt đầu; bạn duyệt kết quả trước khi task được coi là xong.",
   },
   {
     path: "/list",

@@ -649,6 +649,39 @@ func TestReplyAnswersAgentQuestion(t *testing.T) {
 	}
 }
 
+// Thư mục dự án không dùng git: thẻ chờ duyệt nói rõ không liệt kê được thay đổi và không mời xem diff; gõ /diff thì
+// được giải thích thay vì nhận một tóm tắt trống.
+func TestReviewCardForFolderWithoutGit(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	dir := filepath.Join(t.TempDir(), "tai-lieu")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := e.st.CreateProject(e.ctx, "tài liệu", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.project = plain
+	task := e.task(store.TaskFields{Title: "Viết ghi chú", Prompt: "đề bài"})
+	e.run(task.ID)
+
+	review := e.tg.expect("Xong việc.")
+	if !strings.Contains(review.Text, "không dùng git") || strings.Contains(review.Text, "không có file nào đổi") {
+		t.Errorf("thẻ chờ duyệt phải nói rõ vì sao không có tóm tắt thay đổi: %q", review.Text)
+	}
+	for _, row := range review.Buttons {
+		for _, b := range row {
+			if strings.Contains(b.Text, "Xem diff") {
+				t.Errorf("không có git thì không mời xem diff: %+v", review.Buttons)
+			}
+		}
+	}
+	review.button(t, "Nhận kết quả")
+	e.tg.text(me, "/diff "+strconv.FormatInt(task.ID, 10))
+	e.tg.expect("không dùng git nên workbench không liệt kê được thay đổi")
+}
+
 func TestDiscardNeedsConfirmation(t *testing.T) {
 	e := newEnv(t, true)
 	e.connect()
