@@ -508,6 +508,71 @@ func TestReopenBringsDoneTaskBackToReview(t *testing.T) {
 	}
 }
 
+// Lỡ tay mở lại thì hoàn tác được: task về xong với đúng giờ xong cũ, task chờ nó chạy tiếp. Agent đã chạy thêm thì hết
+// hoàn tác, vì kết quả mới phải được xem rồi mới nhận.
+func TestUndoReopenPutsTaskBackAsItWas(t *testing.T) {
+	f := setup(t)
+	a := f.task("A")
+	b := f.task("B", a.ID)
+	f.runToReview(a.ID)
+	refused(t, f.e.UndoReopen(f.ctx, a.ID), "Chỉ hoàn tác được khi task vừa mở lại")
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	doneAt := mustTask(f, a.ID).StatusAt
+	time.Sleep(20 * time.Millisecond) // để giờ mở lại chắc chắn khác giờ xong
+
+	if err := f.e.Reopen(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := mustTask(f, a.ID); !got.Reopened || got.Status != store.StatusReview || !got.StatusAt.After(doneAt) {
+		t.Fatalf("sau khi mở lại: %+v", got)
+	}
+	f.enqueue(b.ID)
+	f.e.Tick(f.ctx)
+	if f.status(b.ID) != store.StatusQueued {
+		t.Fatalf("B phải chờ A: %s", f.status(b.ID))
+	}
+
+	if err := f.e.UndoReopen(f.ctx, a.ID); err != nil {
+		t.Fatalf("UndoReopen: %v", err)
+	}
+	got := mustTask(f, a.ID)
+	if got.Status != store.StatusDone || got.Reopened || !got.StatusAt.Equal(doneAt) {
+		t.Fatalf("hoàn tác phải trả task về xong với giờ xong cũ %v: %+v", doneAt, got)
+	}
+	if kinds := f.kinds(a.ID); kinds["task.reopen_undone"] != 1 || kinds["task.accepted"] != 1 || f.fake.count() != 1 {
+		t.Fatalf("nhật ký: %v, số lần chạy=%d", kinds, f.fake.count())
+	}
+	refused(t, f.e.UndoReopen(f.ctx, a.ID), "Chỉ hoàn tác được khi task vừa mở lại")
+	f.e.Tick(f.ctx)
+	f.waitFor(b.ID, store.StatusReview)
+
+	// Mở lại rồi cho agent chạy thêm: không còn hoàn tác được nữa.
+	if err := f.e.Reopen(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.runToReview(a.ID)
+	if mustTask(f, a.ID).Reopened {
+		t.Fatal("agent đã chạy thêm thì task không còn là vừa mở lại")
+	}
+	refused(t, f.e.UndoReopen(f.ctx, a.ID), "Chỉ hoàn tác được khi task vừa mở lại")
+	if f.status(a.ID) != store.StatusReview {
+		t.Fatalf("task phải ở lại chờ duyệt: %s", f.status(a.ID))
+	}
+
+	// Mở lại rồi nhận kết quả bằng nút: lần mở lại sau đó là một lần mới, hoàn tác về đúng giờ xong của lần nhận này.
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	second := mustTask(f, a.ID)
+	if second.Reopened || !second.StatusAt.After(doneAt) {
+		t.Fatalf("sau lần nhận thứ hai: %+v", second)
+	}
+	mine := f.own("Việc của tôi", store.AssigneeMe)
+	refused(t, f.e.UndoReopen(f.ctx, mine.ID), "chỉ dành cho task giao cho agent")
+}
+
 // Task đang chờ một task bị mở lại thì chờ lại cho tới khi task đó được nhận kết quả lần nữa.
 func TestReopenedTaskHoldsBackTasksWaitingOnIt(t *testing.T) {
 	f := setup(t)

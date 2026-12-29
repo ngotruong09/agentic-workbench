@@ -42,6 +42,8 @@ export interface Task {
   /** Commit của dự án lúc task chạy lần đầu, mốc để xem thay đổi; rỗng nếu agent chưa chạy. */
   baseSha: string;
   error: string;
+  /** Task vừa được mở lại từ Xong và agent chưa chạy thêm lần nào: còn hoàn tác được (kéo về Xong). */
+  reopened: boolean;
   scheduleId: number | null;
   dependsOn: number[];
   blockedBy: number[];
@@ -799,6 +801,7 @@ export const api = {
   cancelTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/cancel`),
   acceptTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/accept`),
   reopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/reopen`),
+  undoReopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/undo-reopen`),
   discardTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/discard`),
   comment: (id: number, body: string, run: boolean) =>
     request<TaskDetail>("POST", `/api/tasks/${id}/comments`, { body, run }),

@@ -41,6 +41,7 @@ type Drop =
   | { kind: "run" }
   | { kind: "cancel" }
   | { kind: "reopen" }
+  | { kind: "undo-reopen" }
   | { kind: "assign" }
   | { kind: "deny"; reason: string };
 
@@ -71,6 +72,8 @@ function dropAction(task: Task, column: ColumnKey): Drop {
       case "review":
         return deny("Task tự vào cột này khi agent chạy xong.");
       case "done":
+        // Task vừa mở lại mà agent chưa chạy thêm: kéo về Xong là hoàn tác, vì không có kết quả mới nào cần xem.
+        if (task.status === "review" && task.reopened) return { kind: "undo-reopen" };
         return deny(
           task.status === "review" ? "Mở task để xem diff rồi nhận kết quả." : "Task của agent chỉ xong khi bạn nhận kết quả của nó.",
         );
@@ -201,7 +204,14 @@ export default function TasksPage() {
         case "reopen":
           await api.reopenTask(task.id);
           await tasks.reload();
-          setNotice(`#${task.id}: Đã mở lại. Agent chưa chạy gì: mở task, viết bình luận rồi bấm “Gửi và chạy tiếp” nếu muốn agent sửa thêm.`);
+          setNotice(
+            `#${task.id}: Đã mở lại. Agent chưa chạy gì: mở task, viết bình luận rồi bấm “Gửi và chạy tiếp” nếu muốn agent sửa thêm. Lỡ tay thì kéo thẻ về lại “Xong”.`,
+          );
+          return;
+        case "undo-reopen":
+          await api.undoReopenTask(task.id);
+          await tasks.reload();
+          setNotice(`#${task.id}: Đã đưa về “Xong” như trước khi mở lại.`);
           return;
       }
       await tasks.reload();

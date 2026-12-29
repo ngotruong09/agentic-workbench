@@ -437,6 +437,17 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
             onConfirm={() => act(() => api.acceptTask(id))}
           />
           {discard(task.worktree ? "Bỏ kết quả" : "Bỏ task")}
+          {task.reopened && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              title="Lỡ tay mở lại: đưa task về Xong như trước, giờ xong giữ nguyên. Chỉ còn khi agent chưa chạy thêm lần nào."
+              onClick={() => act(() => api.undoReopenTask(id))}
+            >
+              Hoàn tác mở lại
+            </button>
+          )}
         </>
       );
     case "waiting":

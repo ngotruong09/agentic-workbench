@@ -967,10 +967,36 @@ func (e *Engine) Reopen(ctx context.Context, taskID int64) error {
 	default:
 		return Error("Chỉ mở lại được task đã xong.")
 	}
-	if err := e.st.SetTaskStatus(ctx, taskID, store.StatusReview, ""); err != nil {
+	if ok, err := e.st.ReopenTask(ctx, taskID); err != nil {
 		return err
+	} else if !ok {
+		return Error("Chỉ mở lại được task đã xong.")
 	}
 	e.log(ctx, "task.reopened", &taskID, "Mở lại task: đưa từ Xong về Chờ duyệt.")
+	return nil
+}
+
+// UndoReopen hoàn tác việc mở lại khi bạn lỡ tay: task về Xong với giờ xong cũ, như chưa từng mở lại. Chỉ làm được khi
+// task vừa mở lại và chưa có gì xảy ra sau đó; agent đã chạy thêm thì kết quả mới phải được bạn xem và nhận như thường.
+func (e *Engine) UndoReopen(ctx context.Context, taskID int64) error {
+	t, err := e.st.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	if !store.Automated(t.Assignee) {
+		return errAgentOnly
+	}
+	ok := t.Status == store.StatusReview && t.Reopened
+	if ok {
+		if ok, err = e.st.UndoReopen(ctx, taskID); err != nil {
+			return err
+		}
+	}
+	if !ok {
+		return Error("Chỉ hoàn tác được khi task vừa mở lại và agent chưa chạy thêm lần nào. Muốn đóng task thì mở task, xem thay đổi rồi bấm Nhận kết quả.")
+	}
+	e.log(ctx, "task.reopen_undone", &taskID, "Hoàn tác mở lại: task về Xong như trước.")
+	e.Wake() // task chờ nó lại chạy được
 	return nil
 }
 

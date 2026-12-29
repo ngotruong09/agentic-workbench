@@ -404,6 +404,15 @@ var migrations = []string{
 		PRIMARY KEY (item_id, task_id)
 	);
 	CREATE INDEX backlog_tasks_task ON backlog_tasks(task_id)`,
+	// Mở lại task đã xong rồi đổi ý thì hoàn tác được. tasks.reopened_from: giờ xong cũ của task vừa được mở lại, 0 là
+	// không có gì để hoàn tác. Trigger xóa dấu này ngay khi task rời trạng thái chờ duyệt bằng bất cứ đường nào (agent
+	// chạy tiếp, nhận kết quả, bỏ task), nên chỉ task vừa mở lại mà chưa có gì xảy ra mới còn dấu.
+	`ALTER TABLE tasks ADD COLUMN reopened_from INTEGER NOT NULL DEFAULT 0;
+	CREATE TRIGGER tasks_reopen_lapsed AFTER UPDATE OF status ON tasks
+		WHEN NEW.status <> OLD.status AND OLD.reopened_from > 0 AND NEW.reopened_from = OLD.reopened_from
+	BEGIN
+		UPDATE tasks SET reopened_from = 0 WHERE id = NEW.id;
+	END`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -530,6 +539,7 @@ type Task struct {
 	CreatedAt    time.Time  `json:"createdAt"`
 	UpdatedAt    time.Time  `json:"updatedAt"`
 	StatusAt     time.Time  `json:"statusAt"` // lúc task vào trạng thái hiện tại; với task đã xong là lúc xong
+	Reopened     bool       `json:"reopened"` // vừa được mở lại từ Xong và chưa có gì xảy ra sau đó: còn hoàn tác được
 }
 
 // Closed cho biết task đã đóng: đã xong hoặc đã bỏ (cột Xong của bảng task).
@@ -629,7 +639,7 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
 	COALESCE((SELECT SUM(r.input_tokens + r.output_tokens) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.task_id = t.id), 0),
-	t.queued_at, t.created_at, t.updated_at, t.status_at
+	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0
 	FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN providers pr ON pr.id = t.provider_id
 	LEFT JOIN crews c ON c.id = t.crew_id`
 
@@ -642,7 +652,7 @@ func scanTask(row scanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
-		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt)
+		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened)
 	if err != nil {
 		return Task{}, err
 	}
@@ -837,6 +847,45 @@ func (s *Store) OpenDependents(ctx context.Context, id int64) ([]int64, error) {
 func (s *Store) SetTaskStatus(ctx context.Context, id int64, status, errMsg string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET status = ?, waiting_for = '', error = ?, updated_at = ? WHERE id = ?`, status, errMsg, nowMs(), id)
 	return err
+}
+
+// ReopenTask đưa task đã xong về chờ duyệt và nhớ lại giờ xong cũ để còn hoàn tác được. Trả về false nếu task không
+// còn ở trạng thái xong.
+func (s *Store) ReopenTask(ctx context.Context, id int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET status = ?, waiting_for = '', error = '', reopened_from = MAX(status_at, 1), updated_at = ? WHERE id = ? AND status = ?`,
+		StatusReview, nowMs(), id, StatusDone)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// UndoReopen hoàn tác việc mở lại: task về xong với đúng giờ xong cũ, như chưa từng mở lại. Trả về false nếu task không
+// còn hoàn tác được (không phải vừa mở lại, hoặc đã có gì đó xảy ra sau khi mở lại).
+func (s *Store) UndoReopen(ctx context.Context, id int64) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var doneAt int64
+	err = tx.QueryRowContext(ctx, `SELECT reopened_from FROM tasks WHERE id = ? AND status = ? AND reopened_from > 0`, id, StatusReview).Scan(&doneAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = ?, error = '', updated_at = ? WHERE id = ?`, StatusDone, nowMs(), id); err != nil {
+		return false, err
+	}
+	// Trigger vừa ghi giờ xong là bây giờ: đặt lại giờ xong cũ để báo cáo không đổi.
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status_at = ?, reopened_from = 0 WHERE id = ?`, doneAt, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 // SetTaskWaiting chuyển task sang trạng thái chờ bạn; kind là WaitPlan hoặc WaitQuestion.

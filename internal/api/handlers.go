@@ -777,6 +777,11 @@ func (s *server) reopenTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Reopen)
 }
 
+// undoReopenTask đưa task vừa mở lại về xong như trước, cho lúc bạn lỡ tay.
+func (s *server) undoReopenTask(r *http.Request) (any, error) {
+	return s.taskAction(r, s.engine.UndoReopen)
+}
+
 func (s *server) discardTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Discard)
 }
