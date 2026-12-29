@@ -27,6 +27,16 @@ func (s *server) openProject(r *http.Request) (any, error) {
 	return map[string]string{"path": path}, err
 }
 
+// openProjectInVSCode mở thư mục của project bằng VS Code trên máy. Chỉ giao diện dùng; cổng MCP và Telegram không có.
+func (s *server) openProjectInVSCode(r *http.Request) (any, error) {
+	id, err := pathID(r)
+	if err != nil {
+		return nil, err
+	}
+	path, err := s.engine.OpenProjectInVSCode(r.Context(), id)
+	return map[string]string{"path": path}, err
+}
+
 // openTask mở thư mục của task trên máy: worktree (nơi agent ghi file) hoặc repo của project.
 func (s *server) openTask(r *http.Request) (any, error) {
 	id, err := pathID(r)

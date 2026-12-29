@@ -14,6 +14,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET, POST | `/projects` | POST `{"repoPath", "name"}`. `repoPath` là đường dẫn đầy đủ tới một thư mục trên máy, không cần dùng git; thư mục nằm trong một repo git thì lấy gốc của repo đó |
 | DELETE | `/projects/{id}` | 409 nếu còn task hoặc lịch dùng |
 | POST | `/projects/{id}/open` | Mở thư mục của project trên máy |
+| POST | `/projects/{id}/open-vscode` | Mở thư mục của project bằng VS Code. 409 nếu máy không có VS Code |
 | GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "priceIn", "priceOut", "contextLimit"}`. `contextLimit` là giới hạn ngữ cảnh tính bằng token: 0 là mặc định 100.000, nhỏ nhất 8.000 |
 | PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |

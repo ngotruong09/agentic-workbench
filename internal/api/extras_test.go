@@ -373,6 +373,23 @@ func TestOpenFolderOverHTTP(t *testing.T) {
 	if len(opened) != 2 || !sameDir(opened[0], repo) || !sameDir(opened[1], repo) {
 		t.Fatalf("các thư mục đã mở: %v", opened)
 	}
+
+	// Mở bằng VS Code: có VS Code thì mở đúng thư mục của project, không có thì báo rõ.
+	var inCode []string
+	e.eng.SetVSCodeOpener(func(path string) error {
+		inCode = append(inCode, path)
+		return nil
+	})
+	out.Path = ""
+	if code := e.call("POST", "/api/projects/"+itoa(projectID)+"/open-vscode", nil, &out); code != http.StatusOK || !sameDir(out.Path, repo) {
+		t.Fatalf("mở project bằng VS Code: HTTP %d, %q", code, out.Path)
+	}
+	if len(inCode) != 1 || !sameDir(inCode[0], repo) || len(opened) != 2 {
+		t.Fatalf("VS Code đã mở %v, trình quản lý file đã mở %v", inCode, opened)
+	}
+	if code := e.call("POST", "/api/projects/999/open-vscode", nil, nil); code != http.StatusNotFound {
+		t.Fatalf("mở project không có bằng VS Code: HTTP %d", code)
+	}
 }
 
 // sameDir so hai đường dẫn theo thư mục thật trên đĩa: project lưu đường dẫn đã chuẩn hóa.

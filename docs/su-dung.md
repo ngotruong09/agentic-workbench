@@ -277,7 +277,7 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Biểu đồ Gantt.** Vẽ kế hoạch (giờ bắt đầu tới hạn chót), lần agent chạy thực tế và mũi tên phụ thuộc. Xem theo giờ, ngày hoặc tuần, lọc theo project. Task chưa có mốc thời gian nào được liệt kê riêng bên dưới.
 
-**Mở thư mục.** Nút mở thư mục của project có ở Cài đặt và ở trang của task; thư mục mở bằng trình quản lý file của máy.
+**Mở thư mục.** Nút mở thư mục của project có ở Cài đặt và ở trang của task; thư mục mở bằng trình quản lý file của máy. Ở Cài đặt, mỗi project còn có nút **Mở bằng VS Code** để mở thẳng thư mục đó trong VS Code; máy chưa cài VS Code thì workbench báo là không tìm thấy.
 
 ## Theo dõi agent đang chạy
 

@@ -114,7 +114,10 @@ function ProjectsSection() {
   const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [repoPath, setRepoPath] = useState("");
-  const open = (id: number) => void action.run(() => api.openProjectFolder(id));
+  // Thao tác trên từng dòng báo lỗi ngay trên danh sách, để không phải kéo xuống cuối thẻ mới thấy.
+  const row = useAction();
+  const open = (id: number) => void row.run(() => api.openProjectFolder(id));
+  const openInVSCode = (id: number) => void row.run(() => api.openProjectInVSCode(id));
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -147,6 +150,7 @@ function ProjectsSection() {
         label="Tìm project theo tên hoặc đường dẫn"
         hint="Gõ một phần tên hoặc đường dẫn thư mục. Gõ không dấu cũng được."
       />
+      <ErrorText>{row.error}</ErrorText>
       <ul className="list list-scroll">
         {shown.map((p) => (
           <li key={p.id} className="row row-inline">
@@ -154,16 +158,26 @@ function ProjectsSection() {
               <strong>{p.name}</strong> <span className="muted small path">{p.repoPath}</span>
             </span>
             <span className="actions">
-              <button type="button" className="ghost" disabled={action.busy} onClick={() => open(p.id)}>
+              <button type="button" className="ghost" disabled={row.busy} onClick={() => open(p.id)}>
                 <Icon name="folder" size={15} />
                 Mở thư mục
               </button>
+              <button
+                type="button"
+                className="ghost"
+                disabled={row.busy}
+                title="Mở thư mục này bằng VS Code trên máy"
+                onClick={() => openInVSCode(p.id)}
+              >
+                <Icon name="code" size={15} />
+                Mở bằng VS Code
+              </button>
               <ConfirmButton
-              className="ghost"
-              label="Xóa"
-              confirmLabel="Xóa khỏi workbench"
-              disabled={action.busy}
-                onConfirm={() => void action.run(() => api.deleteProject(p.id)).then(() => projects.reload())}
+                className="ghost"
+                label="Xóa"
+                confirmLabel="Xóa khỏi workbench"
+                disabled={row.busy || action.busy}
+                onConfirm={() => void row.run(() => api.deleteProject(p.id)).then(() => projects.reload())}
               />
             </span>
           </li>

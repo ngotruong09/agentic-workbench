@@ -103,6 +103,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/projects", s.createProject)
 	route("DELETE /api/projects/{id}", s.deleteProject)
 	route("POST /api/projects/{id}/open", s.openProject)
+	route("POST /api/projects/{id}/open-vscode", s.openProjectInVSCode)
 
 	route("GET /api/providers", s.listProviders)
 	route("POST /api/providers", s.createProvider)

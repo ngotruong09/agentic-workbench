@@ -820,6 +820,7 @@ export const api = {
   createProject: (input: { name: string; repoPath: string }) => request<Project>("POST", "/api/projects", input),
   deleteProject: (id: number) => request<unknown>("DELETE", `/api/projects/${id}`),
   openProjectFolder: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open`),
+  openProjectInVSCode: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open-vscode`),
   openLogFolder: () => request<{ path: string }>("POST", "/api/logs/open"),
 
   mcpInfo: () => get<McpInfo>("/api/mcp-info"),

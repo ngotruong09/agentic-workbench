@@ -68,6 +68,7 @@ type Engine struct {
 
 	skills *skills.Library             // thư viện skill, nằm cạnh database
 	open   func(path string) error     // mở một thư mục bằng trình quản lý file của máy
+	vscode func(path string) error     // mở một thư mục bằng VS Code
 	notify atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
 }
 
@@ -89,6 +90,7 @@ func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*En
 		chats:  map[int64]context.CancelCauseFunc{},
 		skills: &skills.Library{Dir: filepath.Join(abs, "skills")},
 		open:   openFolder,
+		vscode: openInVSCode,
 	}, nil
 }
 
