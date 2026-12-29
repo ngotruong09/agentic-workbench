@@ -890,6 +890,31 @@ button.danger:hover:not(:disabled) {
   gap: 8px;
 }
 
+/* Hàng công cụ trên đầu một danh sách: ô tìm và số mục. */
+.list-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+.list-tools .search {
+  flex: 0 1 420px;
+}
+
+/* Danh sách có thể dài (project, MCP server ở Cài đặt): cao tới một mức thì cuộn bên trong, để form thêm mới và các
+   mục bên dưới không bị đẩy xa. Ít mục thì cao vừa đủ, không có thanh cuộn. */
+.list-scroll {
+  flex: 0 0 auto;
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  /* Chừa chỗ cho thanh cuộn và bóng của thẻ, vẫn giữ thẻ thẳng mép khung. */
+  margin: -2px -8px -2px -2px;
+  padding: 2px 8px 2px 2px;
+}
+
 .row {
   display: flex;
   flex-direction: column;

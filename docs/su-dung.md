@@ -6,7 +6,7 @@
 
 ## Bắt đầu dùng
 
-1. Vào **Cài đặt**, thêm một **project**: đường dẫn tới một thư mục trên máy, có dùng git hay không đều được. Agent sẽ làm việc ngay trong thư mục này.
+1. Vào **Cài đặt**, thêm một **project**: đường dẫn tới một thư mục trên máy, có dùng git hay không đều được. Agent sẽ làm việc ngay trong thư mục này. Khi có nhiều project, danh sách cuộn trong khung và có ô tìm theo tên hoặc đường dẫn (gõ không dấu cũng được); danh sách MCP server cũng vậy, tìm được theo tên, lệnh, URL hoặc tên tool.
 2. Provider **Claude Code** có sẵn, với các model `sonnet`, `haiku`, `opus`, `fable`. Danh sách này sửa được: bấm **Sửa** ở provider Claude Code rồi thêm, bớt hoặc đổi thứ tự trong ô **Model** (model đầu tiên là mặc định). Muốn dùng endpoint chuẩn OpenAI thì thêm **provider** (base URL, API key, tên model, đơn giá) rồi bấm **Thử kết nối**.
 3. Ở trang **Task**, bấm **Task mới**, viết việc cần làm và chọn **người nhận**:
    - **Chưa gán** hoặc **Tôi**: task chỉ nằm trong danh mục, bạn tự chuyển trạng thái.

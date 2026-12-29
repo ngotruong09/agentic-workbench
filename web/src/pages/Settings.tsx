@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type McpInfo, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
+import { fold } from "../BulkDelete";
 import { useInstall } from "../install";
 import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll, when } from "../ui";
 
@@ -18,9 +19,37 @@ export default function SettingsPage() {
   );
 }
 
+/** Giữ lại các mục có đủ mọi từ đã gõ, không phân biệt dấu và hoa thường. text là mọi chữ của mục mà ô tìm dò tới. */
+function matching<T>(items: T[], query: string, text: (item: T) => string) {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return items;
+  return items.filter((item) => {
+    const haystack = fold(text(item));
+    return words.every((w) => haystack.includes(w));
+  });
+}
+
+/** Ô tìm trên đầu một danh sách ở Cài đặt, kèm số mục đang khớp. Chỉ hiện khi danh sách có từ hai mục. */
+function ListSearch(props: { query: string; onChange: (q: string) => void; shown: number; total: number; label: string; hint: string }) {
+  if (props.total < 2) return null;
+  return (
+    <div className="list-tools">
+      <label className="search">
+        <span className="sr-only">{props.label}</span>
+        <Icon name="search" size={16} />
+        <input type="search" value={props.query} onChange={(e) => props.onChange(e.target.value)} placeholder={props.label} title={props.hint} />
+      </label>
+      <span className="muted small" role="status">
+        {props.query.trim() ? `${props.shown} / ${props.total}` : `${props.total} mục`}
+      </span>
+    </div>
+  );
+}
+
 function ProjectsSection() {
   const projects = usePoll(api.projects, 15000);
   const action = useAction();
+  const [query, setQuery] = useState("");
   const [name, setName] = useState("");
   const [repoPath, setRepoPath] = useState("");
   const open = (id: number) => void action.run(() => api.openProjectFolder(id));
@@ -34,6 +63,8 @@ function ProjectsSection() {
       void projects.reload();
     }
   }
+  const all = projects.data ?? [];
+  const shown = matching(all, query, (p) => `${p.name} ${p.repoPath}`);
 
   return (
     <section className="card" aria-labelledby="projects-heading">
@@ -47,8 +78,16 @@ function ProjectsSection() {
         hỏng. Không có git thì bạn tự mở thư mục để kiểm tra, và nên giữ một bản sao của những file quan trọng.
       </p>
       <ErrorText>{projects.error}</ErrorText>
-      <ul className="list">
-        {projects.data?.map((p) => (
+      <ListSearch
+        query={query}
+        onChange={setQuery}
+        shown={shown.length}
+        total={all.length}
+        label="Tìm project theo tên hoặc đường dẫn"
+        hint="Gõ một phần tên hoặc đường dẫn thư mục. Gõ không dấu cũng được."
+      />
+      <ul className="list list-scroll">
+        {shown.map((p) => (
           <li key={p.id} className="row row-inline">
             <span>
               <strong>{p.name}</strong> <span className="muted small path">{p.repoPath}</span>
@@ -70,6 +109,7 @@ function ProjectsSection() {
         ))}
       </ul>
       {projects.data?.length === 0 && <p className="muted">Chưa có project nào.</p>}
+      {all.length > 0 && shown.length === 0 && <p className="muted">Không có project nào khớp “{query.trim()}”.</p>}
       <form className="form-row" onSubmit={submit}>
         <label>
           Đường dẫn thư mục
@@ -285,9 +325,16 @@ function parseVars(text: string) {
   return vars;
 }
 
+/** Mọi chữ của một MCP server mà ô tìm dò tới: tên, cách nối, lệnh hoặc URL, tên biến, tên các tool. */
+function mcpText(m: McpServer) {
+  const kind = m.kind === "stdio" ? "lệnh trên máy stdio" : m.kind;
+  return [m.name, kind, m.command, ...m.args, m.url, ...m.varKeys, ...m.tools.map((t) => t.name)].join(" ");
+}
+
 function McpSection() {
   const servers = usePoll(api.mcpServers, 15000);
   const action = useAction();
+  const [query, setQuery] = useState("");
   const [editing, setEditing] = useState<McpServer | "new" | null>(null);
   const [form, setForm] = useState(NO_MCP);
 
@@ -329,6 +376,8 @@ function McpSection() {
 
   const set = (key: keyof typeof NO_MCP) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
   const stdio = form.kind === "stdio";
+  const all = servers.data ?? [];
+  const shown = matching(all, query, mcpText);
 
   return (
     <section className="card" aria-labelledby="mcp-heading">
@@ -340,8 +389,16 @@ function McpSection() {
         đưa cho agent nên đỡ tốn token. Các MCP server cá nhân bạn đã cài cho Claude Code không tự động có trong workbench.
       </p>
       <ErrorText>{servers.error}</ErrorText>
-      <ul className="list">
-        {servers.data?.map((m) => (
+      <ListSearch
+        query={query}
+        onChange={setQuery}
+        shown={shown.length}
+        total={all.length}
+        label="Tìm MCP server theo tên, lệnh, URL hoặc tên tool"
+        hint="Gõ một phần tên server, lệnh, URL hoặc tên một tool của nó. Gõ không dấu cũng được."
+      />
+      <ul className="list list-scroll">
+        {shown.map((m) => (
           <li key={m.id} className="row">
             <span className="row-top">
               <span className="row-title">{m.name}</span>
@@ -379,6 +436,7 @@ function McpSection() {
         ))}
       </ul>
       {servers.data?.length === 0 && editing === null && <p className="muted">Chưa có MCP server nào.</p>}
+      {all.length > 0 && shown.length === 0 && <p className="muted">Không có MCP server nào khớp “{query.trim()}”.</p>}
       {editing === null ? (
         <div className="actions">
           <button type="button" onClick={() => open("new")}>
