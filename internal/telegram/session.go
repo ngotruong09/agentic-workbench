@@ -27,6 +27,11 @@ type session struct {
 var commands = []map[string]string{
 	{"command": "status", "description": "Tình hình chung và các task đang chờ bạn"},
 	{"command": "tasks", "description": "Danh sách task còn mở"},
+	{"command": "backlog", "description": "Các ý tưởng trong backlog chưa thành task"},
+	{"command": "canlam", "description": "Task ở cột Cần làm"},
+	{"command": "danglam", "description": "Task ở cột Đang làm"},
+	{"command": "choduyet", "description": "Task ở cột Chờ duyệt"},
+	{"command": "xong", "description": "Task ở cột Xong"},
 	{"command": "new", "description": "Tạo task mới: /new tiêu đề, xuống dòng rồi nội dung"},
 	{"command": "note", "description": "Ghi một ý tưởng vào backlog: /note nội dung"},
 	{"command": "mau", "description": "Tạo task từ mẫu hoặc chuỗi đã soạn sẵn"},

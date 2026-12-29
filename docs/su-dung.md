@@ -110,7 +110,7 @@ Mục backlog **không phải task**: không có người nhận, hạn chót ha
 
 **Cùng agent lập task từ backlog.** Trong trang [Chat](#chat-với-agent), với phiên đang tick **workbench**, bảo agent đọc backlog, ví dụ “đọc backlog của project X rồi đề xuất cách chia thành task”. Agent đọc được mọi mục kèm các task đã tạo từ từng mục. Khi tạo task (tạo thẳng, hoặc qua **Chốt danh sách task**), agent ghi task đó đến từ mục nào, và bảng đề xuất hiện dòng “Từ backlog: mục …”. Agent chỉ đọc backlog: nó không sửa, không xóa và không đánh dấu xong mục nào. Agent ngoài nối qua [cổng MCP](mcp-workbench.md) cũng đọc được như vậy.
 
-**Ghi từ điện thoại.** Gửi `/note nội dung` cho [bot Telegram](telegram.md) để ghi một mục vào backlog.
+**Ghi từ điện thoại.** Gửi `/note nội dung` cho [bot Telegram](telegram.md) để ghi một mục vào backlog; gửi `/backlog` để xem lại các mục chưa xong.
 
 ## Mẫu task
 

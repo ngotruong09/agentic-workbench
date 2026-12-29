@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,11 @@ const helpText = `Workbench báo ở đây khi một task cần bạn, và nhậ
 
 /status — tình hình chung, các task đang chờ bạn
 /tasks — danh sách task còn mở
+/backlog — các ý tưởng trong backlog chưa thành task
+/canlam — task ở cột Cần làm
+/danglam — task ở cột Đang làm
+/choduyet — task ở cột Chờ duyệt
+/xong — task ở cột Xong
 /task 12 — xem task 12 kèm các nút thao tác
 /new tiêu đề — tạo task mới (xuống dòng để viết thêm nội dung)
 /note nội dung — ghi một ý tưởng vào backlog (chưa phải task)
@@ -137,6 +143,16 @@ func (s *session) onCommand(ctx context.Context, text string) {
 		s.status(ctx)
 	case "tasks":
 		s.tasks(ctx)
+	case "backlog":
+		s.backlog(ctx)
+	case "canlam", "todo":
+		s.column(ctx, boardTodo)
+	case "danglam", "doing":
+		s.column(ctx, boardDoing)
+	case "choduyet", "review":
+		s.column(ctx, boardReview)
+	case "xong", "done":
+		s.column(ctx, boardDone)
 	case "task", "t":
 		withID("show")
 	case "run":
@@ -534,18 +550,114 @@ func (s *session) tasks(ctx context.Context) {
 		return
 	}
 	var sb strings.Builder
-	s.section(ctx, &sb, "Chờ duyệt", tasks, func(t store.Task) bool { return t.Status == store.StatusWaiting || t.Status == store.StatusReview })
-	s.section(ctx, &sb, "Đang làm", tasks, func(t store.Task) bool {
-		return t.Status == store.StatusDoing || t.Status == store.StatusQueued || t.Status == store.StatusRunning
-	})
-	s.section(ctx, &sb, "Cần làm", tasks, func(t store.Task) bool {
-		return t.Status == store.StatusTodo || t.Status == store.StatusFailed || t.Status == store.StatusCanceled
-	})
+	for _, c := range []board{boardReview, boardDoing, boardTodo} {
+		s.section(ctx, &sb, c.title, tasks, c.has)
+	}
 	if sb.Len() == 0 {
 		s.say(ctx, "Không còn task nào đang mở. Gửi /new để tạo task.")
 		return
 	}
 	s.say(ctx, strings.TrimSpace(sb.String()))
+}
+
+// board là một cột task của bảng trên web: tên cột và các trạng thái nằm trong cột đó. Phải khớp với COLUMNS ở
+// web/src/pages/Tasks.tsx, để lệnh của cột nào trả đúng những task bạn thấy ở cột đó.
+type board struct {
+	title    string
+	statuses []string
+}
+
+var (
+	boardTodo   = board{"Cần làm", []string{store.StatusTodo, store.StatusFailed, store.StatusCanceled}}
+	boardDoing  = board{"Đang làm", []string{store.StatusDoing, store.StatusQueued, store.StatusRunning}}
+	boardReview = board{"Chờ duyệt", []string{store.StatusReview, store.StatusWaiting}}
+	boardDone   = board{"Xong", []string{store.StatusDone, store.StatusDiscarded}}
+)
+
+func (c board) has(t store.Task) bool { return slices.Contains(c.statuses, t.Status) }
+
+// columnLines là số dòng nhiều nhất trong danh sách của một cột; còn lại thì xem trên workbench.
+const columnLines = 30
+
+// column trả lời lệnh của một cột: các task đang nằm ở cột đó. Cột Xong xếp task vừa đóng lên trước, các cột khác
+// xếp task mới tạo lên trước như /tasks.
+func (s *session) column(ctx context.Context, c board) {
+	all, err := s.b.st.ListTasks(ctx)
+	if err != nil {
+		s.say(ctx, "Không đọc được danh sách task: "+err.Error())
+		return
+	}
+	var tasks []store.Task
+	for _, t := range all {
+		if c.has(t) {
+			tasks = append(tasks, t)
+		}
+	}
+	if len(tasks) == 0 {
+		s.say(ctx, fmt.Sprintf("Cột %s đang trống.", c.title))
+		return
+	}
+	if c.title == boardDone.title {
+		slices.SortStableFunc(tasks, func(a, b store.Task) int { return b.StatusAt.Compare(a.StatusAt) })
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "%s (%d task):", c.title, len(tasks))
+	for i, t := range tasks {
+		if i == columnLines {
+			fmt.Fprintf(&sb, "\n… và %d task khác, xem đầy đủ trên workbench", len(tasks)-columnLines)
+			break
+		}
+		sb.WriteString("\n" + s.listLine(ctx, t))
+	}
+	s.say(ctx, sb.String())
+}
+
+// backlog trả lời lệnh /backlog: các ý tưởng chưa đánh dấu xong, mới ghi trước. Mục backlog không phải task nên
+// không có thẻ để mở; task đã tạo từ mục thì ghi kèm dạng bấm được.
+func (s *session) backlog(ctx context.Context) {
+	items, err := s.b.st.ListBacklog(ctx, false)
+	if err != nil {
+		s.say(ctx, "Không đọc được backlog: "+err.Error())
+		return
+	}
+	if len(items) == 0 {
+		s.say(ctx, "Backlog đang trống. Gửi /note để ghi một ý tưởng.")
+		return
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "Backlog (%d mục):", len(items))
+	for i, item := range items {
+		if i == columnLines {
+			fmt.Fprintf(&sb, "\n… và %d mục khác, xem đầy đủ trên workbench", len(items)-columnLines)
+			break
+		}
+		sb.WriteString("\n" + backlogLine(item))
+	}
+	s.say(ctx, sb.String())
+}
+
+// backlogLine là dòng của một mục backlog trong danh sách: số mục, dòng đầu của nội dung, project và các task đã tạo từ mục.
+func backlogLine(item store.BacklogItem) string {
+	first, rest, _ := strings.Cut(strings.TrimSpace(item.Content), "\n")
+	text := []rune(strings.TrimSpace(first))
+	switch {
+	case len(text) > 60:
+		text = append(text[:59], '…')
+	case strings.TrimSpace(rest) != "":
+		text = append(text, ' ', '…')
+	}
+	line := fmt.Sprintf("Mục %d — %s", item.ID, string(text))
+	if item.ProjectName != "" {
+		line += " · " + item.ProjectName
+	}
+	if len(item.Tasks) > 0 {
+		ids := make([]int64, len(item.Tasks))
+		for i, t := range item.Tasks {
+			ids[i] = t.ID
+		}
+		line += " · đã tạo " + refs(ids, "/t")
+	}
+	return line
 }
 
 // section viết một nhóm task vào sb: tiêu đề nhóm rồi mỗi task một dòng; nhóm trống thì không viết gì.

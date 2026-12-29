@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,8 @@ const (
 	stepProject = "project"
 	stepModel   = "model"
 	stepConfirm = "confirm"
+	stepSkills  = "skills" // mở từ bước xác nhận: tick các skill agent được dùng
+	stepMCP     = "mcp"    // mở từ bước xác nhận: tick các MCP server agent được dùng
 )
 
 // draft là một task đang tạo dở qua Telegram: bạn đã gõ nội dung, còn chọn người nhận, project và model bằng nút.
@@ -32,6 +35,13 @@ type draft struct {
 	title, prompt string
 	choice        store.TelegramChoice
 	planFirst     bool
+	// skills và mcp là skill và MCP server đã tick cho task này. Trên Telegram chỉ tick cả server; chọn riêng từng
+	// tool của một server thì làm trên web.
+	skills []string
+	mcp    []int64
+	// skillList là danh sách skill lúc mở bước chọn skill: nút mang số thứ tự trong danh sách này, vì tên skill có
+	// thể dài hơn chỗ Telegram dành cho dữ liệu của một nút.
+	skillList []string
 }
 
 func (b *Bot) setDraft(d *draft) {
@@ -160,6 +170,7 @@ func (s *session) draftView(ctx context.Context, d *draft) (string, keyboard) {
 		if p, err := st.GetProject(ctx, d.choice.ProjectID); err == nil {
 			sb.WriteString(" · " + p.Name)
 		}
+		sb.WriteString(extraLines(slices.Sorted(slices.Values(d.skills)), s.mcpNames(ctx, d.mcp)))
 		sb.WriteString("\n\nTạo task?")
 		kb = append(kb, []button{{Text: "▶️ Tạo và chạy ngay", Data: draftData(d, "go")}})
 		if d.choice.Assignee == store.AssigneeAgent {
@@ -169,9 +180,111 @@ func (s *session) draftView(ctx context.Context, d *draft) (string, keyboard) {
 			}
 			kb = append(kb, []button{{Text: mark + " Duyệt plan trước khi làm", Data: draftData(d, "plan")}})
 		}
+		// Nút chọn skill và MCP server chỉ hiện khi có thứ để chọn. MCP server là tính năng của Claude Code.
+		if len(s.skillNames()) > 0 {
+			kb = append(kb, []button{{Text: countLabel("Skill", len(d.skills)), Data: draftData(d, "sk")}})
+		}
+		if s.byClaude(ctx, d.choice) {
+			if servers, _ := st.ListMCPServers(ctx); len(servers) > 0 {
+				kb = append(kb, []button{{Text: countLabel("MCP server", len(d.mcp)), Data: draftData(d, "mc")}})
+			}
+		}
 		kb = append(kb, []button{{Text: "Tạo, chưa chạy", Data: draftData(d, "todo")}})
+
+	case stepSkills:
+		sb.WriteString("\n" + s.whoLabel(ctx, d.choice) + "\n\nAgent được dùng skill nào? Bấm để tick, bấm lại để bỏ.")
+		for i, name := range d.skillList {
+			if i == maxMenuItems {
+				sb.WriteString("\n(Còn skill khác: chọn trên workbench.)")
+				break
+			}
+			kb = append(kb, []button{{Text: tick(slices.Contains(d.skills, name)) + " " + name, Data: draftData(d, "s", strconv.Itoa(i))}})
+		}
+		kb = append(kb, []button{{Text: "◀️ Chọn xong", Data: draftData(d, "ok")}})
+
+	case stepMCP:
+		sb.WriteString("\n" + s.whoLabel(ctx, d.choice) + "\n\nAgent được dùng MCP server nào? Bấm để tick, bấm lại để bỏ. Agent dùng được mọi tool của server đã tick.")
+		servers, _ := st.ListMCPServers(ctx)
+		for i, m := range servers {
+			if i == maxMenuItems {
+				sb.WriteString("\n(Còn MCP server khác: chọn trên workbench.)")
+				break
+			}
+			kb = append(kb, []button{{Text: tick(slices.Contains(d.mcp, m.ID)) + " " + m.Name, Data: draftData(d, "c", strconv.FormatInt(m.ID, 10))}})
+		}
+		kb = append(kb, []button{{Text: "◀️ Chọn xong", Data: draftData(d, "ok")}})
 	}
 	return sb.String(), append(kb, cancel)
+}
+
+func tick(on bool) string {
+	if on {
+		return "☑"
+	}
+	return "☐"
+}
+
+// countLabel là chữ trên nút mở bước chọn skill hoặc MCP server: tên và số mục đang tick.
+func countLabel(what string, n int) string {
+	if n == 0 {
+		return what + ": chưa chọn"
+	}
+	return fmt.Sprintf("%s: đã chọn %d", what, n)
+}
+
+// toggle thêm v vào list nếu chưa có, bỏ ra nếu đã có.
+func toggle[T comparable](list []T, v T) []T {
+	if i := slices.Index(list, v); i >= 0 {
+		return slices.Delete(list, i, i+1)
+	}
+	return append(list, v)
+}
+
+// extraLines viết skill và MCP server đã chọn thành các dòng nối vào sau một tin nhắn; không chọn gì thì rỗng.
+func extraLines(skills, servers []string) string {
+	out := ""
+	if len(skills) > 0 {
+		out += "\nSkill: " + strings.Join(skills, ", ")
+	}
+	if len(servers) > 0 {
+		out += "\nMCP server: " + strings.Join(servers, ", ")
+	}
+	return out
+}
+
+// skillNames là tên các skill trong thư viện.
+func (s *session) skillNames() []string {
+	list, _ := s.b.eng.Skills().List()
+	names := make([]string, len(list))
+	for i, sk := range list {
+		names[i] = sk.Name
+	}
+	return names
+}
+
+// mcpNames đổi id các MCP server thành tên; server đã bị xóa thì bỏ qua.
+func (s *session) mcpNames(ctx context.Context, ids []int64) []string {
+	var names []string
+	for _, id := range ids {
+		if m, err := s.b.st.GetMCPServer(ctx, id); err == nil {
+			names = append(names, m.Name)
+		}
+	}
+	return names
+}
+
+// byClaude cho biết người nhận có chạy bằng Claude Code không: agent thì xét provider của nó, cụm thì xét provider của cụm.
+func (s *session) byClaude(ctx context.Context, c store.TelegramChoice) bool {
+	id := c.ProviderID
+	if c.Assignee == store.AssigneeCrew {
+		crew, err := s.b.st.GetCrew(ctx, c.CrewID)
+		if err != nil {
+			return false
+		}
+		id = crew.ProviderID
+	}
+	p, err := s.b.st.GetProvider(ctx, id)
+	return err == nil && p.Kind == store.KindClaudeCLI
 }
 
 func (s *session) whoLabel(ctx context.Context, c store.TelegramChoice) string {
@@ -254,7 +367,7 @@ func (s *session) draftAction(ctx context.Context, msgID int64, draftID string, 
 		return stop("Đã hủy tạo task: " + d.title)
 
 	case "w":
-		d.choice, d.planFirst = store.TelegramChoice{}, false
+		d.choice, d.planFirst, d.skills, d.mcp = store.TelegramChoice{}, false, nil, nil
 		switch {
 		case arg == "last":
 			if d.choice = b.config().Last; s.lastLabel(ctx, d.choice) == "" {
@@ -295,6 +408,32 @@ func (s *session) draftAction(ctx context.Context, msgID int64, draftID string, 
 	case "plan":
 		d.planFirst = !d.planFirst
 
+	case "sk":
+		d.skillList, d.step = s.skillNames(), stepSkills
+
+	case "s":
+		i, ierr := strconv.Atoi(arg)
+		if d.step != stepSkills || ierr != nil || i < 0 || i >= len(d.skillList) {
+			return result{toast: "Nút này không còn dùng được."}
+		}
+		d.skills = toggle(d.skills, d.skillList[i])
+
+	case "mc":
+		d.step = stepMCP
+
+	case "c":
+		id, ierr := strconv.ParseInt(arg, 10, 64)
+		if d.step != stepMCP || ierr != nil {
+			return result{toast: "Nút này không còn dùng được."}
+		}
+		if _, gerr := b.st.GetMCPServer(ctx, id); gerr != nil && !slices.Contains(d.mcp, id) {
+			return result{toast: "MCP server này không còn trong danh sách."}
+		}
+		d.mcp = toggle(d.mcp, id)
+
+	case "ok":
+		d.step = stepConfirm
+
 	case "go":
 		return s.createDraft(ctx, d, d.choice.Assignee, true)
 
@@ -320,6 +459,7 @@ func (s *session) createDraft(ctx context.Context, d *draft, assignee string, ru
 	if auto {
 		f.ProjectID, f.ProviderID, f.CrewID, f.Model = d.choice.ProjectID, d.choice.ProviderID, d.choice.CrewID, d.choice.Model
 		f.PlanFirst = d.planFirst && assignee == store.AssigneeAgent
+		f.Skills, f.MCP = store.NameList(d.skills), store.IDList(d.mcp)
 	}
 	t, err := b.create(ctx, f, run)
 	b.setDraft(nil)
@@ -331,7 +471,7 @@ func (s *session) createDraft(ctx context.Context, d *draft, assignee string, ru
 	if auto {
 		b.rememberChoice(ctx, d.choice)
 	}
-	text := fmt.Sprintf("Đã tạo %s\n%s", head(t), assigneeLabel(t))
+	text := fmt.Sprintf("Đã tạo %s\n%s", head(t), assigneeLabel(t)) + extraLines(t.Skills, s.mcpNames(ctx, t.MCPIDs))
 	switch {
 	case run && f.PlanFirst:
 		text += "\nAgent vào hàng chờ để lập plan; workbench sẽ gửi plan cho bạn duyệt."

@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1374,5 +1375,240 @@ func TestNoteGoesToBacklog(t *testing.T) {
 	// Ghi chú không phải task.
 	if n := e.taskCount(); n != 0 {
 		t.Fatalf("/note không được tạo task, đang có %d", n)
+	}
+}
+
+func TestBoardCommands(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+
+	// Chưa có gì: mỗi lệnh nói rõ cột của nó đang trống.
+	for cmd, want := range map[string]string{
+		"/canlam": "Cột Cần làm đang trống", "/danglam": "Cột Đang làm đang trống", "/choduyet": "Cột Chờ duyệt đang trống",
+		"/xong": "Cột Xong đang trống", "/backlog": "Backlog đang trống",
+	} {
+		e.tg.text(me, cmd)
+		e.tg.expect(want)
+	}
+
+	// Mỗi trạng thái một task, đặt thẳng vào store để không có thông báo nào của agent chen vào. Trạng thái trong hàng
+	// chờ và đang chạy thì engine sẽ tự đổi tiếp, nên hai trạng thái đó chỉ kiểm tra là thuộc cột Đang làm.
+	for _, status := range []string{store.StatusQueued, store.StatusRunning} {
+		if !boardDoing.has(store.Task{Status: status}) {
+			t.Errorf("task %s phải thuộc cột Đang làm", status)
+		}
+	}
+	titles := map[string]string{
+		store.StatusTodo: "Việc mới", store.StatusFailed: "Việc lỗi", store.StatusCanceled: "Việc bị dừng",
+		store.StatusDoing:  "Việc tự làm",
+		store.StatusReview: "Việc chờ xem", store.StatusWaiting: "Việc đang hỏi",
+		store.StatusDone: "Việc đã xong", store.StatusDiscarded: "Việc đã bỏ",
+	}
+	order := []string{
+		store.StatusTodo, store.StatusFailed, store.StatusCanceled, store.StatusDoing,
+		store.StatusReview, store.StatusWaiting, store.StatusDiscarded, store.StatusDone,
+	}
+	ids := map[string]int64{}
+	for _, status := range order {
+		ids[status] = e.task(store.TaskFields{Title: titles[status]}).ID
+	}
+	// Task tạo sau (done) đóng trước, task tạo trước (discarded) đóng sau: cột Xong phải xếp theo lúc đóng.
+	for _, status := range []string{
+		store.StatusFailed, store.StatusCanceled, store.StatusDoing,
+		store.StatusReview, store.StatusWaiting, store.StatusDone, store.StatusDiscarded,
+	} {
+		if err := e.st.SetTaskStatus(e.ctx, ids[status], status, ""); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	columns := []struct {
+		cmd, head string
+		statuses  []string
+	}{
+		{"/canlam", "Cần làm (3 task):", []string{store.StatusTodo, store.StatusFailed, store.StatusCanceled}},
+		{"/danglam", "Đang làm (1 task):", []string{store.StatusDoing}},
+		{"/choduyet", "Chờ duyệt (2 task):", []string{store.StatusReview, store.StatusWaiting}},
+		{"/xong", "Xong (2 task):", []string{store.StatusDone, store.StatusDiscarded}},
+	}
+	for _, c := range columns {
+		e.tg.text(me, c.cmd)
+		list := e.tg.expect(c.head)
+		for status, id := range ids {
+			line := fmt.Sprintf("/t%d %s", id, titles[status])
+			if got, want := strings.Contains(list.Text, line), slices.Contains(c.statuses, status); got != want {
+				t.Errorf("%s: dòng %q có mặt: %t, phải là %t\n%s", c.cmd, line, got, want, list.Text)
+			}
+		}
+		if c.cmd == "/xong" && strings.Index(list.Text, "Việc đã bỏ") > strings.Index(list.Text, "Việc đã xong") {
+			t.Errorf("cột Xong phải xếp task vừa đóng lên trước:\n%s", list.Text)
+		}
+	}
+	// Tên tiếng Anh của cột cũng dùng được; bấm số task trong danh sách là mở thẻ của task đó.
+	e.tg.text(me, "/review")
+	e.tg.expect("Chờ duyệt (2 task):")
+	e.tg.text(me, fmt.Sprintf("/t%d", ids[store.StatusTodo]))
+	e.tg.expect(fmt.Sprintf("#%d Việc mới", ids[store.StatusTodo]))
+
+	// Cột dài: chỉ liệt kê columnLines task, phần còn lại ghi thành một dòng.
+	for i := range columnLines {
+		e.task(store.TaskFields{Title: fmt.Sprintf("Việc thêm %d", i)})
+	}
+	e.tg.text(me, "/canlam")
+	long := e.tg.expect(fmt.Sprintf("Cần làm (%d task):", columnLines+3))
+	if n := strings.Count(long.Text, "\n/t"); n != columnLines || !strings.Contains(long.Text, "… và 3 task khác") {
+		t.Errorf("cột dài: %d dòng task\n%s", n, long.Text)
+	}
+
+	// Backlog: chỉ mục chưa xong, dòng đầu của nội dung, kèm project và task đã tạo từ mục.
+	first, err := e.st.CreateBacklogItem(e.ctx, "Cho khách tự đổi mật khẩu\nqua email", e.project.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.LinkBacklog(e.ctx, ids[store.StatusTodo], []int64{first.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.CreateBacklogItem(e.ctx, "Báo cáo theo quý", 0); err != nil {
+		t.Fatal(err)
+	}
+	old, err := e.st.CreateBacklogItem(e.ctx, "Ý đã làm xong", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.UpdateBacklogItem(e.ctx, old.ID, old.Content, 0, true); err != nil {
+		t.Fatal(err)
+	}
+	e.tg.text(me, "/backlog")
+	notes := e.tg.expect("Backlog (2 mục):")
+	for _, want := range []string{
+		fmt.Sprintf("Mục %d — Cho khách tự đổi mật khẩu … · demo · đã tạo /t%d", first.ID, ids[store.StatusTodo]),
+		"— Báo cáo theo quý",
+	} {
+		if !strings.Contains(notes.Text, want) {
+			t.Errorf("danh sách backlog thiếu %q:\n%s", want, notes.Text)
+		}
+	}
+	if strings.Contains(notes.Text, "qua email") || strings.Contains(notes.Text, "Ý đã làm xong") {
+		t.Errorf("danh sách backlog chỉ ghi dòng đầu của mục chưa xong:\n%s", notes.Text)
+	}
+}
+
+// has cho biết tin nhắn có nút nào mang chữ chứa label không.
+func (m sentMsg) has(label string) bool {
+	for _, row := range m.Buttons {
+		for _, b := range row {
+			if strings.Contains(b.Text, label) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func TestNewTaskPicksSkillsAndMCP(t *testing.T) {
+	e := newEnv(t, true)
+	e.connect()
+	// toConfirm gõ /new rồi chọn người nhận, tới bước xác nhận.
+	toConfirm := func(title, who string, pickModel bool) sentMsg {
+		t.Helper()
+		e.tg.text(me, "/new "+title)
+		ask := e.tg.expect("Ai làm task này?")
+		e.tg.click(me, ask, ask.button(t, who))
+		if pickModel {
+			model := e.tg.expect("Dùng model nào?")
+			e.tg.click(me, model, model.button(t, "haiku"))
+		}
+		return e.tg.expect("Tạo task?")
+	}
+
+	// Thư viện skill trống và chưa khai báo MCP server: không có nút chọn nào.
+	confirm := toConfirm("Việc trơn", "Agent: "+e.provider.Name, true)
+	if confirm.has("Skill") || confirm.has("MCP server") {
+		t.Errorf("chưa có gì để chọn thì không hiện nút: %+v", confirm.Buttons)
+	}
+	e.tg.click(me, confirm, confirm.button(t, "Hủy"))
+	e.tg.expect("Đã hủy tạo task")
+
+	for _, name := range []string{"viet-bao-cao", "soat-ma"} {
+		if _, err := e.eng.Skills().Save(name, "Skill thử "+name, "Làm theo các bước.", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mantis, err := e.st.CreateMCPServer(e.ctx, store.MCPServer{Name: "mantis", Kind: store.MCPStdio, Command: "mantis-mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	redmine, err := e.st.CreateMCPServer(e.ctx, store.MCPServer{Name: "redmine", Kind: store.MCPStdio, Command: "redmine-mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	confirm = toConfirm("Việc có đồ nghề", "Agent: "+e.provider.Name, true)
+	confirm.button(t, "Skill: chưa chọn")
+	e.tg.click(me, confirm, confirm.button(t, "MCP server: chưa chọn"))
+	servers := e.tg.expect("Agent được dùng MCP server nào?")
+	e.tg.click(me, servers, servers.button(t, "☐ mantis"))
+	servers = e.tg.expect("Agent được dùng MCP server nào?")
+	e.tg.click(me, servers, servers.button(t, "☐ redmine"))
+	servers = e.tg.expect("Agent được dùng MCP server nào?")
+	// Bấm lại là bỏ tick.
+	e.tg.click(me, servers, servers.button(t, "☑ redmine"))
+	servers = e.tg.expect("Agent được dùng MCP server nào?")
+	servers.button(t, "☑ mantis")
+	servers.button(t, "☐ redmine")
+	e.tg.click(me, servers, servers.button(t, "Chọn xong"))
+	confirm = e.tg.expect("Tạo task?")
+	if !strings.Contains(confirm.Text, "MCP server: mantis") || strings.Contains(confirm.Text, "redmine") {
+		t.Errorf("bước xác nhận sau khi chọn MCP server: %q", confirm.Text)
+	}
+
+	e.tg.click(me, confirm, confirm.button(t, "Skill: chưa chọn"))
+	skills := e.tg.expect("Agent được dùng skill nào?")
+	e.tg.click(me, skills, skills.button(t, "☐ viet-bao-cao"))
+	skills = e.tg.expect("Agent được dùng skill nào?")
+	e.tg.click(me, skills, skills.button(t, "☐ soat-ma"))
+	skills = e.tg.expect("Agent được dùng skill nào?")
+	e.tg.click(me, skills, skills.button(t, "Chọn xong"))
+	confirm = e.tg.expect("Tạo task?")
+	if !strings.Contains(confirm.Text, "Skill: soat-ma, viet-bao-cao") {
+		t.Errorf("bước xác nhận sau khi chọn skill: %q", confirm.Text)
+	}
+	confirm.button(t, "Skill: đã chọn 2")
+	confirm.button(t, "MCP server: đã chọn 1")
+	// Nút của bước chọn đã đóng không còn tick được nữa.
+	e.tg.click(me, skills, skills.button(t, "viet-bao-cao"))
+
+	e.tg.click(me, confirm, confirm.button(t, "Tạo, chưa chạy"))
+	done := e.tg.expect("Đã tạo #1 Việc có đồ nghề")
+	if !strings.Contains(done.Text, "Skill: soat-ma, viet-bao-cao") || !strings.Contains(done.Text, "MCP server: mantis") {
+		t.Errorf("tin báo đã tạo: %q", done.Text)
+	}
+	task, err := e.st.GetTask(e.ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(task.Skills, []string{"soat-ma", "viet-bao-cao"}) || !slices.Equal(task.MCPIDs, []int64{mantis.ID}) || len(task.MCPTools) != 0 {
+		t.Errorf("task tạo qua Telegram: skill %v, MCP %v, tool %v (không được có %d)", task.Skills, task.MCPIDs, task.MCPTools, redmine.ID)
+	}
+
+	// Task kế tiếp bắt đầu lại từ chưa chọn gì, kể cả khi bấm "Như lần trước".
+	e.tg.text(me, "/new Việc sau")
+	ask := e.tg.expect("Ai làm task này?")
+	e.tg.click(me, ask, ask.button(t, "Như lần trước"))
+	confirm = e.tg.expect("Tạo task?")
+	confirm.button(t, "Skill: chưa chọn")
+	confirm.button(t, "MCP server: chưa chọn")
+	e.tg.click(me, confirm, confirm.button(t, "Hủy"))
+	e.tg.expect("Đã hủy tạo task")
+
+	// Agent không chạy bằng Claude Code: chọn được skill, không có MCP server.
+	other, err := e.st.CreateProvider(e.ctx, store.Provider{Name: "may-khac", Kind: store.KindOpenAI, BaseURL: "http://127.0.0.1:1", Models: []string{"m1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	confirm = toConfirm("Việc cho máy khác", "Agent: "+other.Name, false)
+	if !confirm.has("Skill: chưa chọn") || confirm.has("MCP server") {
+		t.Errorf("agent không phải Claude Code: %+v", confirm.Buttons)
 	}
 }
