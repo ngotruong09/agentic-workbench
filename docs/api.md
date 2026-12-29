@@ -46,7 +46,7 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | POST | `/tasks/{id}/comments` | `{"body", "run"}` |
 | GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án; `noGit` là `true` khi thư mục đó không dùng git, lúc này `stat` và `patch` để trống |
 | POST | `/tasks/{id}/open` | `{"worktree"}`: `false` mở thư mục dự án của task; `true` mở worktree riêng, chỉ task tạo từ bản cũ mới có |
-| POST | `/tasks/{id}/open-vscode` | Mở phiên Claude Code của task trong VS Code: mở thư mục agent đã làm rồi bảo tiện ích Claude Code mở lại phiên. Trả `{"path"}`. 409 nếu task không chạy bằng Claude Code, chưa có phiên (trường `claudeSession` của task là `false`), đang trong hàng chờ hoặc đang chạy, hoặc máy không có VS Code |
+| POST | `/tasks/{id}/open-session` | Mở phiên Claude Code của task trong một cửa sổ lệnh trên máy: ở thư mục agent đã làm, chạy `claude --resume <mã phiên>`. Trả `{"path"}`. 409 nếu task không chạy bằng Claude Code, chưa có phiên (trường `claudeSession` của task là `false`), đang trong hàng chờ hoặc đang chạy, hoặc không mở được cửa sổ lệnh |
 | GET | `/runs/{id}/events?after=` | Log của lần chạy |
 | GET | `/runs/{id}/stream` | Log trực tiếp qua SSE, kết thúc bằng sự kiện `done` |
 
@@ -118,7 +118,7 @@ Mục backlog không phải task: không có người nhận, không chạy, kh�
 | DELETE | `/chats/{id}` | Xóa phiên cùng file đính kèm. 409 nếu agent đang trả lời |
 | POST | `/chats/{id}/messages` | `{"text", "files": [{"name", "data": "<base64>"}], "finalize"}`. `finalize: true` là nhờ agent chốt danh sách task. Trả tin nhắn của bạn ngay; câu trả lời của agent đọc qua GET. 409 nếu agent đang trả lời hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/stop` | Dừng lượt trả lời đang chạy; trả `{"stopped"}` |
-| POST | `/chats/{id}/open-vscode` | Mở phiên Claude Code của phiên chat trong VS Code, ở thư mục của project gắn với phiên hoặc thư mục riêng của phiên. Trả `{"path"}`. 409 nếu phiên không dùng Claude Code, chưa có lượt trả lời nào, agent đang trả lời, hoặc máy không có VS Code |
+| POST | `/chats/{id}/open-session` | Mở phiên Claude Code của phiên chat trong một cửa sổ lệnh trên máy, ở thư mục của project gắn với phiên hoặc thư mục riêng của phiên. Trả `{"path"}`. 409 nếu phiên không dùng Claude Code, chưa có lượt trả lời nào, agent đang trả lời, hoặc không mở được cửa sổ lệnh |
 | POST | `/chats/{id}/compact` | Nhờ agent tóm gọn ngữ cảnh của phiên; chạy ở nền như một lượt trả lời và trả về phiên. 409 nếu agent đang trả lời, phiên chưa có gì để tóm gọn, hoặc đã chạm trần token ngày |
 | POST | `/chats/{id}/tasks` | `{"messageId", "lines"}`: tạo các task có số thứ tự trong `lines` từ danh sách ở tin nhắn `messageId`, vào Cần làm. Còn task lỗi hoặc đã tạo rồi thì trả 400 và không tạo task nào. Task nào agent ghi kèm mục backlog (`backlog` trong danh sách) thì được nối với các mục đó; số không phải mục nào thì bị bỏ qua |
 | GET | `/chats/{id}/files/{name}` | Một file đính kèm của phiên |

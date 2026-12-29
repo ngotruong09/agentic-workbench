@@ -53,24 +53,24 @@ func (s *server) openTask(r *http.Request) (any, error) {
 	return map[string]string{"path": path}, err
 }
 
-// openTaskSessionInVSCode mở phiên làm việc Claude Code của task trong VS Code trên máy. Chỉ giao diện dùng; cổng MCP
-// và Telegram không có.
-func (s *server) openTaskSessionInVSCode(r *http.Request) (any, error) {
+// openTaskSession mở phiên làm việc Claude Code của task trong một cửa sổ lệnh trên máy (claude --resume). Chỉ giao
+// diện dùng; cổng MCP và Telegram không có.
+func (s *server) openTaskSession(r *http.Request) (any, error) {
 	id, err := pathID(r)
 	if err != nil {
 		return nil, err
 	}
-	path, err := s.engine.OpenTaskSessionInVSCode(r.Context(), id)
+	path, err := s.engine.OpenTaskSession(r.Context(), id)
 	return map[string]string{"path": path}, err
 }
 
-// openChatSessionInVSCode mở phiên Claude Code của một phiên chat trong VS Code trên máy. Chỉ giao diện dùng.
-func (s *server) openChatSessionInVSCode(r *http.Request) (any, error) {
+// openChatSession mở phiên Claude Code của một phiên chat trong một cửa sổ lệnh trên máy. Chỉ giao diện dùng.
+func (s *server) openChatSession(r *http.Request) (any, error) {
 	id, err := pathID(r)
 	if err != nil {
 		return nil, err
 	}
-	path, err := s.engine.OpenChatSessionInVSCode(r.Context(), id)
+	path, err := s.engine.OpenChatSession(r.Context(), id)
 	return map[string]string{"path": path}, err
 }
 

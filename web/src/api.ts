@@ -52,7 +52,7 @@ export interface Task {
   continueFrom: number | null;
   /** Tóm gọn bản sao phiên của task đó trước khi làm. Chỉ true khi continueFrom khác null. */
   continueCompact: boolean;
-  /** Task đang giữ một phiên Claude Code, tức là có phiên để mở trong VS Code. */
+  /** Task đang giữ một phiên Claude Code, tức là có phiên để mở lại trong cửa sổ lệnh. */
   claudeSession: boolean;
   blockedBy: number[];
   /** Tiến độ của lần chạy đang diễn ra; null khi task không chạy. */
@@ -851,9 +851,9 @@ export const api = {
   deleteProject: (id: number) => request<unknown>("DELETE", `/api/projects/${id}`),
   openProjectFolder: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open`),
   openProjectInVSCode: (id: number) => request<{ path: string }>("POST", `/api/projects/${id}/open-vscode`),
-  /** Mở phiên Claude Code của task (hoặc của phiên chat) trong VS Code trên máy; trả về thư mục đã mở. */
-  openTaskSession: (id: number) => request<{ path: string }>("POST", `/api/tasks/${id}/open-vscode`),
-  openChatSession: (id: number) => request<{ path: string }>("POST", `/api/chats/${id}/open-vscode`),
+  /** Mở phiên Claude Code của task (hoặc của phiên chat) trong một cửa sổ lệnh trên máy; trả về thư mục đã mở. */
+  openTaskSession: (id: number) => request<{ path: string }>("POST", `/api/tasks/${id}/open-session`),
+  openChatSession: (id: number) => request<{ path: string }>("POST", `/api/chats/${id}/open-session`),
   openLogFolder: () => request<{ path: string }>("POST", "/api/logs/open"),
 
   mcpInfo: () => get<McpInfo>("/api/mcp-info"),

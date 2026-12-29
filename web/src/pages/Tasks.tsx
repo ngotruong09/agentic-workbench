@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type BacklogItem, type BulkDeleteResult, type ManualStatus, type Task, type TaskStatus } from "../api";
 import { BacklogColumn } from "../Backlog";
+import { OpenSession } from "../OpenSession";
 import { BulkDeleteBar, BulkDeleteReport, fold, useSelection } from "../BulkDelete";
 import { TaskDialog } from "../TaskDialog";
 import {
@@ -389,6 +390,7 @@ export default function TasksPage() {
                       onSelect={(on) => selection.set([task.id], on)}
                       onDragStart={() => setDragging(task)}
                       onDragEnd={() => (setDragging(null), setOver(null))}
+                      onNote={(ok, text) => (ok ? (setError(""), setNotice(`#${task.id}: ${text}`)) : (setNotice(""), setError(`#${task.id}: ${text}`)))}
                     />
                   </li>
                 ))}
@@ -434,10 +436,19 @@ export default function TasksPage() {
   );
 }
 
-function TaskCard(props: { task: Task; selected: boolean; onSelect: (on: boolean) => void; onDragStart: () => void; onDragEnd: () => void }) {
+function TaskCard(props: {
+  task: Task;
+  selected: boolean;
+  onSelect: (on: boolean) => void;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onNote: (ok: boolean, text: string) => void;
+}) {
   const { task } = props;
+  // Task của agent Claude Code đã chạy thì có phiên để mở lại trong cửa sổ lệnh.
+  const session = task.assignee === "agent" && task.claudeSession;
   return (
-    <div className={props.selected ? "tcard-box tcard-selected" : "tcard-box"}>
+    <div className={`tcard-box${props.selected ? " tcard-selected" : ""}${session ? " tcard-has-session" : ""}`}>
       {/* Ô tick nằm ngoài đường dẫn của thẻ, để bấm chọn không mở trang chi tiết. */}
       <input
         type="checkbox"
@@ -447,6 +458,15 @@ function TaskCard(props: { task: Task; selected: boolean; onSelect: (on: boolean
         aria-label={`Chọn task #${task.id} ${task.title}`}
         title="Chọn task này"
       />
+      {/* Nút mở phiên cũng nằm ngoài đường dẫn của thẻ, cạnh ô tick. */}
+      {session && (
+        <OpenSession
+          open={() => api.openTaskSession(task.id)}
+          disabled={task.status === "queued" || task.status === "running"}
+          why="Agent đang chạy task này. Chờ agent chạy xong rồi mở phiên."
+          onNote={props.onNote}
+        />
+      )}
       <TaskCardLink task={task} onDragStart={props.onDragStart} onDragEnd={props.onDragEnd} />
     </div>
   );

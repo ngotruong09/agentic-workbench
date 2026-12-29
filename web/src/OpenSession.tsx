@@ -2,10 +2,21 @@ import { useEffect, useState } from "react";
 import { Icon, message } from "./ui";
 
 /**
- * Nút icon nhỏ mở phiên làm việc Claude Code (của một task hoặc một phiên chat) trong VS Code trên máy.
- * open gọi workbench: nó mở thư mục của phiên bằng VS Code rồi bảo tiện ích Claude Code mở lại đúng phiên đó.
+ * Nút icon nhỏ mở phiên làm việc Claude Code (của một task hoặc một phiên chat) để đọc và gõ tiếp.
+ * open gọi workbench: nó mở một cửa sổ lệnh ở thư mục của phiên và chạy `claude --resume` với mã phiên đó.
  */
-export function OpenSession({ open, disabled, why }: { open: () => Promise<{ path: string }>; disabled?: boolean; why?: string }) {
+export function OpenSession({
+  open,
+  disabled,
+  why,
+  onNote,
+}: {
+  open: () => Promise<{ path: string }>;
+  disabled?: boolean;
+  why?: string;
+  /** Có thì lời báo được đưa ra ngoài (ví dụ dòng thông báo của bảng task) thay vì hiện cạnh nút; nút cũng nhỏ lại cho vừa thẻ. */
+  onNote?: (ok: boolean, text: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   useEffect(() => {
@@ -13,29 +24,37 @@ export function OpenSession({ open, disabled, why }: { open: () => Promise<{ pat
     const timer = window.setTimeout(() => setNote(null), 12000);
     return () => window.clearTimeout(timer);
   }, [note]);
+  const tell = (ok: boolean, text: string) => (onNote ? onNote(ok, text) : setNote({ ok, text }));
   const run = () => {
     setBusy(true);
     setNote(null);
     open()
       .then(
-        (r) =>
-          setNote({
-            ok: true,
-            text: `Đã gửi sang VS Code (thư mục ${r.path}). Phiên hiện ra sau vài giây; nếu VS Code mở một cuộc trò chuyện trống thì bấm lại.`,
-          }),
-        (err) => setNote({ ok: false, text: message(err) }),
+        (r) => tell(true, `Đã mở một cửa sổ lệnh ở thư mục ${r.path}, Claude Code đang nối lại phiên này trong đó.`),
+        (err) => tell(false, message(err)),
       )
       .finally(() => setBusy(false));
   };
-  const label = "Mở phiên này trong VS Code";
+  const label = "Mở phiên này bằng Claude Code trong một cửa sổ lệnh";
+  const button = (
+    <button
+      type="button"
+      className={onNote ? "ghost icon-btn open-session-small" : "ghost icon-btn"}
+      disabled={disabled || busy}
+      title={disabled && why ? why : busy ? "Đang mở cửa sổ lệnh…" : label}
+      aria-label={label}
+      onClick={run}
+    >
+      <Icon name="terminal" size={onNote ? 14 : 16} />
+    </button>
+  );
+  if (onNote) return button;
   return (
     <span className="open-session">
-      <button type="button" className="ghost icon-btn" disabled={disabled || busy} title={disabled && why ? why : label} aria-label={label} onClick={run}>
-        <Icon name="code" size={15} />
-      </button>
+      {button}
       {busy && (
         <span className="muted small" role="status">
-          Đang mở VS Code…
+          Đang mở cửa sổ lệnh…
         </span>
       )}
       {note && (

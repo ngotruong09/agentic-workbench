@@ -280,7 +280,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
             <OpenSession
               open={() => api.openTaskSession(task.id)}
               disabled={busyWithAgent}
-              why="Agent đang chạy task này. Chờ agent chạy xong rồi mở phiên trong VS Code."
+              why="Agent đang chạy task này. Chờ agent chạy xong rồi mở phiên."
             />
           )}
         </div>

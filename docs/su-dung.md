@@ -301,12 +301,12 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Mở thư mục.** Nút mở thư mục của project có ở Cài đặt và ở trang của task; thư mục mở bằng trình quản lý file của máy. Ở Cài đặt, mỗi project còn có nút **Mở bằng VS Code** để mở thẳng thư mục đó trong VS Code; máy chưa cài VS Code thì workbench báo là không tìm thấy.
 
-**Mở phiên của agent trong VS Code.** Task giao cho agent Claude Code, sau khi đã chạy ít nhất một lần, có một nút nhỏ hình `</>` cạnh chữ **Trao đổi**; phiên chat với agent Claude Code có nút đó ở đầu phiên. Bấm vào thì workbench mở thư mục dự án bằng VS Code, rồi tiện ích Claude Code trong VS Code mở lại đúng phiên đó: bạn đọc được mọi thứ agent đã làm và gõ tiếp ngay tại đó.
+**Mở phiên của agent để đọc và gõ tiếp.** Task giao cho agent Claude Code, sau khi đã chạy ít nhất một lần, có một nút nhỏ hình cửa sổ lệnh: trên thẻ của task ở bảng (cạnh ô tick) và cạnh chữ **Trao đổi** ở trang của task. Phiên chat với agent Claude Code có nút đó ở đầu phiên. Bấm vào thì workbench mở một cửa sổ lệnh ở đúng thư mục agent đã làm và chạy `claude --resume` với mã phiên đó: Claude Code hiện lại mọi thứ agent đã làm và bạn gõ tiếp ngay tại đó.
 
-- Máy cần có VS Code và tiện ích Claude Code. Lần đầu VS Code hỏi có cho tiện ích mở link không: bấm **Open** (tick “Do not ask me again” để lần sau khỏi hỏi).
-- Phiên hiện ra sau vài giây. Nếu VS Code mở một cuộc trò chuyện trống thì bấm lại nút lần nữa: link đã tới nhầm cửa sổ của dự án khác.
-- Những gì bạn gõ tiếp trong VS Code nhập vào chính phiên đó: lần sau task chạy lại (hoặc bạn nhắn tiếp ở Chat), agent nhớ cả đoạn đó. Vì vậy nút bị khóa khi agent đang chạy; đừng cho task chạy lại khi phiên trong VS Code còn đang trả lời.
-- Phiên chat không gắn project chạy trong một thư mục riêng của workbench, nên VS Code mở thư mục đó chứ không phải một dự án của bạn.
+- Những gì bạn gõ tiếp nhập vào chính phiên đó: lần sau task chạy lại (hoặc bạn nhắn tiếp ở Chat), agent nhớ cả đoạn đó. Vì vậy nút bị khóa khi agent đang chạy; đừng cho task chạy lại khi cửa sổ lệnh còn đang trả lời.
+- Trong cửa sổ lệnh, Claude Code chạy với quyền của một phiên thường trên máy bạn, không theo các giới hạn workbench đặt cho agent (ví dụ phiên chat chỉ đọc).
+- Phiên chat không gắn project chạy trong một thư mục riêng của workbench, nên cửa sổ lệnh mở ở thư mục đó chứ không phải một dự án của bạn.
+- Phiên do workbench chạy không mở được trong tiện ích Claude Code của VS Code (tiện ích chỉ mở phiên do chính nó hoặc dòng lệnh tạo), nên workbench dùng cửa sổ lệnh.
 - Chỉ có với agent Claude Code. Agent dùng provider chuẩn OpenAI và cụm agent không có phiên kiểu này. Nút chỉ có trên giao diện, không có qua Telegram hay cổng MCP.
 
 ## Theo dõi agent đang chạy

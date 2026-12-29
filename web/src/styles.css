@@ -1481,6 +1481,21 @@ button.danger:hover:not(:disabled) {
   padding-right: 26px;
 }
 
+/* Nút mở phiên Claude Code đứng cạnh ô tick; hàng đầu của thẻ chừa thêm chỗ cho nó. */
+button.open-session-small {
+  position: absolute;
+  top: 8px;
+  right: 34px;
+  z-index: 1;
+  padding: 4px 5px;
+  line-height: 0;
+  border-radius: 6px;
+}
+
+.tcard-has-session .tcard-top {
+  padding-right: 58px;
+}
+
 .tcard-selected .tcard {
   border-color: var(--accent);
   background: var(--accent-soft);
@@ -1705,7 +1720,7 @@ button.danger:hover:not(:disabled) {
   border-left: 3px solid var(--gold);
 }
 
-/* Tên mục Trao đổi và nút mở phiên trong VS Code nằm trên một hàng. */
+/* Tên mục Trao đổi và nút mở phiên Claude Code nằm trên một hàng. */
 .thread-head {
   display: flex;
   flex-wrap: wrap;

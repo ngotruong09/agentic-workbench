@@ -553,7 +553,7 @@ type Task struct {
 	ContinueFrom *int64     `json:"continueFrom"` // task mà task này nối tiếp phiên làm việc; nil = phiên mới
 	// ContinueCompact: tóm gọn bản sao phiên của task kia trước khi làm. Chỉ true khi ContinueFrom khác nil.
 	ContinueCompact bool `json:"continueCompact"`
-	// ClaudeSession: task đang giữ một phiên Claude Code, tức là có phiên để mở trong VS Code.
+	// ClaudeSession: task đang giữ một phiên Claude Code, tức là có phiên để mở lại trong cửa sổ lệnh.
 	ClaudeSession bool       `json:"claudeSession"`
 	Tokens        int64      `json:"tokens"` // token mới (vào + ra) của mọi lần chạy
 	Cost          float64    `json:"cost"`

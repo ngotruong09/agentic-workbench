@@ -633,7 +633,7 @@ function Conversation(props: { id: number; providers: Provider[]; mcpServers: Mc
               <OpenSession
                 open={() => api.openChatSession(chat.id)}
                 disabled={running}
-                why="Agent đang trả lời. Chờ agent trả lời xong rồi mở phiên trong VS Code."
+                why="Agent đang trả lời. Chờ agent trả lời xong rồi mở phiên."
               />
             )}
             <button

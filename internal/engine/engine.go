@@ -66,11 +66,12 @@ type Engine struct {
 	chats     map[int64]context.CancelCauseFunc // phiên chat đang có agent trả lời → hàm dừng lượt đó
 	root      context.Context                   // context của Start: lượt chat sống theo nó chứ không theo request HTTP
 
-	skills     *skills.Library             // thư viện skill, nằm cạnh database
-	open       func(path string) error     // mở một thư mục bằng trình quản lý file của máy
-	vscode     func(path string) error     // mở một thư mục bằng VS Code
-	vscodeLink func(link string) error     // đưa một link vscode:// cho VS Code xử lý
-	notify     atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
+	skills *skills.Library         // thư viện skill, nằm cạnh database
+	open   func(path string) error // mở một thư mục bằng trình quản lý file của máy
+	vscode func(path string) error // mở một thư mục bằng VS Code
+	// terminal mở một cửa sổ lệnh mới ở một thư mục và chạy một chương trình trong đó.
+	terminal func(dir, program string, args ...string) error
+	notify   atomic.Pointer[func(Event)] // nơi nhận mọi sự kiện ghi vào nhật ký, xem SetNotify
 }
 
 // New tạo engine. dataDir là nơi đặt thư viện skill (và worktree của các task cũ); runners ánh xạ loại provider sang cách chạy.
@@ -91,7 +92,7 @@ func New(st *store.Store, dataDir string, runners map[string]runner.Runner) (*En
 		chats:  map[int64]context.CancelCauseFunc{},
 		skills: &skills.Library{Dir: filepath.Join(abs, "skills")},
 		open:   openFolder,
-		vscode: openInVSCode, vscodeLink: openVSCodeLink,
+		vscode: openInVSCode, terminal: openTerminal,
 	}, nil
 }
 
