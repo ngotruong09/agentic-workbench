@@ -4,7 +4,7 @@ Bảng việc cá nhân có agent AI làm thay. Bạn ghi việc cần làm thà
 
 Workbench chạy trên máy của bạn: một file chạy duy nhất, dữ liệu nằm trong một file SQLite, chỉ nghe trên localhost.
 
-![Bảng task: bốn cột Cần làm, Đang làm, Chờ duyệt, Xong, có một task agent đang chạy](docs/images/board.png)
+![Bảng task: năm cột Backlog, Cần làm, Đang làm, Chờ duyệt, Xong, có một task agent đang chạy](docs/images/board.png)
 
 Hình trong trang này chụp từ dữ liệu mẫu.
 
@@ -15,28 +15,36 @@ Hình trong trang này chụp từ dữ liệu mẫu.
 - [Công nghệ](#công-nghệ)
 - [Cài đặt nhanh](#cài-đặt-nhanh)
 - [Tài liệu](#tài-liệu)
+- [Đóng góp](#đóng-góp)
 
 ## Ý tưởng cốt lõi
 
 | | |
 |---|---|
 | **Giao việc như giao cho đồng nghiệp** | Viết việc cần làm thành task, chọn người nhận, rồi để agent chạy. Bạn không phải ngồi canh từng bước. |
+| **Từ ý tưởng tới task** | Ghi ý tưởng vào backlog, trò chuyện với agent để chia thành task, hoặc bấm một lần để tạo task từ mẫu đã soạn sẵn. |
 | **Ba kiểu người nhận việc** | Claude Code, một model bất kỳ qua endpoint chuẩn OpenAI, hoặc một cụm nhiều agent làm nối tiếp (CrewAI). Task cũng giao được cho chính bạn. |
 | **Bạn giữ quyền quyết định** | Agent không bao giờ tự commit. Bạn xem thay đổi rồi mới nhận kết quả; có thể bắt agent lập plan và chờ duyệt trước khi làm. |
 | **Chi phí có trần** | Đặt trần token cho mỗi ngày và cho mỗi task. Chạm trần thì agent dừng. |
-| **Nối được với công cụ khác** | Agent dùng thêm tool qua MCP server. Ngược lại, agent bên ngoài như Codex nối vào workbench để xem và tạo task. Bot Telegram báo tin và nhận lệnh khi bạn rời máy. |
+| **Nối được với công cụ khác** | Agent dùng thêm tool qua MCP server, bạn chọn tới từng tool. Ngược lại, agent bên ngoài như Codex nối vào workbench để xem và tạo task. Bot Telegram báo tin và nhận lệnh khi bạn rời máy. |
 
 ## Chức năng
 
 ### Bảng task
 
-Bốn cột: Cần làm, Đang làm, Chờ duyệt, Xong. Kéo thẻ của agent sang **Đang làm** là agent chạy; task có giờ bắt đầu thì tự chạy khi tới giờ. Thẻ đang chạy hiện agent đang làm gì, đã chạy bao lâu và dùng bao nhiêu token. Task có thể chờ task khác xong rồi mới chạy.
+Năm cột: Backlog, Cần làm, Đang làm, Chờ duyệt, Xong. Kéo thẻ của agent sang **Đang làm** là agent chạy; task có giờ bắt đầu thì tự chạy khi tới giờ. Thẻ đang chạy hiện agent đang làm gì, đã chạy bao lâu và dùng bao nhiêu token. Task có thể chờ task khác xong rồi mới chạy. Mỗi cột có ô tìm riêng, và chọn được nhiều task để xóa một lần.
 
 Chi tiết: [Bảng task](docs/su-dung.md#bảng-task) · [Điều khiển việc chạy](docs/su-dung.md#điều-khiển-việc-chạy) · [Theo dõi agent đang chạy](docs/su-dung.md#theo-dõi-agent-đang-chạy)
 
+### Backlog
+
+Cột đầu tiên của bảng là nơi ghi ý tưởng và user story chưa thành task: chữ tự do, gắn project hoặc không. Mục trong backlog không phải task, không có người nhận và không chạy. Khi đã rõ việc, tạo task từ một hoặc nhiều mục; mỗi mục nhớ những task đã sinh ra từ nó. Agent trong trang Chat đọc được backlog để cùng bạn chia việc, và bạn ghi thêm mục từ Telegram bằng lệnh `/note`.
+
+Chi tiết: [Backlog](docs/su-dung.md#backlog)
+
 ### Duyệt việc của agent
 
-Mở một task để đọc trả lời của agent. Muốn sửa thêm thì viết bình luận rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong cùng phiên, vẫn nhớ việc trước đó.
+Mở một task để đọc trả lời của agent. Muốn sửa thêm thì viết bình luận rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong cùng phiên, vẫn nhớ việc trước đó. Task nào hay lặp lại thì bấm **Lưu thành mẫu**.
 
 ![Trang chi tiết task: phần trao đổi giữa bạn và agent, các nút Nhận kết quả, Bỏ task](docs/images/task-review.png)
 
@@ -52,9 +60,21 @@ Mọi task dạng lưới có phân trang: lọc theo trạng thái, project, ng
 
 ![Danh sách task dạng lưới với các bộ lọc](docs/images/list.png)
 
+### Mẫu task và chuỗi tuần tự
+
+Soạn sẵn những task hay lặp lại; khi cần thì bấm **Tạo task**, chọn lại project, người nhận và ưu tiên nếu muốn. Mẫu được để trống project để dùng chung cho nhiều dự án: project chỉ phải chọn lúc tạo task.
+
+![Trang Mẫu task: lưới các mẫu độc lập, mẫu để trống project ghi Chọn khi tạo task](docs/images/templates.png)
+
+Ghép các mẫu thành **chuỗi tuần tự** để tạo cả dãy task một lần: task sau tự chờ task trước xong, nên chạy đúng thứ tự. Chuỗi có lựa chọn chung cho cả dãy và lựa chọn riêng cho từng bước, và có thể chạy liền mạch không chờ bạn duyệt giữa chừng.
+
+![Tab Chuỗi tuần tự: ba chuỗi, mỗi chuỗi là một dãy mẫu nối nhau](docs/images/chains.png)
+
+Chi tiết: [Mẫu task](docs/su-dung.md#mẫu-task)
+
 ### Chat với agent
 
-Trò chuyện để làm rõ công việc trước khi giao. Agent trong phiên chat xem được task, project và báo cáo của workbench, tạo và cho task chạy khi bạn yêu cầu, và dùng được các MCP server bạn tick cho phiên. Phiên dài thì phần cũ được tóm gọn để còn chỗ đi tiếp.
+Trò chuyện để làm rõ công việc trước khi giao. Agent trong phiên chat xem được task, backlog, project và báo cáo của workbench, tạo và cho task chạy khi bạn yêu cầu, và dùng được các MCP server bạn tick cho phiên. Trao đổi xong, bấm **Chốt danh sách task** để agent gom cuộc trò chuyện thành một bảng task cho bạn duyệt rồi tạo. Phiên dài thì phần cũ được tóm gọn để còn chỗ đi tiếp.
 
 ![Phiên chat: agent tra task và ticket rồi tạo ba task theo yêu cầu](docs/images/chat.png)
 
@@ -82,7 +102,7 @@ Việc lặp lại theo giờ, viết bằng biểu thức cron hoặc bấm nh�
 
 ### Skill và MCP server
 
-**Skill** là bản hướng dẫn cách làm một loại việc, đúng dạng skill của Claude Code; chọn skill cho từng task hoặc từng lịch. **MCP server** cho agent thêm tool, ví dụ tra cứu database hay hệ thống nội bộ; tick server cho từng task hoặc từng phiên chat. Workbench kèm sẵn hai MCP server chạy riêng cho MantisBT và Redmine.
+**Skill** là bản hướng dẫn cách làm một loại việc, đúng dạng skill của Claude Code; chọn skill cho từng task hoặc từng lịch. **MCP server** cho agent thêm tool, ví dụ tra cứu database hay hệ thống nội bộ; tick server cho từng task, từng mẫu task hoặc từng phiên chat, và chọn riêng những tool cần dùng của mỗi server để đỡ tốn token. Workbench kèm sẵn hai MCP server chạy riêng cho MantisBT và Redmine.
 
 ![Thư viện skill](docs/images/skills.png)
 
@@ -92,7 +112,7 @@ Chi tiết: [Skill và MCP server](docs/agent.md#skill-và-mcp-server) · [MCP s
 
 Báo cáo theo tuần, tháng hoặc năm, so với kỳ trước: task tạo mới và task xong, lần chạy của agent, token, chi phí, task quá hạn, sự cố. Xuất được ra Excel.
 
-![Báo cáo tuần: các ô số liệu và hai biểu đồ cột](docs/images/reports.png)
+![Báo cáo tháng: các ô số liệu và hai biểu đồ cột](docs/images/reports.png)
 
 Trang **Mức dùng** cho biết token và chi phí theo ngày, theo model, theo task và phiên chat, so với trần bạn đặt.
 
@@ -102,7 +122,7 @@ Chi tiết: [Báo cáo](docs/su-dung.md#báo-cáo) · [Kiểm soát token](docs/
 
 ### Nối agent khác vào workbench
 
-Workbench tự là một MCP server với 39 tool chia 10 nhóm. Agent bên ngoài như Codex hay Claude Code ở terminal nối vào để xem và tạo task, cụm agent, skill, lịch. Bạn tick nhóm nào thì agent dùng được nhóm đó; các nhóm rủi ro tắt sẵn.
+Workbench tự là một MCP server với 39 tool chia 10 nhóm. Agent bên ngoài như Codex hay Claude Code ở terminal nối vào để xem và tạo task (kể cả từ mẫu và chuỗi), soạn mẫu task, cụm agent, skill, lịch, và đọc backlog. Bạn tick nhóm nào thì agent dùng được nhóm đó; các nhóm rủi ro tắt sẵn.
 
 ![Cài đặt: tick từng nhóm tool mà agent được dùng](docs/images/settings-mcp.png)
 
@@ -110,11 +130,11 @@ Chi tiết: [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md)
 
 ### Còn nữa
 
-- **Mẫu task**: soạn sẵn những task hay lặp lại, khi cần thì bấm một lần là có task mới; ghép các mẫu thành chuỗi tuần tự để tạo cả dãy task chạy nối nhau. Xem [Mẫu task](docs/su-dung.md#mẫu-task).
-- **Bot Telegram**: báo khi agent chạy xong, hỏi lại hoặc gặp sự cố; duyệt và giao việc ngay trong Telegram. Xem [Telegram](docs/telegram.md).
+- **Bot Telegram**: báo khi agent chạy xong, hỏi lại hoặc gặp sự cố; duyệt và giao việc, tạo task từ mẫu (`/mau`) và ghi ý tưởng vào backlog (`/note`) ngay trong Telegram. Xem [Telegram](docs/telegram.md).
 - **Cảnh báo agent kẹt**: báo khi một lần chạy im lặng quá lâu hoặc lặp mãi một thao tác.
 - **Log chi tiết**: mỗi ngày một file, tự che API key và token. Xem [Log chi tiết](docs/log-bao-mat.md#log-chi-tiết).
 - **Nhật ký**: mọi sự kiện trong workbench, có phân trang.
+- **Thu gọn menu**: menu bên trái và danh sách phiên chat thu lại được, nhường chỗ cho nội dung.
 - **Dùng như một ứng dụng Windows**: Edge hoặc Chrome cài giao diện thành ứng dụng có cửa sổ và icon riêng. Xem [Dùng như một ứng dụng Windows](docs/cai-dat.md#dùng-như-một-ứng-dụng-windows).
 - **Quyền của agent**: chọn agent được dùng tool nào, có được chạy lệnh shell hay không. Xem [Provider và quyền của agent](docs/agent.md#provider-và-quyền-của-agent).
 
@@ -165,14 +185,20 @@ Mở `http://127.0.0.1:7900` trên trình duyệt. Vào **Cài đặt** thêm m�
 | Trang | Nội dung |
 |---|---|
 | [Cài đặt](docs/cai-dat.md) | Cài từng bước, chuyển dữ liệu sang máy khác, cập nhật, lỗi thường gặp, tham số dòng lệnh |
-| [Hướng dẫn sử dụng](docs/su-dung.md) | Bắt đầu dùng, bảng task, chat, nơi agent làm việc, phiên và lịch sử, điều khiển việc chạy, theo dõi agent, trần token, báo cáo |
+| [Hướng dẫn sử dụng](docs/su-dung.md) | Bắt đầu dùng, bảng task, backlog, mẫu task, chat, nơi agent làm việc, phiên và lịch sử, điều khiển việc chạy, theo dõi agent, trần token, báo cáo |
 | [Provider, skill, MCP server và cụm agent](docs/agent.md) | Thêm provider, quyền của agent, skill, MCP server cho agent, dựng cụm agent |
 | [MCP server cho MantisBT và Redmine](docs/mcp-mantis-redmine.md) | Hai chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe`: cấu hình, tool, lưu ý |
 | [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md) | Cách nối Codex, Claude Code; 39 tool theo 10 nhóm; chọn agent được làm gì |
 | [Telegram](docs/telegram.md) | Tạo bot, ghép đôi, các lệnh và thông báo |
 | [Log chi tiết và bảo mật](docs/log-bao-mat.md) | File log, đọc log qua MCP, các giới hạn bảo mật |
-| [Phát triển](docs/phat-trien.md) | Chạy khi phát triển, test, cấu trúc mã nguồn |
+| [Phát triển](docs/phat-trien.md) | Chạy khi phát triển, test, các skill Claude Code cho người đóng góp, cấu trúc mã nguồn |
 | [API](docs/api.md) | Danh sách địa chỉ REST của workbench |
+
+## Đóng góp
+
+Mọi đóng góp đều được chào đón: làm trên bản fork của bạn rồi gửi pull request vào nhánh `main`. Việc lớn thì mở issue bàn trước khi viết mã.
+
+Repo có sẵn thư mục `.claude` cho người dùng Claude Code: hướng dẫn chung của dự án và các skill cho việc hay làm (build, kiểm tra, chạy thử trên dữ liệu tạm, thêm tính năng, gửi thay đổi). Xem [Phát triển](docs/phat-trien.md).
 
 ## Giấy phép
 
