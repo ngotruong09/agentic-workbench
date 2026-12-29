@@ -422,6 +422,7 @@ export default function TasksPage() {
           providers={providers.data ?? []}
           crews={crews.data?.crews ?? []}
           openTasks={all.filter((t) => OPEN.has(t.status))}
+          allTasks={all}
           onClose={() => setDialog(null)}
           onSaved={() => {
             void tasks.reload();

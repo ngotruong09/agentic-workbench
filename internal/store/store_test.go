@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -594,6 +595,60 @@ func TestUpgradeAddsFableToClaudeModels(t *testing.T) {
 	}
 }
 
+// Database của bản trước khi có nối tiếp phiên: task và chuỗi cũ không nối phiên nào. Task nối tiếp phiên của một task
+// bị xóa thì quay về phiên mới chứ không hỏng.
+func TestUpgradeAddsContinueFrom(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN continue_from") })
+	for _, q := range append(slices.Clone(migrations[:old]),
+		`INSERT INTO projects (id, name, repo_path, created_at) VALUES (1, 'demo', 'x', 1)`,
+		`INSERT INTO tasks (id, title, assignee, project_id, provider_id, model, created_at, updated_at) VALUES (1, 'việc cũ', 'agent', 1, 1, 'haiku', 1, 1)`,
+		`INSERT INTO task_chains (id, name, steps, created_at, updated_at) VALUES (1, 'chuỗi cũ', '[]', 1, 1)`,
+		fmt.Sprintf(`PRAGMA user_version = %d`, old)) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	first, err := st.GetTask(ctx, 1)
+	chain, cerr := st.GetTaskChain(ctx, 1)
+	if err != nil || cerr != nil || first.ContinueFrom != nil || chain.ShareSession {
+		t.Fatalf("sau khi nâng cấp: task %v (%v), chuỗi %v (%v)", first.ContinueFrom, err, chain.ShareSession, cerr)
+	}
+	next, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: "việc mới", Assignee: AssigneeAgent, ProjectID: 1, ProviderID: 1}, DependsOn: []int64{1}, ContinueFrom: 1})
+	if err != nil || next.ContinueFrom == nil || *next.ContinueFrom != 1 {
+		t.Fatalf("task nối tiếp phiên: %v (%v)", next.ContinueFrom, err)
+	}
+	if err := st.SetTaskContinue(ctx, next.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if next, _ = st.GetTask(ctx, next.ID); next.ContinueFrom != nil {
+		t.Fatalf("bỏ nối: %v", next.ContinueFrom)
+	}
+	st.SetTaskContinue(ctx, next.ID, 1)
+	if err := st.DeleteTask(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if next, err = st.GetTask(ctx, next.ID); err != nil || next.ContinueFrom != nil {
+		t.Fatalf("task trước bị xóa thì quay về phiên mới: %v (%v)", next.ContinueFrom, err)
+	}
+	chain.ShareSession = true
+	if chain, err = st.UpdateTaskChain(ctx, chain); err != nil || !chain.ShareSession {
+		t.Fatalf("lưu chuỗi nối tiếp phiên: %v (%v)", chain.ShareSession, err)
+	}
+}
+
 // Database của bản trước khi có effort: provider Claude Code có sẵn năm mức với high đứng đầu, provider chuẩn OpenAI
 // không có mức nào. Xóa trống danh sách ở Cài đặt rồi thì mở lại nó không tự quay về.
 func TestUpgradeGivesClaudeProviderEfforts(t *testing.T) {
@@ -603,7 +658,8 @@ func TestUpgradeGivesClaudeProviderEfforts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := len(migrations) - 1 // schema ngay trước khi thêm effort
+	// Schema ngay trước khi thêm effort.
+	old := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "ADD COLUMN efforts") })
 	for _, q := range append(slices.Clone(migrations[:old]),
 		`INSERT INTO providers (id, name, kind, base_url, models, created_at) VALUES (2, 'hub', 'openai', 'https://x/v1', 'm1', 1)`,
 		`INSERT INTO projects (id, name, repo_path, created_at) VALUES (1, 'demo', 'x', 1)`,

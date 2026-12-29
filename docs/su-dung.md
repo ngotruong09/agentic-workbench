@@ -78,7 +78,7 @@ Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần t�
   - File phải là `.xlsx` không mã hóa. Nếu Excel của bạn tự mã hóa file khi lưu (đặt mật khẩu, hoặc nhãn bảo mật của công ty), workbench báo lỗi và không đọc được file đó.
 - Bộ lọc được giữ khi bạn mở một task rồi quay lại, cho tới khi đóng tab.
 
-Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
+Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Sơ đồ, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
 
 **Sửa và xóa.**
 
@@ -136,7 +136,8 @@ Trang có hai lưới, đổi qua lại bằng hai nút **Mẫu độc lập** v
 - **Tạo task.** Bấm **Tạo task** trên chuỗi thì hiện hộp cho chọn lại ba ô chung (mở ra theo lựa chọn đã lưu trong chuỗi), kèm danh sách task sẽ tạo. Bấm **Tạo N task**: mỗi bước thành một task ở `Cần làm`, task sau đặt chạy sau task trước, không task nào tự chạy. Thứ chọn lại chỉ dùng cho lần tạo đó, chuỗi đã lưu không đổi. Muốn đổi riêng từng bước thì sửa chuỗi.
 - **Tạo và chạy.** Nút thứ hai trong hộp đó: tạo như trên, rồi cho chạy luôn. Bước đầu chạy ngay, các bước sau nằm hàng chờ và tự chạy khi bước trước đã `Xong`. Bước bạn tự làm thì chuỗi chờ bạn đánh dấu xong.
 - **Chạy liền mạch.** Mặc định bước sau chỉ chạy khi bạn đã nhận kết quả của bước trước, tức là chuỗi dừng ở từng bước chờ bạn duyệt. Tick **Chạy liền mạch** trên chuỗi thì các bước của agent trước bước cuối tự nhận kết quả và chuỗi chạy một mạch; bước cuối vẫn theo cài đặt của mẫu.
-- **Bước sau thấy gì.** Các bước làm chung một thư mục project thì bước sau thấy file bước trước đã sửa, nhưng không thấy cuộc trò chuyện của bước trước. Cần gì thì viết rõ trong nội dung của mẫu. Các bước đặt ở project khác nhau thì không thấy file của nhau.
+- **Bước sau thấy gì.** Các bước làm chung một thư mục project thì bước sau thấy file bước trước đã sửa, nhưng không thấy cuộc trò chuyện của bước trước. Cần gì thì viết rõ trong nội dung của mẫu, hoặc tick ô nối tiếp phiên dưới đây. Các bước đặt ở project khác nhau thì không thấy file của nhau.
+- **Các bước nối tiếp phiên của nhau.** Tick ô này trên chuỗi thì agent của mỗi bước bắt đầu với một bản sao những gì nó đã tìm hiểu và đã làm ở bước trước, thay vì bắt đầu lại từ đầu (xem [Nối tiếp phiên của task khác](#nối-tiếp-phiên-của-task-khác)). Mỗi bước nối phiên của bước gần nhất trước nó có cùng agent và cùng project; bước của cụm agent, của người, hoặc không có bước nào như vậy đứng trước thì chạy phiên mới. Các bước càng về sau càng tốn token vì mang theo trí nhớ của các bước trước.
 - **Trong form Task mới.** Ô **Dùng mẫu** chia hai nhóm: *Mẫu độc lập* điền sẵn form; *Chuỗi tuần tự* đổi form thành ba ô chọn chung và danh sách task sẽ tạo, kèm nút **Tạo N task** và **Tạo và chạy**.
 - Một bước trỏ tới mẫu đã bị xóa, hoặc tới mẫu đang hỏng, thì chuỗi hiện nhãn **Cần sửa** và không tạo task nào cho tới khi bạn sửa chuỗi hoặc chọn lại lúc tạo.
 - Chuỗi có bước giao cho agent mà chưa có project thì vẫn lưu được và không bị coi là hỏng; lưới ghi chú “chọn project chung khi tạo task”. Lúc tạo task, bạn chọn project chung trong hộp tạo task; còn bước nào thiếu project thì hộp báo rõ bước đó và không tạo task nào. Sửa mẫu là sửa luôn bước tương ứng của mọi chuỗi dùng nó; task đã tạo thì không đổi.
@@ -224,13 +225,14 @@ Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lầ
 | Tạo task mới | Mở một chat mới |
 | Bình luận rồi **Gửi và chạy tiếp**, hoặc chạy lại task | Mở lại chat cũ để nói tiếp |
 | Task b chạy sau task a trên cùng project | Chat mới: không nhớ chat cũ, chỉ thấy file trong thư mục |
+| Task b **nối tiếp phiên** của task a | Chép chat cũ thành một chat mới rồi nói tiếp ở chat mới |
 
 **Task của Claude Code.**
 
 - Claude Code tự lưu phiên, tại `~/.claude/projects/<đường dẫn thư mục dự án>/<id phiên>.jsonl`. Trong tên thư mục, các ký tự không phải chữ và số của đường dẫn được thay bằng `-`, ví dụ `D:\GITHUB\hana` thành `D--GITHUB-hana`. Đây cũng là nơi lưu các phiên bạn mở bằng Claude Code (terminal hoặc VS Code) ở thư mục đó.
 - Workbench chỉ giữ id phiên của từng task. Lần chạy sau của task, workbench gọi `claude -p --resume <id phiên>` và chỉ gửi thêm các bình luận agent chưa đọc; Claude Code tự nạp lại cuộc trò chuyện cũ.
 - Task càng nhiều lượt thì mỗi lượt sau càng tốn token, vì lịch sử cũ được nạp lại. Việc mới không liên quan thì nên tạo task mới.
-- Muốn task b biết việc task a đã làm: bình luận tiếp vào task a, hoặc ghi rõ trong đề bài của task b.
+- Muốn task b biết việc task a đã làm: cho task b nối tiếp phiên của task a (mục dưới), bình luận tiếp vào task a, hoặc ghi rõ trong đề bài của task b.
 - Nối tiếp một phiên của workbench từ terminal: chạy `claude --resume <id phiên>` trong thư mục dự án. Giao diện chưa hiện id phiên; id là tên file `.jsonl` trong thư mục nói trên. Chưa kiểm chứng việc các phiên này có hiện trong danh sách lịch sử của plugin VS Code hay không.
 
 **Task của provider chuẩn OpenAI.** Workbench tự lưu cuộc trò chuyện của task trong file database và gửi lại cả cuộc trò chuyện ở mỗi lần gọi model.
@@ -238,6 +240,23 @@ Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lầ
 **Task của cụm agent.** Cụm không nối phiên: mỗi lần chạy lại, cụm nhận lại cả đề bài kèm mọi bình luận của bạn.
 
 **Phiên chat** lưu và nối phiên theo đúng cách của task: Claude Code giữ phiên của nó và workbench chỉ giữ id phiên; với provider chuẩn OpenAI thì workbench giữ cả cuộc trò chuyện.
+
+### Nối tiếp phiên của task khác
+
+Một task có thể bắt đầu bằng trí nhớ của một task khác thay vì bắt đầu từ đầu. Hợp khi nhiều task nối nhau làm một việc lớn: task sau không phải tìm hiểu lại những gì task trước đã biết.
+
+- **Chép, không dùng chung.** Ở lần chạy đầu, task sau nhận một **bản sao** phiên của task trước rồi đi tiếp trên bản sao đó. Phiên của task trước giữ nguyên: chạy lại task trước sau này, nó không thấy phần của task sau. Từ lần chạy thứ hai, task sau dùng phiên của riêng nó như mọi task khác.
+- **Điều kiện.** Hai task cùng giao cho **một agent** (cùng provider) và cùng **project**. Task giao cho cụm agent hoặc do người làm thì không nối phiên được.
+- **Cũng là chờ.** Nối tiếp phiên của task nào thì tự chờ task đó xong mới chạy. Bỏ việc chờ là bỏ luôn việc nối phiên.
+- **Chọn ở đâu.** Trong hộp thoại task, mục **Chạy sau task khác**, ô **Phiên làm việc của agent**: “Phiên mới” (mặc định) hoặc “Nối tiếp phiên của #…”, kể cả task đã xong. Hoặc kéo thả trên trang **Sơ đồ**. Với chuỗi mẫu thì tick **Các bước nối tiếp phiên của nhau**.
+- **Nhiều task nối nhau.** Task 3 nối phiên task 2, task 2 nối phiên task 1 thì task 3 nhớ cả task 1 và task 2. Một task có thể được nhiều task khác nối vào (rẽ nhánh), nhưng mỗi task chỉ nối phiên của một task.
+- **Đã chạy thì khóa.** Agent đã bắt đầu làm task thì phiên đã chép xong, không đổi được nữa.
+- **Không nối được thì vẫn chạy.** Task trước chưa từng chạy, phiên của nó đã bị Claude Code xóa (Claude Code tự dọn phiên cũ), hoặc hai task không còn cùng agent và project: task sau chạy bằng phiên mới, và log của lần chạy cùng Nhật ký ghi rõ lý do.
+- **Cái giá.** Task nối tiếp phiên mang theo cả cuộc trò chuyện của task trước, nên tốn token hơn phiên mới. Phiên dài quá thì được tóm gọn như mục dưới, và chi tiết của các task đầu có thể mờ đi.
+
+Lịch định kỳ, bot Telegram và cổng MCP chưa đặt được việc nối tiếp phiên; task tạo từ đó chạy phiên mới. Task tạo từ chuỗi mẫu (kể cả qua Telegram và MCP) thì theo ô tick của chuỗi.
+
+**Trang Sơ đồ.** Mỗi task là một ô, xếp từ trái sang phải theo thứ tự chạy. Kéo nút tròn ở mép phải của một task rồi thả vào task khác để nối: task được thả vào chờ task kia xong và nối tiếp phiên của nó. Không tiện kéo thì bấm nút tròn rồi bấm task đích. Nét liền là chờ và nối tiếp phiên, nét đứt là chỉ chờ. Bấm vào một đường nối để đổi giữa hai kiểu hoặc xóa. Kéo giữa hai task không nối phiên được thì trang báo lý do và không nối gì. Trang lọc theo project; task đã xong ẩn sẵn, trừ task mà một task còn mở đang nối tới. Sơ đồ không lưu gì riêng: nó chỉ hiển thị và ghi đúng hai thông tin nằm trên task, là “chờ task nào” và “nối phiên của task nào”.
 
 ### Khi phiên quá dài: tóm gọn ngữ cảnh
 
@@ -265,7 +284,7 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Giờ bắt đầu.** Task ở cột “Cần làm” có thể hẹn giờ bắt đầu, mịn tới phút. Tới giờ, task giao cho agent hoặc cụm tự vào hàng chờ; task bạn tự làm chuyển sang “Đang làm”. Giờ đã lỡ lúc workbench tắt được chạy bù khi mở lại. Task còn phải chờ task khác thì vẫn chờ, dù đã tới giờ.
 
-**Phụ thuộc.** Task có thể khai báo phải chờ task khác. Nó nằm trong hàng chờ cho tới khi mọi task nó phụ thuộc đã xong: task của agent thì kết quả đã được nhận, task bạn tự làm thì bạn đã đánh dấu xong. Workbench không cho tạo vòng chờ lẫn nhau.
+**Phụ thuộc.** Task có thể khai báo phải chờ task khác. Nó nằm trong hàng chờ cho tới khi mọi task nó phụ thuộc đã xong: task của agent thì kết quả đã được nhận, task bạn tự làm thì bạn đã đánh dấu xong. Workbench không cho tạo vòng chờ lẫn nhau. Task chờ một task khác còn có thể [nối tiếp phiên](#nối-tiếp-phiên-của-task-khác) của task đó; trang **Sơ đồ** vẽ các quan hệ này và cho nối bằng kéo thả.
 
 **Duyệt plan trước khi làm.** Tùy chọn cho task giao cho một agent; cụm không có. Cho tới khi bạn duyệt, mỗi lần chạy agent chỉ có tool đọc và tìm kiếm (thêm tra cứu web nếu đang bật “dùng mọi tool”), không được cấp MCP server hay Chrome, và kết thúc bằng một bản plan. Bấm **Duyệt plan** để agent làm thật, hoặc viết bình luận rồi **Gửi và chạy tiếp** để agent sửa plan.
 

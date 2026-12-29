@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -95,8 +96,136 @@ func (e *Engine) SetDeps(ctx context.Context, taskID int64, deps []int64) error 
 		return err
 	}
 	e.log(ctx, "task.edited", &taskID, "Đổi thứ tự: "+depsText(want)+".")
+	// Nối tiếp phiên của task nào thì phải chờ task đó: thôi chờ là thôi nối. Task đã bắt đầu thì phiên đã chép xong,
+	// giữ lại để còn biết nó bắt đầu từ đâu.
+	if from := t.ContinueFrom; from != nil && !started(t) && !slices.Contains(want, *from) {
+		if err := e.st.SetTaskContinue(ctx, taskID, 0); err != nil {
+			return err
+		}
+		e.log(ctx, "task.edited", &taskID, fmt.Sprintf("Thôi nối tiếp phiên của task #%d vì task này không còn chờ nó: task sẽ chạy bằng phiên mới.", *from))
+	}
 	e.Wake()
 	return nil
+}
+
+// ---------- Nối tiếp phiên giữa các task ----------
+
+// started cho biết agent đã bắt đầu làm task (đã có lần chạy đầu): từ đó task có phiên của riêng nó.
+func started(t store.Task) bool { return t.Worktree != "" || t.BaseSHA != "" }
+
+// CheckContinue kiểm tra một task có các trường f (id taskID, 0 nếu chưa tạo) có nối tiếp được phiên của task from hay
+// không. Nối tiếp phiên là chép cuộc trò chuyện của agent, nên hai task phải cùng giao cho một agent và cùng project
+// (phiên của Claude Code gắn với thư mục làm việc). Task giao cho cụm agent hoặc cho người thì không có phiên để chép.
+func (e *Engine) CheckContinue(ctx context.Context, f store.TaskFields, taskID, from int64) error {
+	if from == taskID {
+		return Error("Task không thể nối tiếp phiên của chính nó.")
+	}
+	src, err := e.st.GetTask(ctx, from)
+	if errors.Is(err, store.ErrNotFound) {
+		return errorf("Task #%d không tồn tại.", from)
+	}
+	if err != nil {
+		return err
+	}
+	switch {
+	case f.Assignee != store.AssigneeAgent:
+		return Error("Chỉ task giao cho một agent mới nối tiếp phiên được. Task giao cho cụm agent hoặc do người làm thì không.")
+	case src.Assignee != store.AssigneeAgent:
+		return errorf("Task #%d không giao cho agent nên không có phiên làm việc để nối tiếp.", from)
+	case src.Status == store.StatusDiscarded:
+		return errorf("Task #%d đã bị bỏ nên không nối tiếp phiên của nó được.", from)
+	case src.ProviderID == nil || *src.ProviderID != f.ProviderID:
+		return errorf("Task #%d do agent %s làm, khác agent của task này. Hai task phải cùng một agent mới nối tiếp phiên được.", from, src.ProviderName)
+	case src.ProjectID == nil || *src.ProjectID != f.ProjectID:
+		return errorf("Task #%d thuộc project %s, khác project của task này. Hai task phải cùng project mới nối tiếp phiên được.", from, src.ProjectName)
+	}
+	return nil
+}
+
+// SetContinue chọn task mà task này nối tiếp phiên làm việc: ở lần chạy đầu, agent bắt đầu bằng một bản sao phiên của
+// task đó thay vì phiên trống. from bằng 0 là bỏ, task chạy bằng phiên mới. Nối tiếp phiên của task nào thì cũng chờ
+// task đó xong, nên task đó được thêm vào danh sách chờ nếu chưa có.
+func (e *Engine) SetContinue(ctx context.Context, taskID, from int64) error {
+	t, err := e.st.GetTask(ctx, taskID)
+	if err != nil {
+		return err
+	}
+	var cur int64
+	if t.ContinueFrom != nil {
+		cur = *t.ContinueFrom
+	}
+	if cur == from {
+		return nil
+	}
+	switch {
+	case t.Status == store.StatusQueued || t.Status == store.StatusRunning:
+		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi đổi phiên làm việc.")
+	case t.Closed():
+		return Error("Task đã đóng nên không đổi được phiên làm việc.")
+	case started(t):
+		return Error("Agent đã bắt đầu làm task này nên phiên làm việc của nó không đổi được nữa.")
+	}
+	if from == 0 {
+		if err := e.st.SetTaskContinue(ctx, taskID, 0); err != nil {
+			return err
+		}
+		e.log(ctx, "task.edited", &taskID, fmt.Sprintf("Thôi nối tiếp phiên của task #%d: task sẽ chạy bằng phiên mới.", cur))
+		return nil
+	}
+	if err := e.CheckContinue(ctx, t.Fields(), taskID, from); err != nil {
+		return err
+	}
+	if !slices.Contains(t.DependsOn, from) {
+		if err := e.SetDeps(ctx, taskID, append(slices.Clone(t.DependsOn), from)); err != nil {
+			return err
+		}
+	}
+	if err := e.st.SetTaskContinue(ctx, taskID, from); err != nil {
+		return err
+	}
+	e.log(ctx, "task.edited", &taskID, fmt.Sprintf("Nối tiếp phiên của task #%d: agent sẽ bắt đầu với những gì đã làm ở task đó.", from))
+	return nil
+}
+
+// inherit tìm phiên của task mà task đang chạy nối tiếp, dùng cho lần chạy đầu của nó. Không lấy được (task kia chưa
+// chạy, phiên đã mất, hai task không còn cùng agent và cùng thư mục) thì ok là false và lý do được ghi vào log của lần
+// chạy và nhật ký hoạt động: task vẫn chạy, bằng phiên mới.
+func (j *job) inherit(ctx context.Context) (from int64, sessionID, sessionData string, ok bool) {
+	if j.task.ContinueFrom == nil {
+		return 0, "", "", false
+	}
+	from = *j.task.ContinueFrom
+	skip := func(why string) (int64, string, string, bool) {
+		j.sessionNote(fmt.Sprintf("Không nối tiếp được phiên của task #%d: %s Task chạy bằng phiên mới.", from, why))
+		return from, "", "", false
+	}
+	src, err := j.e.st.GetTask(ctx, from)
+	switch {
+	case err != nil:
+		return skip("không đọc được task đó.")
+	case j.crew != nil || src.Assignee != store.AssigneeAgent || src.ProviderID == nil || *src.ProviderID != j.provider.ID:
+		return skip("hai task không cùng một agent.")
+	case src.ProjectID == nil || *src.ProjectID != j.project.ID || src.Worktree != "" || j.task.Worktree != "":
+		return skip("hai task không cùng thư mục làm việc.")
+	}
+	sessionID, sessionData, err = j.e.st.TaskSession(ctx, from)
+	if err != nil || (sessionID == "" && sessionData == "") {
+		return skip("task đó chưa có phiên làm việc nào (chưa chạy, hoặc phiên đã mất).")
+	}
+	j.Event(runner.EventSystem, fmt.Sprintf("Nối tiếp phiên của task #%d: agent bắt đầu với một bản sao những gì đã làm ở task đó. Phiên của task #%d giữ nguyên.", from, from))
+	return from, sessionID, sessionData, true
+}
+
+// sessionNote ghi một điều về phiên làm việc vào cả log của lần chạy và nhật ký hoạt động.
+func (j *job) sessionNote(msg string) {
+	j.Event(runner.EventSystem, msg)
+	j.e.log(j.bg, "run.session", &j.task.ID, msg)
+}
+
+// continueNote mở đầu lời giao của task nối tiếp phiên: agent đang ở giữa cuộc trò chuyện của task trước, cần biết đây
+// là một việc mới chứ không phải ghi chú thêm cho việc cũ.
+func continueNote(t store.Task, from int64) string {
+	return fmt.Sprintf("(Đây là một task mới, #%d, nối tiếp phiên làm việc của task #%d: những gì bạn đã tìm hiểu và đã làm ở trên vẫn dùng được, không cần làm lại. Task #%d đã kết thúc; việc cần làm bây giờ là task dưới đây.)\n\n", t.ID, from, from)
 }
 
 // reaches cho biết đi theo quan hệ "phải chờ" từ task from có tới được task to hay không.

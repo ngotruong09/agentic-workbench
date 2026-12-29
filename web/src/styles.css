@@ -4299,3 +4299,246 @@ fieldset.pick .pair {
   max-height: 70vh;
   overflow: auto;
 }
+
+/* ---------- Sơ đồ nối task ---------- */
+
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 0.86rem;
+}
+
+.flow-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.flow-sample {
+  width: 30px;
+  height: 0;
+  border-top: 1.6px dashed var(--muted);
+}
+
+.flow-sample-session {
+  border-top: 2.4px solid var(--info);
+}
+
+.flow-help {
+  max-width: 100ch;
+  margin: 0;
+}
+
+.flow {
+  max-height: calc(100vh - 300px);
+  min-height: 280px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--sunken);
+  background-image: radial-gradient(var(--border-strong) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+
+.flow-canvas {
+  position: relative;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.flow-links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.flow-links-top {
+  z-index: 4;
+}
+
+.flow-line,
+.flow-dragline {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  stroke-dasharray: 6 5;
+}
+
+.flow-edge-session .flow-line {
+  stroke: var(--info);
+  stroke-width: 2.4;
+  stroke-dasharray: none;
+}
+
+.flow-edge-chosen .flow-line {
+  stroke: var(--gold);
+}
+
+.flow-links marker path {
+  fill: var(--muted);
+}
+
+.flow-links #flow-arrow-session path {
+  fill: var(--info);
+}
+
+/* Vùng bấm rộng hơn nét vẽ, để dễ bấm trúng đường nối. */
+.flow-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+
+.flow-dragline {
+  stroke: var(--info);
+  stroke-width: 2.4;
+}
+
+.flow-node {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 9px 22px 9px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.flow-done {
+  background: color-mix(in srgb, var(--surface) 55%, var(--sunken));
+}
+
+.flow-done .flow-title {
+  color: var(--muted);
+}
+
+.flow-source {
+  border-color: var(--info);
+  box-shadow: 0 0 0 2px var(--info-soft);
+}
+
+.flow-over,
+.flow-pick:hover {
+  border-color: var(--info);
+  background: var(--info-soft);
+}
+
+.flow-pick {
+  cursor: pointer;
+}
+
+.flow-title {
+  overflow: hidden;
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.3;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flow-title:hover {
+  text-decoration: underline;
+}
+
+.flow-id {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.flow-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.flow-who {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.82rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Nút nối: kéo từ đây sang task khác. Vùng bấm 24px, chấm nhìn thấy nhỏ hơn. */
+.flow-node .flow-handle {
+  position: absolute;
+  top: 50%;
+  right: -12px;
+  z-index: 3;
+  width: 24px;
+  height: 24px;
+  margin-top: -12px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.flow-node .flow-handle::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 2px solid var(--info);
+  border-radius: 50%;
+  background: var(--surface);
+  transition: inset 0.12s, background-color 0.12s;
+}
+
+.flow-node .flow-handle:hover::before,
+.flow-node .flow-handle:focus-visible::before,
+.flow-node .flow-handle[aria-pressed="true"]::before {
+  inset: 2px;
+  background: var(--info);
+}
+
+.flow-node .flow-handle:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.flow-linking .flow-node {
+  user-select: none;
+}
+
+.flow-menu {
+  position: absolute;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 268px;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flow-node .flow-handle::before {
+    transition: none;
+  }
+}
+
+/* Ô chọn phiên làm việc trong hộp thoại task, nằm dưới danh sách task phải chờ. */
+.session-pick {
+  margin-top: 12px;
+}

@@ -298,6 +298,9 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	}
 	if req.SessionID != "" {
 		args = append(args, "--resume", req.SessionID)
+		if req.ForkSession {
+			args = append(args, "--fork-session")
+		}
 	}
 	for _, dir := range req.AddDirs {
 		args = append(args, "--add-dir", dir)
@@ -336,6 +339,10 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	}
 
 	res := Result{SessionID: req.SessionID}
+	if req.ForkSession {
+		// Phiên gốc là của task khác: chỉ nhận id của phiên mới do Claude Code báo về, không bao giờ trả lại id phiên gốc.
+		res.SessionID = ""
+	}
 	perMessage := map[string]claudeUsage{} // usage theo id tin nhắn, để không cộng trùng khi một tin nhắn phát nhiều sự kiện
 	// Số token ra trong sự kiện assistant được chụp lúc tin nhắn mới bắt đầu nên thấp hơn thực tế; con số đúng chỉ có
 	// ở sự kiện result cuối cùng. Trong lúc chạy (và khi bị dừng giữa chừng) thì ước lượng thêm từ độ dài nội dung

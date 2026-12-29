@@ -189,6 +189,9 @@ type TaskChain struct {
 	// AutoAccept: chạy liền mạch. Các bước trước bước cuối tự nhận kết quả khi agent chạy xong, để bước sau chạy tiếp
 	// mà không chờ bạn duyệt.
 	AutoAccept bool `json:"autoAccept"`
+	// ShareSession: nối tiếp phiên. Task của mỗi bước chép phiên làm việc của bước gần nhất trước nó có cùng agent và
+	// cùng project, nên agent bắt đầu với trí nhớ của các bước trước. Bước không có bước nào như vậy thì chạy phiên mới.
+	ShareSession bool `json:"shareSession"`
 	// Choice là project, người nhận và ưu tiên chọn chung cho cả chuỗi. Project và người nhận chỉ điền vào bước còn
 	// trống thứ đó; ưu tiên áp cho mọi bước không chọn ưu tiên riêng.
 	Choice TaskChoice `json:"choice"`
@@ -220,13 +223,13 @@ func (c TaskChain) StepFields(i int, t TaskTemplate, wide TaskChoice) TaskFields
 	return f
 }
 
-const chainSelect = `SELECT id, name, steps, auto_accept, choice, step_choices, created_at, updated_at FROM task_chains`
+const chainSelect = `SELECT id, name, steps, auto_accept, share_session, choice, step_choices, created_at, updated_at FROM task_chains`
 
 func scanChain(row interface{ Scan(...any) error }) (TaskChain, error) {
 	var c TaskChain
 	var steps, choice, stepChoices string
 	var created, updated int64
-	err := row.Scan(&c.ID, &c.Name, &steps, &c.AutoAccept, &choice, &stepChoices, &created, &updated)
+	err := row.Scan(&c.ID, &c.Name, &steps, &c.AutoAccept, &c.ShareSession, &choice, &stepChoices, &created, &updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TaskChain{}, ErrNotFound
 	}
@@ -292,8 +295,8 @@ func (s *Store) CreateTaskChain(ctx context.Context, c TaskChain) (TaskChain, er
 	now := nowMs()
 	choice, stepChoices := chainChoices(c)
 	res, err := s.db.ExecContext(ctx,
-		`INSERT INTO task_chains (name, steps, auto_accept, choice, step_choices, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		c.Name, chainSteps(c.Steps), c.AutoAccept, choice, stepChoices, now, now)
+		`INSERT INTO task_chains (name, steps, auto_accept, share_session, choice, step_choices, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.Name, chainSteps(c.Steps), c.AutoAccept, c.ShareSession, choice, stepChoices, now, now)
 	if err != nil {
 		return TaskChain{}, duplicate(err)
 	}
@@ -308,8 +311,8 @@ func (s *Store) CreateTaskChain(ctx context.Context, c TaskChain) (TaskChain, er
 func (s *Store) UpdateTaskChain(ctx context.Context, c TaskChain) (TaskChain, error) {
 	choice, stepChoices := chainChoices(c)
 	res, err := s.db.ExecContext(ctx,
-		`UPDATE task_chains SET name = ?, steps = ?, auto_accept = ?, choice = ?, step_choices = ?, updated_at = ? WHERE id = ?`,
-		c.Name, chainSteps(c.Steps), c.AutoAccept, choice, stepChoices, nowMs(), c.ID)
+		`UPDATE task_chains SET name = ?, steps = ?, auto_accept = ?, share_session = ?, choice = ?, step_choices = ?, updated_at = ? WHERE id = ?`,
+		c.Name, chainSteps(c.Steps), c.AutoAccept, c.ShareSession, choice, stepChoices, nowMs(), c.ID)
 	if err != nil {
 		return TaskChain{}, duplicate(err)
 	}

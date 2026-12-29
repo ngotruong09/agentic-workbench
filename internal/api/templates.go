@@ -425,7 +425,7 @@ func (s *server) mcpChainView(ctx context.Context, c store.TaskChain, templates 
 		}
 		steps = append(steps, step)
 	}
-	return map[string]any{"name": c.Name, "steps": steps, "autoAccept": c.AutoAccept, "problem": problem, "needsProject": lacks}, nil
+	return map[string]any{"name": c.Name, "steps": steps, "autoAccept": c.AutoAccept, "shareSession": c.ShareSession, "problem": problem, "needsProject": lacks}, nil
 }
 
 // mcpChainNamed tìm một chuỗi theo tên. Tên đúng từng chữ được ưu tiên; không có thì so không phân biệt hoa thường.

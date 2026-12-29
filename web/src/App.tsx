@@ -4,6 +4,7 @@ import { Icon, Meter, num, usePoll, useSavedFlag, type IconName } from "./ui";
 import ActivityPage from "./pages/Activity";
 import ChatPage from "./pages/Chat";
 import CrewsPage from "./pages/Crews";
+import FlowPage from "./pages/Flow";
 import GanttPage from "./pages/Gantt";
 import ReportsPage from "./pages/Reports";
 import SchedulesPage from "./pages/Schedules";
@@ -50,6 +51,13 @@ const NAV: { path: string; label: string; icon: IconName; title: string; desc: s
     icon: "gantt",
     title: "Biểu đồ Gantt",
     desc: "Các task theo thời gian: kế hoạch từ giờ bắt đầu tới hạn chót, thời gian agent thực chạy, và thứ tự giữa các task.",
+  },
+  {
+    path: "/flow",
+    label: "Sơ đồ",
+    icon: "flow",
+    title: "Sơ đồ nối task",
+    desc: "Kéo từ task này thả sang task kia để nối hai task: task sau chờ task trước xong, và agent bắt đầu với những gì nó đã làm ở task trước (nối tiếp phiên).",
   },
   {
     path: "/crews",
@@ -122,7 +130,7 @@ export default function App() {
   const [mini, toggleMini] = useSavedFlag(MINI_KEY);
   const section = "/" + (route.split("/")[1] ?? "");
   // Trang chi tiết task nằm dưới trang đã mở nó (#/tasks/12, #/list/12, #/gantt/12, …), để nút quay về trả đúng chỗ.
-  const taskId = route.match(/^\/(?:tasks|list|gantt|usage|reports|activity)\/(\d+)$/)?.[1];
+  const taskId = route.match(/^\/(?:tasks|list|gantt|flow|usage|reports|activity)\/(\d+)$/)?.[1];
   const current = NAV.find((item) => item.path === section) ?? NAV[0];
   // #/chat là phiên mới, #/chat/7 là phiên số 7.
   const chat = current.path === "/chat";
@@ -130,7 +138,7 @@ export default function App() {
   const s = status.data;
   // Bảng task và màn hình chat vừa khít chiều cao màn hình (bên trong tự cuộn); bảng, chat, Gantt và danh sách task dùng hết chiều ngang.
   const fit = !taskId && (current.path === "/tasks" || chat);
-  const wide = !taskId && ["/tasks", "/chat", "/gantt", "/list", "/templates"].includes(current.path);
+  const wide = !taskId && ["/tasks", "/chat", "/gantt", "/flow", "/list", "/templates"].includes(current.path);
 
   return (
     <div className={mini ? "shell shell-mini" : "shell"}>
@@ -224,6 +232,8 @@ export default function App() {
             <TemplatesPage />
           ) : current.path === "/gantt" ? (
             <GanttPage />
+          ) : current.path === "/flow" ? (
+            <FlowPage />
           ) : current.path === "/crews" ? (
             <CrewsPage />
           ) : current.path === "/skills" ? (

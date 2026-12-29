@@ -183,8 +183,24 @@ func TestClaudeResumeFlag(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(res.Text, "--resume phien-cu") || strings.Contains(res.Text, "--model") || strings.Contains(res.Text, "--effort") {
+	if !strings.Contains(res.Text, "--resume phien-cu") || strings.Contains(res.Text, "--model") || strings.Contains(res.Text, "--effort") || strings.Contains(res.Text, "--fork-session") {
 		t.Fatalf("dòng lệnh: %s", res.Text)
+	}
+}
+
+// Chép phiên của task khác: nối lại phiên gốc kèm --fork-session, và id phiên trả về là của phiên mới.
+func TestClaudeForkSession(t *testing.T) {
+	res, err := fake(t, "ok").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "việc mới", SessionID: "phien-goc", ForkSession: true}, &recSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(res.Text, "--resume phien-goc --fork-session") || res.SessionID != "phien-moi" {
+		t.Fatalf("dòng lệnh: %s, phiên trả về %q", res.Text, res.SessionID)
+	}
+	// Claude Code không chạy được (không báo phiên mới nào): không được trả lại id của phiên gốc.
+	broken := Claude{Bin: filepath.Join(t.TempDir(), "khong-co-claude")}
+	if res, err = broken.Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "việc mới", SessionID: "phien-goc", ForkSession: true}, &recSink{}); err == nil || res.SessionID != "" {
+		t.Fatalf("lỗi trước khi có phiên mới: %v, phiên trả về %q", err, res.SessionID)
 	}
 }
 

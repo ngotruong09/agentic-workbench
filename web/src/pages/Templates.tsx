@@ -113,7 +113,7 @@ export default function TemplatesPage() {
   const allChains = chains.data ?? [];
   /** Tên các bước của một chuỗi, theo thứ tự chạy. */
   const stepNames = (c: TaskChain) => c.steps.map((id) => all.find((x) => x.id === id)?.name ?? "(mẫu đã bị xóa)");
-  const mode = (c: TaskChain) => (c.autoAccept ? "Liền mạch" : "Dừng từng bước");
+  const mode = (c: TaskChain) => (c.autoAccept ? "Liền mạch" : "Dừng từng bước") + (c.shareSession ? " · nối phiên" : "");
 
   // Lưới mẫu độc lập.
   const tv = view.templates;
@@ -264,7 +264,13 @@ export default function TemplatesPage() {
                         {choiceLabel(c.choice, lists)}
                       </td>
                       <td className="num">{c.steps.length}</td>
-                      <td className="nowrap" title={c.autoAccept ? "Các bước trước bước cuối tự nhận kết quả" : "Dừng ở từng bước chờ bạn nhận kết quả rồi mới chạy bước sau"}>
+                      <td
+                        className="nowrap"
+                        title={
+                          (c.autoAccept ? "Các bước trước bước cuối tự nhận kết quả" : "Dừng ở từng bước chờ bạn nhận kết quả rồi mới chạy bước sau") +
+                          (c.shareSession ? ". Các bước cùng agent và cùng project nối tiếp phiên của nhau" : "")
+                        }
+                      >
                         {mode(c)}
                       </td>
                       <td className="nowrap">{when(c.updatedAt)}</td>
@@ -468,6 +474,7 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
     (chain?.steps ?? []).map((templateId, i) => ({ key: nextKey.current++, templateId, choice: chain?.stepChoices[i] ?? NO_CHOICE, open: false })),
   );
   const [autoAccept, setAutoAccept] = useState(chain?.autoAccept ?? false);
+  const [shareSession, setShareSession] = useState(chain?.shareSession ?? false);
   /** Mẫu đang chọn ở ô thêm bước. */
   const [next, setNext] = useState(0);
 
@@ -492,7 +499,7 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready) return;
-    const input = { name, steps: steps.map((s) => s.templateId), autoAccept, choice: wide, stepChoices: steps.map((s) => s.choice) };
+    const input = { name, steps: steps.map((s) => s.templateId), autoAccept, shareSession, choice: wide, stepChoices: steps.map((s) => s.choice) };
     const ok = await action.run(() => (chain ? api.updateTaskChain(chain.id, input) : api.createTaskChain(input)));
     if (ok) {
       props.onSaved();
@@ -596,6 +603,17 @@ function ChainDialog(props: { chain: TaskChain | null; templates: TaskTemplate[]
             <span className="small">
               Không tick: agent làm xong một bước thì chuỗi dừng lại, bạn bấm Nhận kết quả rồi bước sau mới chạy. Tick: agent làm xong bước nào là
               bước kế chạy luôn. Bước cuối vẫn chờ bạn duyệt, trừ khi mẫu của bước đó đặt tự nhận kết quả.
+            </span>
+          </span>
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={shareSession} onChange={(e) => setShareSession(e.target.checked)} />
+          <span>
+            Các bước nối tiếp phiên của nhau
+            <span className="small">
+              Tick: agent của mỗi bước bắt đầu với một bản sao những gì nó đã tìm hiểu và đã làm ở bước trước, thay vì bắt đầu lại từ đầu. Chỉ nối
+              được giữa các bước giao cho cùng một agent và cùng project; bước của cụm agent, của người, hoặc khác agent thì chạy phiên mới. Phiên
+              càng dài thì các bước sau càng tốn token.
             </span>
           </span>
         </label>

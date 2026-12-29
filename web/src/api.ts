@@ -48,6 +48,8 @@ export interface Task {
   reopened: boolean;
   scheduleId: number | null;
   dependsOn: number[];
+  /** Task mà task này nối tiếp phiên làm việc: lần chạy đầu, agent bắt đầu với bản sao phiên của task đó. null = phiên mới. */
+  continueFrom: number | null;
   blockedBy: number[];
   /** Tiến độ của lần chạy đang diễn ra; null khi task không chạy. */
   progress: TaskProgress | null;
@@ -167,6 +169,8 @@ export interface TaskChain {
   steps: number[];
   /** Chạy liền mạch: các bước trước bước cuối tự nhận kết quả, không chờ bạn duyệt. */
   autoAccept: boolean;
+  /** Nối tiếp phiên: task của mỗi bước bắt đầu với phiên của bước gần nhất trước nó có cùng agent và cùng project. */
+  shareSession: boolean;
   /** Chọn chung cho cả chuỗi: project và người nhận chỉ điền vào bước còn trống, ưu tiên áp cho bước không chọn riêng. */
   choice: TaskChoice;
   /** Chọn riêng của từng bước, cùng thứ tự với steps; thứ đã chọn thì đè lên mẫu của bước. */
@@ -179,7 +183,7 @@ export interface TaskChain {
   updatedAt: string;
 }
 
-export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "choice" | "stepChoices">;
+export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "shareSession" | "choice" | "stepChoices">;
 
 export interface Comment {
   id: number;
@@ -803,9 +807,11 @@ export const api = {
   chatFileUrl: (id: number, name: string) => `/api/chats/${id}/files/${encodeURIComponent(name)}`,
   task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
   /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
-  createTask: (input: TaskInput & { dependsOn: number[]; status: ManualStatus; backlogIds?: number[] }) => request<Task>("POST", "/api/tasks", input),
+  createTask: (input: TaskInput & { dependsOn: number[]; continueFrom?: number; status: ManualStatus; backlogIds?: number[] }) =>
+    request<Task>("POST", "/api/tasks", input),
   /** Sửa task. Kèm status để chuyển trạng thái task bạn tự làm; kèm run để giao luôn cho agent. */
-  updateTask: (id: number, patch: Partial<TaskInput> & { status?: ManualStatus; run?: boolean; dependsOn?: number[] }) =>
+  /** continueFrom: task mà task này nối tiếp phiên (0 = phiên mới); task đó tự được thêm vào dependsOn. */
+  updateTask: (id: number, patch: Partial<TaskInput> & { status?: ManualStatus; run?: boolean; dependsOn?: number[]; continueFrom?: number }) =>
     request<TaskDetail>("PATCH", `/api/tasks/${id}`, patch),
   approvePlan: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/approve-plan`),
   /** Mở thư mục của task bằng trình quản lý file của máy: thư mục dự án, hoặc worktree riêng mà task cũ còn giữ. */

@@ -515,11 +515,13 @@ type mcpTask struct {
 	DueDate     string   `json:"dueDate,omitempty"`
 	Skills      []string `json:"skills,omitempty"`
 	DependsOn   []int64  `json:"dependsOn,omitempty"`
-	BlockedBy   []int64  `json:"blockedBy,omitempty"` // task phụ thuộc chưa xong
-	Tokens      int64    `json:"tokens"`
-	Error       string   `json:"error,omitempty"`
-	CreatedAt   string   `json:"createdAt"`
-	UpdatedAt   string   `json:"updatedAt"`
+	// ContinueFrom: task mà task này nối tiếp phiên làm việc (agent bắt đầu với những gì đã làm ở task đó).
+	ContinueFrom int64   `json:"continueFrom,omitempty"`
+	BlockedBy    []int64 `json:"blockedBy,omitempty"` // task phụ thuộc chưa xong
+	Tokens       int64   `json:"tokens"`
+	Error        string  `json:"error,omitempty"`
+	CreatedAt    string  `json:"createdAt"`
+	UpdatedAt    string  `json:"updatedAt"`
 }
 
 func (s *server) mcpTask(ctx context.Context, t store.Task) (mcpTask, error) {
@@ -531,8 +533,13 @@ func (s *server) mcpTask(ctx context.Context, t store.Task) (mcpTask, error) {
 	if t.Assignee == store.AssigneeNone {
 		assignee = ""
 	}
+	var continueFrom int64
+	if t.ContinueFrom != nil {
+		continueFrom = *t.ContinueFrom
+	}
 	return mcpTask{
-		ID: t.ID, Title: t.Title, Status: t.Status, StatusLabel: statusLabel(t), Assignee: assignee, Project: t.ProjectName,
+		ContinueFrom: continueFrom,
+		ID:           t.ID, Title: t.Title, Status: t.Status, StatusLabel: statusLabel(t), Assignee: assignee, Project: t.ProjectName,
 		Priority: t.Priority, StartAt: mcpTime(t.StartAt), DueDate: strings.Replace(t.DueDate, "T", " ", 1), Skills: t.Skills,
 		DependsOn: t.DependsOn, BlockedBy: blocked, Tokens: t.Tokens, Error: t.Error,
 		CreatedAt: t.CreatedAt.Local().Format(mcpTimeLayout), UpdatedAt: t.UpdatedAt.Local().Format(mcpTimeLayout),

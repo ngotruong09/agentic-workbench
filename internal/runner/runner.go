@@ -75,6 +75,9 @@ type Request struct {
 
 	SessionID   string // Claude Code: id phiên để nối lại
 	SessionData string // OpenAI: lịch sử tin nhắn (JSON) của các lần chạy trước
+	// ForkSession (Claude Code): nối lại SessionID nhưng ghi tiếp sang một phiên mới (--fork-session). Phiên gốc giữ
+	// nguyên, Result.SessionID là id của phiên mới. Dùng khi một task nối tiếp phiên của task khác.
+	ForkSession bool
 
 	// Compact: lượt này chỉ tóm gọn ngữ cảnh của phiên đang có (SessionID hoặc SessionData), không gửi Prompt. Dùng cho
 	// nút "Tóm gọn" của phiên chat.

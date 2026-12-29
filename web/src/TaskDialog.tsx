@@ -80,6 +80,8 @@ export function TaskDialog(props: {
   crews: Crew[];
   /** Task còn mở, để chọn task phải xong trước. */
   openTasks?: Task[];
+  /** Mọi task, để chọn task mà task này nối tiếp phiên làm việc (kể cả task đã xong). */
+  allTasks?: Task[];
   /** Mở từ thao tác kéo thẻ vào cột "Đang làm": phải chọn người nhận; là bạn thì task sang đang làm, là agent thì chạy. */
   starting?: boolean;
   /**
@@ -113,6 +115,8 @@ export function TaskDialog(props: {
   const [dueDay, setDueDay] = useState(task?.dueDate.split("T")[0] ?? "");
   const [dueClock, setDueClock] = useState(task?.dueDate.split("T")[1] ?? "");
   const [dependsOn, setDependsOn] = useState<number[]>(task?.dependsOn ?? []);
+  /** Task mà task này nối tiếp phiên làm việc; 0 = phiên mới. */
+  const [continueFrom, setContinueFrom] = useState(task?.continueFrom ?? 0);
   const [planFirst, setPlanFirst] = useState(seed?.planFirst ?? false);
   const [autoAccept, setAutoAccept] = useState(seed?.autoAccept ?? false);
   const [mcpIds, setMcpIds] = useState<number[]>(seed?.mcpIds ?? []);
@@ -210,6 +214,21 @@ export function TaskDialog(props: {
   const candidates = (props.openTasks ?? []).filter((t) => t.id !== task?.id);
   // Task đang chọn mà không còn mở (đã xong) vẫn hiện để bạn bỏ chọn được.
   const stale = dependsOn.filter((id) => !candidates.some((t) => t.id === id));
+  // Nối tiếp phiên: chỉ giữa hai task cùng một agent và cùng project. Agent đã bắt đầu thì phiên đã chép, không đổi nữa.
+  const begun = task !== null && (task.worktree !== "" || task.baseSha !== "");
+  const sessionTasks = (props.allTasks ?? props.openTasks ?? [])
+    .filter((t) => t.id !== task?.id && t.status !== "discarded" && t.assignee === "agent" && t.providerId === providerId && t.projectId === projectId)
+    .sort((a, b) => b.id - a.id);
+  const continueNow = begun ? continueFrom : isAgent && sessionTasks.some((t) => t.id === continueFrom) ? continueFrom : 0;
+  function chooseContinue(id: number) {
+    setContinueFrom(id);
+    // Nối tiếp phiên của task nào thì cũng chờ task đó xong.
+    if (id !== 0) setDependsOn((prev) => (prev.includes(id) ? prev : [...prev, id]));
+  }
+  function setDep(id: number, on: boolean) {
+    setDependsOn((prev) => toggle(prev, id, on));
+    if (!on && id === continueFrom && !begun) setContinueFrom(0);
+  }
 
   let problem = "";
   if (isAuto && projectId === 0 && !tpl) problem = "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.";
@@ -246,12 +265,13 @@ export function TaskDialog(props: {
         if (tpl.id === null) await api.createTaskTemplate(saved);
         else await api.updateTaskTemplate(tpl.id, saved);
       } else if (task === null) {
-        await api.createTask({ ...input, dependsOn, status: phase, ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}) });
+        await api.createTask({ ...input, dependsOn, continueFrom: continueNow, status: phase, ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}) });
       } else {
         await api.updateTask(task.id, {
           ...input,
           // Task đã đóng không đổi được thứ tự; các task khác gửi kèm để lưu thay đổi.
           ...(closed ? {} : { dependsOn }),
+          ...(closed || begun ? {} : { continueFrom: continueNow }),
           ...(runsNow ? { run: true } : {}),
           ...(starting && who === "me" ? { status: "doing" as const } : {}),
         });
@@ -517,26 +537,52 @@ export function TaskDialog(props: {
             đầu ngay; nếu lúc đó workbench đang tắt thì task bắt đầu khi workbench mở lại.
           </p>
         )}
-        {!tpl && !closed && (candidates.length > 0 || stale.length > 0) && (
-          <details open={task !== null && dependsOn.length > 0}>
-            <summary>Chạy sau task khác{dependsOn.length > 0 ? ` (${dependsOn.length})` : ""}</summary>
-            <div className="checks">
-              {stale.map((id) => (
-                <label key={id} className="check">
-                  <input type="checkbox" checked onChange={() => setDependsOn((prev) => prev.filter((x) => x !== id))} />#{id} (đã đóng)
-                </label>
-              ))}
-              {candidates.map((t) => (
-                <label key={t.id} className="check">
-                  <input type="checkbox" checked={dependsOn.includes(t.id)} onChange={(e) => setDependsOn((prev) => toggle(prev, t.id, e.target.checked))} />
-                  #{t.id} {t.title}
-                </label>
-              ))}
-            </div>
-            <p className="muted small">
-              Task này chỉ bắt đầu sau khi các task được chọn đã xong, kể cả khi đã tới giờ bắt đầu. Với task của agent, “xong” là bạn đã nhận kết
-              quả (hoặc task đặt tự nhận kết quả), vì task sau cần thấy code của task trước.
-            </p>
+        {!tpl && !closed && (candidates.length > 0 || stale.length > 0 || (isAgent && sessionTasks.length > 0) || continueNow !== 0) && (
+          <details open={task !== null && (dependsOn.length > 0 || continueNow !== 0)}>
+            <summary>
+              Chạy sau task khác{dependsOn.length > 0 ? ` (${dependsOn.length})` : ""}
+              {continueNow !== 0 ? ` · nối tiếp phiên của #${continueNow}` : ""}
+            </summary>
+            {(candidates.length > 0 || stale.length > 0) && (
+              <>
+                <div className="checks">
+                  {stale.map((id) => (
+                    <label key={id} className="check">
+                      <input type="checkbox" checked onChange={() => setDep(id, false)} />#{id} (đã đóng)
+                    </label>
+                  ))}
+                  {candidates.map((t) => (
+                    <label key={t.id} className="check">
+                      <input type="checkbox" checked={dependsOn.includes(t.id)} onChange={(e) => setDep(t.id, e.target.checked)} />
+                      #{t.id} {t.title}
+                    </label>
+                  ))}
+                </div>
+                <p className="muted small">
+                  Task này chỉ bắt đầu sau khi các task được chọn đã xong, kể cả khi đã tới giờ bắt đầu. Với task của agent, “xong” là bạn đã nhận
+                  kết quả (hoặc task đặt tự nhận kết quả), vì task sau cần thấy code của task trước.
+                </p>
+              </>
+            )}
+            {isAgent && (sessionTasks.length > 0 || continueNow !== 0) && (
+              <label className="session-pick">
+                Phiên làm việc của agent
+                <select value={continueNow} disabled={begun} onChange={(e) => chooseContinue(Number(e.target.value))}>
+                  <option value={0}>Phiên mới: agent chỉ biết nội dung giao việc của task này</option>
+                  {continueNow !== 0 && !sessionTasks.some((t) => t.id === continueNow) && <option value={continueNow}>Nối tiếp phiên của #{continueNow}</option>}
+                  {sessionTasks.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      Nối tiếp phiên của #{t.id} {t.title}
+                    </option>
+                  ))}
+                </select>
+                <span className="muted small">
+                  {begun
+                    ? "Agent đã bắt đầu làm task này nên phiên làm việc không đổi được nữa."
+                    : "Nối tiếp phiên: agent bắt đầu với một bản sao những gì nó đã tìm hiểu và đã làm ở task được chọn, rồi mới làm task này. Task này tự chờ task đó xong. Chỉ chọn được task cùng agent và cùng project. Phiên càng dài thì mỗi lần chạy càng tốn token."}
+                </span>
+              </label>
+            )}
           </details>
         )}
         {isAuto && (

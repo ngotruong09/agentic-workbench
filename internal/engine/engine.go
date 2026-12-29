@@ -606,9 +606,14 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	}
 	resumed := sessionID != "" || sessionData != ""
 	prompt := p.fresh
+	// Task nối tiếp phiên của task khác: lần chạy đầu bắt đầu bằng một bản sao phiên của task đó.
+	var inherited bool
+	var inheritedFrom int64
 	if resumed {
 		prompt = p.resume
 		j.Event(runner.EventSystem, "Nối tiếp phiên làm việc trước của task.")
+	} else if inheritedFrom, sessionID, sessionData, inherited = j.inherit(j.bg); inherited {
+		prompt = continueNote(j.task, inheritedFrom) + p.fresh
 	}
 	var a2a *runner.A2ASpec
 	closeScope, claudeURL := func() {}, ""
@@ -626,7 +631,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		Workdir: workdir, Prompt: prompt, Model: j.model, Effort: j.effort,
 		MaxTurns: j.set.MaxTurns, AllowCommands: j.set.AllowCommands, AllTools: j.set.ClaudeAllTools, Chrome: j.set.ClaudeChrome,
 		Crew: crewSpec(j.crew), A2A: a2a, CrewClaudeURL: claudeURL,
-		SessionID: sessionID, SessionData: sessionData,
+		SessionID: sessionID, SessionData: sessionData, ForkSession: inherited,
 		BaseURL: j.provider.BaseURL, APIKey: j.provider.APIKey,
 		PriceIn: j.provider.PriceIn, PriceOut: j.provider.PriceOut, ContextLimit: j.provider.ContextLimit,
 		ReadOnly: j.planning,
@@ -655,6 +660,13 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	}
 	removeSkills := j.installSkills(workdir)
 	res, err := j.runner.Run(ctx, req, j)
+	if inherited && err != nil && res.Usage.Turns == 0 && res.SessionID == "" && res.SessionData == "" && ctx.Err() == nil {
+		// Không mở được bản sao phiên của task kia (thường là phiên đã bị xóa): chạy lại ngay bằng phiên mới từ đề bài,
+		// để task không hỏng chỉ vì thiếu trí nhớ của task trước.
+		j.sessionNote(fmt.Sprintf("Không nối tiếp được phiên của task #%d (phiên đó có thể đã bị xóa): %v. Task chạy bằng phiên mới.", inheritedFrom, err))
+		req.SessionID, req.SessionData, req.ForkSession, req.Prompt = "", "", false, p.fresh
+		res, err = j.runner.Run(ctx, req, j)
+	}
 	removeSkills() // ngay khi chạy xong, để skill không nằm lại trong dự án hay lọt vào kết quả của task
 	closeScope()
 	j.Usage(res.Usage)
@@ -820,6 +832,15 @@ func (e *Engine) Edit(ctx context.Context, taskID int64, f store.TaskFields) err
 	}
 	if f != cur {
 		e.log(ctx, "task.edited", &taskID, "Sửa thông tin task.")
+	}
+	// Đổi người nhận hoặc project làm task không còn cùng agent, cùng thư mục với task mà nó nối tiếp phiên: bỏ nối.
+	if from := t.ContinueFrom; from != nil && !started(t) && !t.Closed() {
+		if cerr := e.CheckContinue(ctx, f, taskID, *from); cerr != nil {
+			if err := e.st.SetTaskContinue(ctx, taskID, 0); err != nil {
+				return err
+			}
+			e.log(ctx, "task.edited", &taskID, fmt.Sprintf("Thôi nối tiếp phiên của task #%d: %s Task sẽ chạy bằng phiên mới.", *from, cerr.Error()))
+		}
 	}
 	return nil
 }

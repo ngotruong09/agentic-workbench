@@ -32,6 +32,7 @@ const ICONS = {
   report: "M7 3h7l4 4v14H7zM14 3v4h4M10 17v-3M13 17v-6M16 17v-2",
   copy: "M9 8h10v12H9zM15 8V4H5v12h4",
   code: "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14",
+  flow: "M3 5h7v5H3zM14 14h7v5h-7zM10 7.5h4.5a3 3 0 0 1 3 3V14M15 11.5l2.5 2.5 2.5-2.5",
 } as const;
 
 export type IconName = keyof typeof ICONS;

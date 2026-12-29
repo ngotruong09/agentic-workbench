@@ -112,6 +112,8 @@ type chainReq struct {
 	Name       *string  `json:"name"`
 	Steps      *[]int64 `json:"steps"`
 	AutoAccept *bool    `json:"autoAccept"`
+	// ShareSession: task của mỗi bước nối tiếp phiên làm việc của bước gần nhất trước nó có cùng agent và cùng project.
+	ShareSession *bool `json:"shareSession"`
 	// Choice: project, người nhận, ưu tiên chọn chung cho cả chuỗi. StepChoices: phần chọn riêng của từng bước, đúng
 	// thứ tự và số lượng của Steps.
 	Choice      *store.TaskChoice   `json:"choice"`
@@ -131,6 +133,9 @@ func (s *server) applyChain(ctx context.Context, req chainReq, c *store.TaskChai
 	}
 	if req.AutoAccept != nil {
 		c.AutoAccept = *req.AutoAccept
+	}
+	if req.ShareSession != nil {
+		c.ShareSession = *req.ShareSession
 	}
 	if req.Choice != nil {
 		c.Choice = *req.Choice
@@ -265,19 +270,36 @@ func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, wide stor
 			s.store.DeleteTask(ctx, t.ID)
 		}
 	}
-	for _, f := range fields {
+	var fresh []string // các bước giao cho agent mà không có bước nào trước đó để nối tiếp phiên
+	for i, f := range fields {
 		var deps []int64
 		if len(tasks) > 0 {
 			deps = []int64{tasks[len(tasks)-1].ID}
 		}
-		task, err := s.newTask(ctx, f, store.StatusTodo, false, deps)
+		// Chuỗi nối tiếp phiên: bước này chép phiên của bước gần nhất trước nó có cùng agent và cùng project.
+		var continueFrom int64
+		if c.ShareSession && f.Assignee == store.AssigneeAgent {
+			for k := len(tasks) - 1; k >= 0 && continueFrom == 0; k-- {
+				if s.engine.CheckContinue(ctx, f, 0, tasks[k].ID) == nil {
+					continueFrom = tasks[k].ID
+				}
+			}
+			if continueFrom == 0 && i > 0 {
+				fresh = append(fresh, strconv.Itoa(i+1))
+			}
+		}
+		task, err := s.newLinkedTask(ctx, f, store.StatusTodo, false, deps, continueFrom)
 		if err != nil {
 			undo()
 			return nil, err
 		}
 		tasks = append(tasks, task)
 	}
-	s.note(ctx, "chain.used", nil, fmt.Sprintf("Tạo %d task từ chuỗi %q: #%d đến #%d.", len(tasks), c.Name, tasks[0].ID, tasks[len(tasks)-1].ID))
+	used := fmt.Sprintf("Tạo %d task từ chuỗi %q: #%d đến #%d.", len(tasks), c.Name, tasks[0].ID, tasks[len(tasks)-1].ID)
+	if len(fresh) > 0 {
+		used += " Bước " + strings.Join(fresh, ", ") + " chạy bằng phiên mới vì không có bước nào trước đó cùng agent và cùng project để nối tiếp phiên."
+	}
+	s.note(ctx, "chain.used", nil, used)
 	if run {
 		for i, t := range tasks {
 			if !store.Automated(t.Assignee) {

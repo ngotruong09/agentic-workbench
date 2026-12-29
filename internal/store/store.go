@@ -423,6 +423,11 @@ var migrations = []string{
 	ALTER TABLE task_templates ADD COLUMN effort TEXT NOT NULL DEFAULT '';
 	ALTER TABLE chats ADD COLUMN effort TEXT NOT NULL DEFAULT '';
 	ALTER TABLE crews ADD COLUMN effort TEXT NOT NULL DEFAULT ''`,
+	// Nối tiếp phiên. tasks.continue_from: task mà task này chép phiên làm việc ở lần chạy đầu, để agent bắt đầu với
+	// trí nhớ của task đó; NULL = phiên mới như trước. task_chains.share_session: task tạo từ chuỗi nối tiếp phiên của
+	// bước đứng trước nó.
+	`ALTER TABLE tasks ADD COLUMN continue_from INTEGER REFERENCES tasks(id) ON DELETE SET NULL;
+	ALTER TABLE task_chains ADD COLUMN share_session INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -542,7 +547,8 @@ type Task struct {
 	Error        string     `json:"error"`
 	ScheduleID   *int64     `json:"scheduleId"`
 	DependsOn    []int64    `json:"dependsOn"`
-	Tokens       int64      `json:"tokens"` // token mới (vào + ra) của mọi lần chạy
+	ContinueFrom *int64     `json:"continueFrom"` // task mà task này nối tiếp phiên làm việc; nil = phiên mới
+	Tokens       int64      `json:"tokens"`       // token mới (vào + ra) của mọi lần chạy
 	Cost         float64    `json:"cost"`
 	QueuedAt     *time.Time `json:"queuedAt"`
 	RunStartedAt *time.Time `json:"runStartedAt"` // lần chạy đầu tiên bắt đầu
@@ -599,9 +605,10 @@ func (t Task) Fields() TaskFields {
 
 type NewTask struct {
 	TaskFields
-	Status     string // rỗng = cần làm
-	DependsOn  []int64
-	ScheduleID *int64
+	Status       string // rỗng = cần làm
+	DependsOn    []int64
+	ContinueFrom int64 // task mà task này nối tiếp phiên làm việc; 0 = phiên mới
+	ScheduleID   *int64
 }
 
 // IDList viết danh sách id thành chuỗi "1,3": tăng dần, không trùng.
@@ -651,20 +658,20 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
 	COALESCE((SELECT SUM(r.input_tokens + r.output_tokens) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.task_id = t.id), 0),
-	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0
+	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from
 	FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN providers pr ON pr.id = t.provider_id
 	LEFT JOIN crews c ON c.id = t.crew_id`
 
 func scanTask(row scanner) (Task, error) {
 	var t Task
-	var projectID, providerID, crewID, scheduleID sql.NullInt64
+	var projectID, providerID, crewID, scheduleID, continueFrom sql.NullInt64
 	var deps, mcp, mcpTools, skills string
 	var queued, created, updated, statusAt, startAt, runStart, runEnd int64
 	var priority int
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Effort, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
-		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened)
+		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom)
 	if err != nil {
 		return Task{}, err
 	}
@@ -675,6 +682,7 @@ func scanTask(row scanner) (Task, error) {
 	t.MCPIDs, t.MCPTools, t.Skills = ParseIDs(mcp), ParseToolPick(mcpTools), ParseNames(skills)
 	t.Priority = priorityName(priority)
 	t.ProjectID, t.ProviderID, t.CrewID, t.ScheduleID = optID(projectID), optID(providerID), optID(crewID), optID(scheduleID)
+	t.ContinueFrom = optID(continueFrom)
 	t.DependsOn = []int64{}
 	for _, part := range strings.Split(deps, ",") {
 		if id, err := strconv.ParseInt(part, 10, 64); err == nil {
@@ -710,10 +718,10 @@ func (s *Store) CreateTasks(ctx context.Context, list []NewTask) ([]int64, error
 		}
 		res, err := tx.ExecContext(ctx,
 			`INSERT INTO tasks (title, prompt, status, assignee, priority, due_date, project_id, provider_id, crew_id, model, effort, schedule_id,
-			 start_at, auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at, status_at)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			 continue_from, start_at, auto_accept, plan_first, mcp_ids, mcp_tools, skills, skills_required, created_at, updated_at, status_at)
+			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			n.Title, n.Prompt, status, n.Assignee, rankOf(n.Priority), n.DueDate, nullID(n.ProjectID), nullID(n.ProviderID), nullID(n.CrewID), n.Model, n.Effort, n.ScheduleID,
-			n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.MCPTools, n.Skills, n.SkillsMust, now, now, now)
+			nullID(n.ContinueFrom), n.StartAt, n.AutoAccept, n.PlanFirst, n.MCP, n.MCPTools, n.Skills, n.SkillsMust, now, now, now)
 		if err != nil {
 			return nil, err
 		}
@@ -940,6 +948,12 @@ func (s *Store) SetTaskDeps(ctx context.Context, id int64, deps []int64) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// SetTaskContinue ghi task mà task này nối tiếp phiên làm việc; from bằng 0 là bỏ, task chạy bằng phiên mới.
+func (s *Store) SetTaskContinue(ctx context.Context, id, from int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET continue_from = ?, updated_at = ? WHERE id = ?`, nullID(from), nowMs(), id)
+	return err
 }
 
 // AllDeps trả về quan hệ phụ thuộc của mọi task: id task → các task nó phải chờ.

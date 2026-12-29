@@ -1,0 +1,102 @@
+package api
+
+import (
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+
+	"workbench/internal/store"
+)
+
+// Nối tiếp phiên qua API: task chọn một task khác để nối tiếp phiên thì cũng chờ task đó; hai task phải cùng agent và
+// cùng project. Chuỗi mẫu bật "nối tiếp phiên" thì mỗi bước nối phiên của bước gần nhất trước nó cùng agent.
+func TestContinueSessionOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, &hub)
+	var bad struct{ Error string }
+	task := func(body map[string]any) taskView {
+		t.Helper()
+		var out taskView
+		full := map[string]any{"title": "Việc", "projectId": projectID, "assignee": "agent", "providerId": providerID, "model": "haiku"}
+		for k, v := range body {
+			full[k] = v
+		}
+		if code := e.call("POST", "/api/tasks", full, &out); code != http.StatusCreated {
+			t.Fatalf("tạo task %v: HTTP %d", body, code)
+		}
+		return out
+	}
+	first := task(map[string]any{"title": "Tìm hiểu"})
+	second := task(map[string]any{"title": "Làm tiếp", "continueFrom": first.ID})
+	if second.ContinueFrom == nil || *second.ContinueFrom != first.ID || !slices.Equal(second.DependsOn, []int64{first.ID}) {
+		t.Fatalf("task mới nối tiếp phiên: nối %v, chờ %v", second.ContinueFrom, second.DependsOn)
+	}
+	// Khác agent thì không nối được, và không task nào được tạo.
+	body := map[string]any{"title": "Agent khác", "projectId": projectID, "assignee": "agent", "providerId": hub.ID, "model": "m1", "continueFrom": first.ID}
+	if code := e.call("POST", "/api/tasks", body, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "cùng một agent") {
+		t.Fatalf("khác agent: HTTP %d %q", code, bad.Error)
+	}
+
+	patch := func(id int64, body map[string]any, want int) detail {
+		t.Helper()
+		var out detail
+		if code := e.call("PATCH", "/api/tasks/"+itoa(id), body, &out); code != want {
+			t.Fatalf("sửa task #%d %v: HTTP %d, muốn %d", id, body, code, want)
+		}
+		return out
+	}
+	// Bỏ nối: vẫn chờ. Nối lại chỉ bằng continueFrom: tự chờ.
+	if got := patch(second.ID, map[string]any{"continueFrom": 0}, http.StatusOK).Task; got.ContinueFrom != nil || !slices.Equal(got.DependsOn, []int64{first.ID}) {
+		t.Fatalf("bỏ nối: nối %v, chờ %v", got.ContinueFrom, got.DependsOn)
+	}
+	third := task(map[string]any{"title": "Làm sau cùng"})
+	if got := patch(third.ID, map[string]any{"continueFrom": second.ID}, http.StatusOK).Task; got.ContinueFrom == nil || !slices.Equal(got.DependsOn, []int64{second.ID}) {
+		t.Fatalf("nối bằng PATCH: nối %v, chờ %v", got.ContinueFrom, got.DependsOn)
+	}
+	// Gửi danh sách chờ không còn task đang nối: thôi nối luôn.
+	if got := patch(third.ID, map[string]any{"dependsOn": []int64{}}, http.StatusOK).Task; got.ContinueFrom != nil {
+		t.Fatalf("thôi chờ thì thôi nối: %v", got.ContinueFrom)
+	}
+	patch(third.ID, map[string]any{"continueFrom": third.ID}, http.StatusConflict)
+
+	// Chuỗi mẫu: code (agent) → tự kiểm tra (người) → review (agent) → tóm tắt (agent khác).
+	tpl := func(body map[string]any) int64 {
+		t.Helper()
+		var v templateView
+		if code := e.call("POST", "/api/task-templates", body, &v); code != http.StatusCreated {
+			t.Fatalf("tạo mẫu %v: HTTP %d", body["title"], code)
+		}
+		return v.ID
+	}
+	code := tpl(map[string]any{"title": "Viết code", "projectId": projectID, "providerId": providerID, "model": "haiku"})
+	check := tpl(map[string]any{"title": "Tự kiểm tra", "assignee": "me"})
+	review := tpl(map[string]any{"title": "Review", "projectId": projectID, "providerId": providerID, "model": "haiku"})
+	byHub := tpl(map[string]any{"title": "Tóm tắt", "projectId": projectID, "providerId": hub.ID, "model": "m1"})
+	var chain chainView
+	if c := e.call("POST", "/api/task-chains", map[string]any{"name": "Một mạch", "steps": []int64{code, check, review, byHub}, "shareSession": true}, &chain); c != http.StatusCreated || !chain.ShareSession {
+		t.Fatalf("tạo chuỗi nối tiếp phiên: HTTP %d %+v", c, chain)
+	}
+	var made struct{ Tasks []taskView }
+	if c := e.call("POST", "/api/task-chains/"+itoa(chain.ID)+"/tasks", map[string]any{}, &made); c != http.StatusCreated || len(made.Tasks) != 4 {
+		t.Fatalf("tạo task từ chuỗi: HTTP %d, %d task", c, len(made.Tasks))
+	}
+	ts := made.Tasks
+	if ts[0].ContinueFrom != nil || ts[1].ContinueFrom != nil || ts[3].ContinueFrom != nil {
+		t.Fatalf("bước đầu, bước của người và bước của agent khác chạy phiên mới: %v %v %v", ts[0].ContinueFrom, ts[1].ContinueFrom, ts[3].ContinueFrom)
+	}
+	// Bước review nối phiên của bước code (bước gần nhất cùng agent), và chờ cả bước ngay trước nó.
+	if ts[2].ContinueFrom == nil || *ts[2].ContinueFrom != ts[0].ID || !slices.Equal(ts[2].DependsOn, []int64{ts[0].ID, ts[1].ID}) {
+		t.Fatalf("bước review: nối %v, chờ %v", ts[2].ContinueFrom, ts[2].DependsOn)
+	}
+	// Tắt nối tiếp phiên: task tạo ra như trước.
+	if c := e.call("PUT", "/api/task-chains/"+itoa(chain.ID), map[string]any{"shareSession": false}, &chain); c != http.StatusOK || chain.ShareSession {
+		t.Fatalf("tắt nối tiếp phiên: HTTP %d", c)
+	}
+	e.call("POST", "/api/task-chains/"+itoa(chain.ID)+"/tasks", map[string]any{}, &made)
+	if slices.ContainsFunc(made.Tasks, func(v taskView) bool { return v.ContinueFrom != nil }) {
+		t.Fatal("chuỗi không bật nối tiếp phiên thì mọi task chạy phiên mới")
+	}
+}

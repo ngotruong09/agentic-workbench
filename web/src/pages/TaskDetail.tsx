@@ -169,6 +169,12 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
           {task.blockedBy.length > 0 && ` — còn chờ ${task.blockedBy.map((d) => `#${d}`).join(", ")} xong`}
         </p>
       )}
+      {task.continueFrom !== null && (
+        <p className="muted small">
+          Nối tiếp phiên của <a href={`#${from}/${task.continueFrom}`}>#{task.continueFrom}</a>: ở lần chạy đầu, agent bắt đầu với một bản sao những
+          gì nó đã làm ở task đó.
+        </p>
+      )}
       {task.error && <p className="banner banner-error">{task.error}</p>}
       {task.progress && (
         <p className={`banner ${task.progress.stalled || task.progress.looping ? "banner-warn" : "banner-info"}`}>
@@ -239,6 +245,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
           providers={providers.data ?? []}
           crews={crews.data?.crews ?? []}
           openTasks={(tasks.data ?? []).filter((t) => OPEN_STATUSES.includes(t.status))}
+          allTasks={tasks.data ?? []}
           onClose={() => setEditing(false)}
           onSaved={() => void detail.reload()}
         />
