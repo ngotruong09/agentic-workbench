@@ -890,6 +890,61 @@ button.danger:hover:not(:disabled) {
   gap: 8px;
 }
 
+/* Thẻ thu gọn được (trang Cài đặt): cả hàng tiêu đề là một nút, mũi tên chỉ xuống khi mở và chỉ sang phải khi thu gọn. */
+.card .card-toggle {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+}
+
+.card .card-toggle:hover:not(:disabled) {
+  color: inherit;
+  background: none;
+}
+
+.card-toggle .icon {
+  flex: none;
+  color: var(--muted);
+  rotate: -90deg;
+  transition: rotate 0.15s;
+}
+
+.card-toggle:hover .icon {
+  color: inherit;
+}
+
+.card-closed .card-toggle .icon {
+  rotate: 180deg;
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card-body[hidden] {
+  display: none;
+}
+
+.card-body > p {
+  margin: 0;
+}
+
+.cards-all {
+  justify-content: flex-end;
+}
+
 /* Hàng công cụ trên đầu một danh sách: ô tìm và số mục. */
 .list-tools {
   display: flex;

@@ -1,21 +1,83 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type McpInfo, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
 import { fold } from "../BulkDelete";
 import { useInstall } from "../install";
 import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll, when } from "../ui";
 
+/** Tên các thẻ của trang, theo thứ tự hiện trên màn hình. */
+const CARD_IDS = ["projects", "providers", "mcp", "connect", "telegram", "app", "limits", "log"];
+const CLOSED_KEY = "workbench.settingsClosed";
+
+/** Những thẻ đang thu gọn và cách đổi trạng thái của một thẻ. */
+const Cards = createContext<{ closed: string[]; flip: (id: string) => void }>({ closed: [], flip: () => {} });
+
 export default function SettingsPage() {
+  // Thẻ nào đang thu gọn được nhớ trong trình duyệt cho những lần mở sau.
+  const [closed, setClosed] = useState<string[]>(() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(CLOSED_KEY) ?? "[]");
+      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === "string" && CARD_IDS.includes(id)) : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(CLOSED_KEY, JSON.stringify(closed));
+    } catch {
+      // Không lưu được thì lựa chọn chỉ giữ tới khi tải lại trang.
+    }
+  }, [closed]);
+  const flip = (id: string) => setClosed((was) => (was.includes(id) ? was.filter((x) => x !== id) : [...was, id]));
+  const allClosed = CARD_IDS.every((id) => closed.includes(id));
+
   return (
-    <div className="stack">
-      <ProjectsSection />
-      <ProvidersSection />
-      <McpSection />
-      <ConnectSection />
-      <TelegramSection />
-      <AppSection />
-      <LimitsSection />
-      <LogSection />
-    </div>
+    <Cards.Provider value={{ closed, flip }}>
+      <div className="stack">
+        <div className="actions cards-all">
+          <button type="button" className="ghost" onClick={() => setClosed(allClosed ? [] : CARD_IDS)}>
+            {allClosed ? "Mở tất cả" : "Thu gọn tất cả"}
+          </button>
+        </div>
+        <ProjectsSection />
+        <ProvidersSection />
+        <McpSection />
+        <ConnectSection />
+        <TelegramSection />
+        <AppSection />
+        <LimitsSection />
+        <LogSection />
+      </div>
+    </Cards.Provider>
+  );
+}
+
+/**
+ * Một thẻ của trang Cài đặt, thu gọn và mở lại bằng cách bấm vào tiêu đề. Nội dung chỉ bị ẩn chứ không bị gỡ khỏi trang,
+ * nên chữ đang gõ dở trong thẻ không mất khi thu gọn.
+ */
+function SettingsCard(props: { id: string; title: string; children: ReactNode }) {
+  const { closed, flip } = useContext(Cards);
+  const shut = closed.includes(props.id);
+  return (
+    <section className={shut ? "card card-closed" : "card"} aria-labelledby={`${props.id}-heading`}>
+      <h3 id={`${props.id}-heading`} className="card-head">
+        <button
+          type="button"
+          className="card-toggle"
+          aria-expanded={!shut}
+          aria-controls={`${props.id}-body`}
+          title={shut ? "Mở thẻ này" : "Thu gọn thẻ này"}
+          onClick={() => flip(props.id)}
+        >
+          <span>{props.title}</span>
+          <Icon name="back" size={16} />
+        </button>
+      </h3>
+      <div id={`${props.id}-body`} className="card-body" hidden={shut}>
+        {props.children}
+      </div>
+    </section>
   );
 }
 
@@ -67,8 +129,7 @@ function ProjectsSection() {
   const shown = matching(all, query, (p) => `${p.name} ${p.repoPath}`);
 
   return (
-    <section className="card" aria-labelledby="projects-heading">
-      <h3 id="projects-heading">Project</h3>
+    <SettingsCard id="projects" title="Project">
       <p className="muted small">
         Mỗi project là một thư mục trên máy này. Agent làm việc ngay trong thư mục đó và workbench không commit gì. Mỗi project chỉ chạy một
         task một lúc; task khác của cùng project chờ trong hàng.
@@ -124,7 +185,7 @@ function ProjectsSection() {
         </button>
       </form>
       <ErrorText>{action.error}</ErrorText>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -189,8 +250,7 @@ function ProvidersSection() {
   const set = (key: keyof typeof EMPTY) => (e: { target: { value: string } }) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
   return (
-    <section className="card" aria-labelledby="providers-heading">
-      <h3 id="providers-heading">Provider</h3>
+    <SettingsCard id="providers" title="Provider">
       <p className="muted small">
         Claude Code dùng lệnh <code>claude</code> và phiên đăng nhập sẵn có trên máy. Provider chuẩn OpenAI là bất kỳ endpoint nào có{" "}
         <code>/chat/completions</code> và model biết gọi tool; workbench tự chạy vòng lặp agent với bộ tool đọc, sửa, tìm file của riêng nó.
@@ -308,7 +368,7 @@ function ProvidersSection() {
         </form>
       )}
       {editing === null && <ErrorText>{action.error}</ErrorText>}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -380,8 +440,7 @@ function McpSection() {
   const shown = matching(all, query, mcpText);
 
   return (
-    <section className="card" aria-labelledby="mcp-heading">
-      <h3 id="mcp-heading">MCP server</h3>
+    <SettingsCard id="mcp" title="MCP server">
       <p className="muted small">
         MCP server cho agent Claude Code thêm tool ngoài bộ có sẵn, ví dụ tra cứu database hay gọi hệ thống nội bộ. Khai báo ở đây rồi chọn cho
         từng task trong hộp thoại task, hoặc cho từng phiên ở trang Chat: agent chỉ thấy những server được chọn, và được dùng tool của chúng
@@ -498,7 +557,7 @@ function McpSection() {
         </form>
       )}
       {editing === null && <ErrorText>{action.error}</ErrorText>}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -554,8 +613,7 @@ function ConnectSection() {
     });
   };
   return (
-    <section className="card" aria-labelledby="connect-heading">
-      <h3 id="connect-heading">Nối agent khác vào workbench</h3>
+    <SettingsCard id="connect" title="Nối agent khác vào workbench">
       <p className="muted small">
         Workbench có sẵn một MCP server để agent khác (Codex, Claude Code ở terminal, …) hỏi thẳng workbench và làm việc trong đó. Agent trong
         trang Chat đã được nối sẵn. Agent nối vào làm được những việc bạn tick dưới đây mà không hỏi lại bạn, và việc nó làm được ghi ở Nhật
@@ -593,7 +651,7 @@ function ConnectSection() {
           <Snippet label="Agent khác nối MCP bằng cách chạy một lệnh: thêm vào file cấu hình MCP của agent đó" text={snippets.json} />
         </>
       )}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -645,17 +703,15 @@ function TelegramSection() {
 
   if (!data || !form) {
     return (
-      <section className="card" aria-labelledby="telegram-heading">
-        <h3 id="telegram-heading">Telegram</h3>
+      <SettingsCard id="telegram" title="Telegram">
         {view.error ? <ErrorText>{view.error}</ErrorText> : <p className="muted">Đang tải…</p>}
-      </section>
+      </SettingsCard>
     );
   }
 
   const bot = data.botName ? `@${data.botName}` : "bot";
   return (
-    <section className="card" aria-labelledby="telegram-heading">
-      <h3 id="telegram-heading">Telegram</h3>
+    <SettingsCard id="telegram" title="Telegram">
       <p className="muted small">
         Nối workbench với một bot Telegram của riêng bạn để nhận tin khi task cần bạn (duyệt plan, trả lời agent, duyệt kết quả, lỗi) và ra
         lệnh từ điện thoại. Workbench tự gọi ra Telegram nên không mở cổng nào trên máy này. Bot chỉ nhận lệnh từ một tài khoản đã ghép đôi;
@@ -802,7 +858,7 @@ function TelegramSection() {
           {note}
         </p>
       )}
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -810,8 +866,7 @@ function TelegramSection() {
 function AppSection() {
   const app = useInstall();
   return (
-    <section className="card" aria-labelledby="app-heading">
-      <h3 id="app-heading">Dùng như một ứng dụng</h3>
+    <SettingsCard id="app" title="Dùng như một ứng dụng">
       <p className="muted small">
         Trình duyệt Edge hoặc Chrome cài được Workbench thành một ứng dụng: nó mở trong cửa sổ riêng không có thanh địa chỉ, có icon ở
         Start Menu, ghim được xuống taskbar và tạo được shortcut ở Desktop. Cửa sổ đó chỉ là giao diện: phần làm việc vẫn là chương trình{" "}
@@ -838,7 +893,7 @@ function AppSection() {
       <p className="muted small">
         Gỡ ứng dụng: mở nó, bấm <strong>…</strong> trên thanh tiêu đề rồi chọn gỡ cài đặt. Dữ liệu của Workbench không bị ảnh hưởng.
       </p>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -847,8 +902,7 @@ function LogSection() {
   const action = useAction();
   const [path, setPath] = useState("");
   return (
-    <section className="card" aria-labelledby="log-heading">
-      <h3 id="log-heading">Log chi tiết</h3>
+    <SettingsCard id="log" title="Log chi tiết">
       <p className="muted small">
         Workbench ghi lại chi tiết những gì nó làm để tìm lỗi: lần chạy của task và từng bước của agent, lượt chat, Telegram, lời gọi qua cổng
         MCP, và lỗi nội bộ. Mỗi ngày một file chữ trong thư mục <code>logs</code> cạnh database, giữ 14 ngày. API key và token được che. Agent
@@ -866,7 +920,7 @@ function LogSection() {
         {path && <span className="muted small">{path}</span>}
       </div>
       <ErrorText>{action.error}</ErrorText>
-    </section>
+    </SettingsCard>
   );
 }
 
@@ -882,10 +936,9 @@ function LimitsSection() {
 
   if (!form) {
     return (
-      <section className="card">
-        <h3>Giới hạn</h3>
+      <SettingsCard id="limits" title="Giới hạn">
         {loadError ? <ErrorText>{loadError}</ErrorText> : <p className="muted">Đang tải…</p>}
-      </section>
+      </SettingsCard>
     );
   }
 
@@ -907,8 +960,7 @@ function LimitsSection() {
   }
 
   return (
-    <section className="card" aria-labelledby="limits-heading">
-      <h3 id="limits-heading">Giới hạn</h3>
+    <SettingsCard id="limits" title="Giới hạn">
       <form className="subform" onSubmit={submit}>
         <div className="pair">
           <label>
@@ -1041,6 +1093,6 @@ function LimitsSection() {
           )}
         </div>
       </form>
-    </section>
+    </SettingsCard>
   );
 }
