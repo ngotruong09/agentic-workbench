@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, type TaskDetail } from "../api";
+import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { Markdown } from "../Markdown";
 import { OpenSession } from "../OpenSession";
 import { TaskDialog, templateFields } from "../TaskDialog";
@@ -307,11 +308,22 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
                   )}
                 </span>
                 {/* Lời của agent thường viết bằng Markdown: hiện dạng đã dựng. Lời của bạn giữ nguyên như đã gõ. */}
-                {c.author === "agent" ? <Markdown text={c.body} /> : <div className="msg-body">{c.body}</div>}
+                {c.author === "agent" ? <Markdown text={c.body} /> : c.body && <div className="msg-body">{c.body}</div>}
+                {c.files.length > 0 && (
+                  <ul className="msg-images">
+                    {c.files.map((name) => (
+                      <li key={name}>
+                        <a href={api.taskFileUrl(task.id, name)} target="_blank" rel="noreferrer" title={`${name} · bấm để xem lớn`}>
+                          <img src={api.taskFileUrl(task.id, name)} alt={name} loading="lazy" />
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ol>
-          <CommentBox task={task} onDone={(d) => detail.setData(d)} />
+          <CommentBox task={task} noImages={detail.data.noImages} onDone={(d) => detail.setData(d)} />
         </div>
       </section>
 
@@ -541,44 +553,151 @@ function OpenFolder({ taskId, worktree, label }: { taskId: number; worktree: boo
   );
 }
 
-function CommentBox({ task, onDone }: { task: Task; onDone: (d: TaskDetail) => void }) {
+function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; onDone: (d: TaskDetail) => void }) {
   const [body, setBody] = useState("");
+  const [images, setImageList] = useState<Attachment[]>([]);
+  /** Bản mới nhất của danh sách hình, đọc được ngay cả khi màn hình chưa kịp vẽ lại. */
+  const pending = useRef<Attachment[]>([]);
+  const setImages = (next: Attachment[]) => {
+    pending.current = next;
+    setImageList(next);
+  };
+  const [problem, setProblem] = useState("");
+  const [over, setOver] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const action = useAction();
   const byAgent = automated(task);
   const canRun = byAgent && ["todo", "review", "waiting", "failed", "canceled"].includes(task.status);
   const closed = task.status === "done" || task.status === "discarded";
   if (closed) return null;
 
+  async function add(list: File[]) {
+    if (noImages) {
+      setProblem(noImages);
+      return;
+    }
+    const read: Attachment[] = [];
+    let issue = "";
+    for (const f of list) {
+      const name = attachmentName(f);
+      if (!IMAGE.test(name)) {
+        issue = `Ở đây chỉ đính kèm được hình (png, jpg, gif, webp), nên bỏ qua ${name}.`;
+        continue;
+      }
+      if (f.size > MAX_FILE_BYTES) {
+        issue = `Hình ${name} lớn hơn 10 MB.`;
+        continue;
+      }
+      try {
+        read.push(await readAttachment(f, name));
+      } catch (err) {
+        issue = message(err);
+      }
+    }
+    // Nối vào danh sách đang có lúc đọc xong, để hai lần thêm sát nhau (dán rồi kéo thả) không đè mất nhau.
+    const next = [...pending.current, ...read];
+    if (next.length > MAX_FILES) issue = `Mỗi lần gửi đính kèm tối đa ${MAX_FILES} hình.`;
+    setImages(next.slice(0, MAX_FILES));
+    setProblem(issue);
+  }
+
+  const empty = !body.trim() && images.length === 0;
   const send = (run: boolean) =>
     action.run(async () => {
-      onDone(await api.comment(task.id, body, run));
+      onDone(await api.comment(task.id, body, run, images.map(({ name, data }) => ({ name, data }))));
       setBody("");
+      setImages([]);
+      setProblem("");
     });
 
   return (
-    <div className="comment-box">
+    <div
+      className={`comment-box${over ? " comment-box-over" : ""}`}
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("Files")) {
+          e.preventDefault();
+          setOver(true);
+        }
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        void add([...e.dataTransfer.files]);
+      }}
+    >
       <label>
         {byAgent ? "Bình luận cho agent" : "Ghi chú"}
         <textarea
           value={body}
           onChange={(e) => setBody(e.target.value)}
+          onPaste={(e) => {
+            const pasted = [...e.clipboardData.files];
+            if (pasted.length > 0) {
+              e.preventDefault();
+              void add(pasted);
+            }
+          }}
           rows={3}
           placeholder={byAgent ? "Yêu cầu sửa thêm, bổ sung thông tin…" : "Ghi lại tiến độ, thông tin cần nhớ…"}
         />
       </label>
+      {images.length > 0 && (
+        <ul className="chat-files">
+          {images.map((f, i) => (
+            <li key={`${f.name}-${i}`}>
+              <span title={f.name}>
+                {f.preview ? <img src={f.preview} alt="" /> : <Icon name="clip" size={14} />}
+                <span>{f.name}</span>
+              </span>
+              <button type="button" className="link" aria-label={`Bỏ hình ${f.name}`} onClick={() => setImages(images.filter((_, n) => n !== i))}>
+                Bỏ
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {problem && <p className="error small">{problem}</p>}
       <ErrorText>{action.error}</ErrorText>
       <div className="actions">
         {byAgent && (
-          <button type="button" disabled={!body.trim() || action.busy || !canRun} onClick={() => void send(true)}>
+          <button type="button" disabled={empty || action.busy || !canRun} onClick={() => void send(true)}>
             Gửi và chạy tiếp
           </button>
         )}
-        <button type="button" className={byAgent ? "ghost" : undefined} disabled={!body.trim() || action.busy} onClick={() => void send(false)}>
+        <button type="button" className={byAgent ? "ghost" : undefined} disabled={empty || action.busy} onClick={() => void send(false)}>
           {byAgent ? "Chỉ gửi" : "Lưu ghi chú"}
+        </button>
+        <input
+          ref={picker}
+          type="file"
+          multiple
+          accept="image/png,image/jpeg,image/gif,image/webp"
+          className="sr-only"
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            const list = [...(e.target.files ?? [])];
+            e.target.value = "";
+            void add(list);
+          }}
+        />
+        <button
+          type="button"
+          className="ghost"
+          disabled={action.busy || noImages !== ""}
+          onClick={() => picker.current?.click()}
+          title={noImages || "Đính kèm hình; cũng có thể kéo thả hoặc dán hình vào ô nhập"}
+        >
+          <Icon name="clip" size={16} />
+          Đính kèm hình
         </button>
         {byAgent && !canRun && <span className="muted small">Agent sẽ đọc bình luận ở lần chạy sau.</span>}
         {!byAgent && <span className="muted small">Nếu sau này giao task cho agent, agent sẽ đọc cả các ghi chú này.</span>}
       </div>
+      {byAgent && images.length > 0 && (
+        <p className="muted small">Hình được gửi tới agent của task: đừng đính kèm hình có mật khẩu, khóa API hay dữ liệu cá nhân của người khác.</p>
+      )}
     </div>
   );
 }

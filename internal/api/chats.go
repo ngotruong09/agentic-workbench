@@ -723,43 +723,18 @@ func (s *server) sendChatMessage(r *http.Request) (any, error) {
 // inlineImages là các loại ảnh trình duyệt hiện thẳng được mà không chạy mã bên trong (SVG thì có thể chứa script).
 var inlineImages = map[string]string{".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
-// chatFile trả về một file đính kèm của phiên. Ảnh hiện thẳng trong trang; mọi loại khác được tải về, để file do người
-// dùng đưa vào (HTML, SVG) không chạy như một trang của workbench.
+// chatFile trả về một file đính kèm của phiên.
 func (s *server) chatFile(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {
 		writeError(w, r, err)
 		return
 	}
-	name := r.PathValue("name")
-	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, `/\`) || name == "." || name == ".." {
-		writeErr(w, http.StatusNotFound, "không tìm thấy")
-		return
-	}
 	if _, err := s.store.GetChat(r.Context(), id); err != nil {
 		writeError(w, r, err)
 		return
 	}
-	f, err := os.Open(filepath.Join(s.engine.ChatFilesDir(id), name))
-	if err != nil {
-		writeErr(w, http.StatusNotFound, "không tìm thấy")
-		return
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		writeErr(w, http.StatusNotFound, "không tìm thấy")
-		return
-	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "private, max-age=3600")
-	if ctype, ok := inlineImages[strings.ToLower(filepath.Ext(name))]; ok {
-		w.Header().Set("Content-Type", ctype)
-	} else {
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", "attachment")
-	}
-	http.ServeContent(w, r, "", info.ModTime(), f)
+	serveUpload(w, r, s.engine.ChatFilesDir(id))
 }
 
 // createChatTasks tạo task từ danh sách agent đề xuất ở một tin nhắn. lines là số thứ tự các task người dùng chọn;

@@ -20,6 +20,13 @@
 
    Phần **Trao đổi** của task nằm trong một khung và xếp như một cuộc trò chuyện, ô viết bình luận ở đáy khung: lời của bạn (lời giao việc, bình luận) nằm bên phải, lời của agent nằm bên trái. Lời của agent thường viết bằng Markdown nên được hiện dạng đã dựng: tiêu đề, danh sách, bảng, khối mã, chữ đậm, liên kết. Lời của bạn hiện đúng như đã gõ. Task bạn tự làm thì phần này vẫn là danh sách ghi chú.
 
+   **Đính kèm hình khi trao đổi.** Bấm **Đính kèm hình**, kéo thả hình vào ô bình luận, hoặc dán hình vừa chụp màn hình. Hình hiện ngay dưới lời của bạn, bấm vào để xem lớn. Gửi hình không kèm chữ cũng được.
+
+   - Mỗi lần gửi tối đa 10 hình, mỗi hình tối đa 10 MB; nhận png, jpg, gif, webp. Loại file khác chưa đính kèm được ở đây.
+   - Chỉ agent Claude Code xem được hình, kể cả khi nó làm từng bước của một cụm (agent trong cụm phải có quyền đọc). Task giao cho provider chuẩn OpenAI, hoặc cho cụm chạy bằng provider đó, không nhận hình: hãy mô tả bằng chữ.
+   - Workbench chỉ gửi cho agent đường dẫn của hình, agent tự mở. Lần chạy sau chỉ gửi hình của các bình luận mới; hình đã gửi từ trước không gửi lại. Mỗi hình agent mở ra đều tốn thêm token.
+   - Hình nằm trong `data\tasks\<số task>\files\` và được gửi tới provider của task, nên đừng đính kèm hình có mật khẩu, khóa API hay dữ liệu cá nhân của người khác. Xóa task thì hình bị xóa theo; task đã bỏ thì hình vẫn còn.
+
 Workbench không commit. Khi thấy ổn, bạn tự commit trong thư mục dự án.
 
 **Thu gọn menu bên trái.** Bấm mũi tên cạnh chữ Workbench để menu chỉ còn một dải biểu tượng, nhường chỗ cho nội dung (rê chuột vào biểu tượng để xem tên trang); bấm lần nữa để mở lại. Lựa chọn được nhớ cho lần mở sau.

@@ -27,7 +27,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | **Xem** | Bật | `overview` | Tình trạng chung: số task theo trạng thái, hàng chờ, token hôm nay, tên các project, người nhận việc, skill |
 | | | `list_projects`, `list_assignees`, `list_skills`, `list_schedules` | Project; người nhận việc (provider và model, cụm agent); thư viện skill; lịch định kỳ |
 | | | `list_templates` | Các mẫu task đã soạn: tên mẫu, tiêu đề và nội dung của task sẽ tạo, người nhận, project; kèm các chuỗi tuần tự, ghi từng bước sẽ tạo task gì; gửi `name` thì lấy riêng một mẫu với nội dung đầy đủ (xem [Mẫu task](su-dung.md#mẫu-task)) |
-| | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận |
+| | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận (bình luận có hình thì kèm tên hình ở `images`; nội dung hình không đi qua cổng MCP) |
 | | | `list_backlog` | Các mục trong [backlog](su-dung.md#backlog): số, nội dung, project và các task đã tạo từ mỗi mục; lọc theo project, từ khóa, và lấy cả mục đã xong nếu cần |
 | | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
 | | | `get_usage`, `list_activity`, `get_permissions` | Mức dùng token; nhật ký; quyền agent chạy task đang có |

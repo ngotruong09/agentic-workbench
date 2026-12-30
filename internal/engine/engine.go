@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -371,6 +372,12 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 		noGit:    t.Worktree == "" && !gitx.IsRepo(ctx, project.RepoPath),
 		approved: cause == "plan",
 		skills:   e.skillNote(t, provider.Kind == store.KindClaudeCLI),
+		// Hình bạn đính kèm khi trao đổi: chỉ Claude Code (làm một mình hay làm từng bước của cụm) mở được.
+		imageDir: e.TaskFilesDir(t.ID), seesImages: provider.Kind == store.KindClaudeCLI,
+	}
+	var addDirs []string
+	if opts.seesImages && slices.ContainsFunc(comments, func(c store.Comment) bool { return len(c.Files) > 0 }) {
+		addDirs = []string{opts.imageDir} // hình nằm ngoài thư mục dự án
 	}
 	if opts.approved {
 		if opts.approvedPlan, err = e.st.LastAgentComment(ctx, t.ID); err != nil {
@@ -393,7 +400,7 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	job := &job{
 		e: e, bg: context.WithoutCancel(ctx), cancel: cancel,
 		task: t, project: project, provider: provider, crew: crew, run: rec, set: set, runner: run, model: model, effort: effort,
-		dayStart: e.dayStart(), planning: opts.planning,
+		dayStart: e.dayStart(), planning: opts.planning, addDirs: addDirs,
 	}
 	job.prog.started = e.now()
 	job.prog.lastEvent = job.prog.started
@@ -448,7 +455,8 @@ type job struct {
 	model    string
 	effort   string // mức effort gửi cho Claude Code; rỗng = không gửi
 	dayStart time.Time
-	planning bool // lần chạy này chỉ lập plan để bạn duyệt
+	planning bool     // lần chạy này chỉ lập plan để bạn duyệt
+	addDirs  []string // thư mục ngoài dự án mà phiên Claude Code của lần chạy được đọc thêm (hình đính kèm của task)
 
 	mu          sync.Mutex
 	mcp         []runner.MCPServer   // MCP server của task, cấp cho mọi phiên Claude Code của lần chạy
@@ -644,7 +652,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		SessionID: sessionID, SessionData: sessionData, ForkSession: fork,
 		BaseURL: j.provider.BaseURL, APIKey: j.provider.APIKey,
 		PriceIn: j.provider.PriceIn, PriceOut: j.provider.PriceOut, ContextLimit: j.provider.ContextLimit,
-		ReadOnly: j.planning,
+		ReadOnly: j.planning, AddDirs: j.addDirs,
 	}
 	if j.provider.Kind == store.KindClaudeCLI {
 		// MCP server và skill của task dùng cho mọi phiên Claude Code của lần chạy, kể cả từng bước của cụm.
@@ -915,6 +923,9 @@ func (e *Engine) Delete(ctx context.Context, taskID int64) error {
 	}
 	if err := e.st.DeleteTask(ctx, taskID); err != nil {
 		return err
+	}
+	if err := os.RemoveAll(e.TaskDir(taskID)); err != nil {
+		log.Printf("xóa thư mục của task #%d: %v", taskID, err)
 	}
 	e.log(ctx, "task.deleted", nil, fmt.Sprintf("Xóa task #%d %q.", t.ID, t.Title))
 	return nil

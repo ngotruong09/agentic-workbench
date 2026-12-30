@@ -3,26 +3,8 @@ import { api, type Chat, type ChatFile, type ChatMessage, type McpServer, type P
 import { Markdown } from "../Markdown";
 import { OpenSession } from "../OpenSession";
 import { ToolChooser, pickFor, pickLabel, setPick } from "../McpTools";
+import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, dueTime, message, money, num, toggle, useAction, usePoll, useSavedFlag, useStored, when } from "../ui";
-
-/** Trùng với giới hạn của backend, để báo ngay mà không phải gửi cả file lên. */
-const MAX_FILES = 10;
-const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
-
-type Attachment = ChatFile & { size: number; preview?: string };
-
-function readAttachment(file: File, name: string) {
-  return new Promise<Attachment>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error(`Không đọc được file ${name} trên máy.`));
-    reader.onload = () => {
-      const url = String(reader.result);
-      resolve({ name, data: url.split(",")[1] ?? "", size: file.size, preview: file.type.startsWith("image/") ? url : undefined });
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 const chatTitle = (c: Pick<Chat, "title" | "id">) => c.title || `Phiên #${c.id}`;
 
@@ -934,8 +916,7 @@ function Composer(props: {
     const read: Attachment[] = [];
     let issue = "";
     for (const f of list) {
-      // Ảnh dán từ clipboard thường không có tên riêng.
-      const name = f.name && f.name !== "image.png" ? f.name : `anh-dan-${new Date().toLocaleTimeString("vi-VN", { hour12: false }).replace(/\D/g, "")}.${f.type.split("/")[1] || "png"}`;
+      const name = attachmentName(f);
       if (f.size > MAX_FILE_BYTES) {
         issue = `File ${name} lớn hơn 10 MB.`;
         continue;

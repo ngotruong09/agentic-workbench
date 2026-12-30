@@ -575,9 +575,13 @@ func (s *server) mcpTaskDetail(ctx context.Context, id int64) (any, error) {
 	skipped := max(0, len(comments)-mcpComments)
 	commentList := make([]map[string]any, 0, len(comments)-skipped)
 	for _, c := range comments[skipped:] {
-		commentList = append(commentList, map[string]any{
+		row := map[string]any{
 			"author": c.Author, "at": c.CreatedAt.Local().Format(mcpTimeLayout), "body": clip(c.Body, mcpBodyRunes),
-		})
+		}
+		if len(c.Files) > 0 {
+			row["images"] = c.Files // chỉ tên hình: nội dung hình không đi qua cổng MCP
+		}
+		commentList = append(commentList, row)
 	}
 	runList := make([]map[string]any, 0, len(runs))
 	for _, r := range runs {

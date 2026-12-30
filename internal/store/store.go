@@ -434,6 +434,9 @@ var migrations = []string{
 	// task_chains.compact_session: chuỗi nối tiếp phiên thì task của mỗi bước tóm gọn bản sao phiên của bước trước rồi
 	// mới làm. Chỉ có nghĩa khi share_session bật.
 	`ALTER TABLE task_chains ADD COLUMN compact_session INTEGER NOT NULL DEFAULT 0`,
+	// comments.files: tên các hình bạn đính kèm theo một lời trao đổi, dạng mảng JSON; rỗng = không có hình. File hình
+	// nằm trong thư mục dữ liệu của task, không nằm trong database.
+	`ALTER TABLE comments ADD COLUMN files TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

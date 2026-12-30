@@ -194,8 +194,11 @@ export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "shar
 export interface Comment {
   id: number;
   author: "user" | "agent";
+  /** Rỗng khi lời đó chỉ có hình. */
   body: string;
   runId: number | null;
+  /** Tên các hình bạn đính kèm theo lời này. */
+  files: string[];
   createdAt: string;
 }
 
@@ -229,6 +232,8 @@ export interface TaskDetail {
   runs: Run[];
   /** Các mục backlog mà task này được tạo ra từ đó. */
   backlog: { id: number; content: string; done: boolean }[];
+  /** Lý do ô trao đổi của task không nhận hình (người nhận chỉ đọc được chữ); rỗng là nhận được. */
+  noImages: string;
 }
 
 /**
@@ -837,8 +842,9 @@ export const api = {
   reopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/reopen`),
   undoReopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/undo-reopen`),
   discardTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/discard`),
-  comment: (id: number, body: string, run: boolean) =>
-    request<TaskDetail>("POST", `/api/tasks/${id}/comments`, { body, run }),
+  comment: (id: number, body: string, run: boolean, files: ChatFile[] = []) =>
+    request<TaskDetail>("POST", `/api/tasks/${id}/comments`, { body, run, files }),
+  taskFileUrl: (id: number, name: string) => `/api/tasks/${id}/files/${encodeURIComponent(name)}`,
   diff: (id: number) => get<Diff>(`/api/tasks/${id}/diff`),
 
   /** Mọi mục backlog, kể cả mục đã đánh dấu xong; mục mới ghi đứng trước. */

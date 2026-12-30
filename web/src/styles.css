@@ -1824,6 +1824,45 @@ button.open-session-small {
   gap: 10px;
 }
 
+/* Đang kéo hình vào ô trao đổi. */
+.comment-box-over textarea {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: var(--accent-soft);
+}
+
+/* Hình bạn đính kèm theo một lời trao đổi: hình nhỏ, bấm để xem lớn ở tab khác. */
+.msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.msg-body + .msg-images {
+  margin-top: 10px;
+}
+
+.msg-images a {
+  display: block;
+}
+
+.msg-images img {
+  display: block;
+  max-width: 240px;
+  max-height: 180px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+.thread-chat .msg-user .msg-images {
+  justify-content: flex-end;
+}
+
 /* ---------- Số liệu ---------- */
 
 .tiles {

@@ -738,3 +738,52 @@ func TestUpgradeGivesClaudeProviderEfforts(t *testing.T) {
 		t.Errorf("xóa trống danh sách rồi mở lại: %q (%v)", p.Efforts, err)
 	}
 }
+
+// Hình đính kèm của lời trao đổi: tên hình lưu cùng bình luận. Bình luận có từ bản trước và bình luận không hình trả về
+// danh sách rỗng chứ không phải null, để giao diện không phải kiểm.
+func TestCommentImages(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "workbench.db")
+	db, err := sql.Open("sqlite", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := slices.IndexFunc(migrations, func(m string) bool { return strings.Contains(m, "comments ADD COLUMN files") })
+	for _, q := range append(slices.Clone(migrations[:old]),
+		`INSERT INTO projects (id, name, repo_path, created_at) VALUES (1, 'demo', 'x', 1)`,
+		`INSERT INTO tasks (id, title, assignee, project_id, provider_id, model, created_at, updated_at) VALUES (1, 'việc cũ', 'agent', 1, 1, 'haiku', 1, 1)`,
+		`INSERT INTO comments (task_id, author, body, created_at) VALUES (1, 'user', 'lời cũ', 1)`,
+		fmt.Sprintf(`PRAGMA user_version = %d`, old)) {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%.60s: %v", q, err)
+		}
+	}
+	db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	plain, err := st.AddComment(ctx, 1, AuthorUser, "chỉ chữ", nil)
+	if err != nil || plain.Files == nil || len(plain.Files) != 0 {
+		t.Fatalf("bình luận không hình: %+v (%v)", plain, err)
+	}
+	names := []string{"màn hình.png", "lỗi (2).jpg"}
+	with, err := st.AddCommentFiles(ctx, 1, AuthorUser, "", nil, names)
+	if err != nil || !slices.Equal(with.Files, names) {
+		t.Fatalf("bình luận chỉ có hình: %+v (%v)", with, err)
+	}
+	list, err := st.ListComments(ctx, 1, 0, "")
+	if err != nil || len(list) != 3 {
+		t.Fatalf("ListComments: %+v (%v)", list, err)
+	}
+	for _, c := range list[:2] {
+		if c.Files == nil || len(c.Files) != 0 {
+			t.Errorf("bình luận %q phải có danh sách hình rỗng: %#v", c.Body, c.Files)
+		}
+	}
+	if list[2].Body != "" || !slices.Equal(list[2].Files, names) {
+		t.Errorf("bình luận có hình đọc lại: %+v", list[2])
+	}
+}

@@ -840,7 +840,12 @@ func (s *server) taskDetail(ctx context.Context, id int64) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"task": v, "comments": comments, "runs": runs, "backlog": backlog}, nil
+	// noImages: lý do ô trao đổi của task không nhận hình (người nhận chỉ đọc được chữ); rỗng = nhận được.
+	noImages, err := s.engine.NoImages(ctx, task)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"task": v, "comments": comments, "runs": runs, "backlog": backlog, "noImages": noImages}, nil
 }
 
 func (s *server) getTask(r *http.Request) (any, error) {
@@ -891,32 +896,6 @@ func (s *server) undoReopenTask(r *http.Request) (any, error) {
 
 func (s *server) discardTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Discard)
-}
-
-func (s *server) addComment(r *http.Request) (any, error) {
-	var req struct {
-		Body string `json:"body"`
-		Run  bool   `json:"run"`
-	}
-	if err := decode(r, &req); err != nil {
-		return nil, err
-	}
-	body := strings.TrimSpace(req.Body)
-	if body == "" || len(body) > maxPromptLen {
-		return nil, badRequest("Bình luận trống hoặc quá dài.")
-	}
-	return s.taskAction(r, func(ctx context.Context, id int64) error {
-		if _, err := s.store.GetTask(ctx, id); err != nil {
-			return err
-		}
-		if _, err := s.store.AddComment(ctx, id, store.AuthorUser, body, nil); err != nil {
-			return err
-		}
-		if req.Run {
-			return s.engine.Enqueue(ctx, id, "comment")
-		}
-		return nil
-	})
 }
 
 func (s *server) taskDiff(r *http.Request) (any, error) {

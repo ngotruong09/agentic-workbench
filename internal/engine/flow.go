@@ -366,6 +366,8 @@ type promptOpts struct {
 	skills       string // đoạn giới thiệu skill của task; rỗng = không có
 	worktree     bool   // task cũ còn worktree riêng, workbench tự commit cho nó
 	noGit        bool   // thư mục dự án không dùng git
+	imageDir     string // nơi lưu hình đính kèm của các lời trao đổi
+	seesImages   bool   // agent mở được file hình (Claude Code)
 }
 
 // composePrompt dựng nội dung gửi agent khi bắt đầu phiên mới: đề bài kèm mọi ghi chú của người giao việc.
@@ -387,9 +389,10 @@ func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o pro
 		if i == 0 {
 			full.WriteString("\n\nGhi chú bổ sung của người giao việc:")
 		}
-		full.WriteString("\n- " + c.Body)
-		if c.ID > lastSeen {
-			fresh = append(fresh, c.Body)
+		unread := c.ID > lastSeen
+		full.WriteString("\n- " + commentText(c, o, unread))
+		if unread {
+			fresh = append(fresh, commentText(c, o, true))
 		}
 	}
 	full.WriteString(o.skills)

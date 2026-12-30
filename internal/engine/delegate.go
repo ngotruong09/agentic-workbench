@@ -273,6 +273,7 @@ func (e *Engine) CrewClaude(ctx context.Context, token, agentKey, prompt string)
 		Tools:       runner.CrewTools(agent.Tools, j.set.ClaudeAllTools),
 		DeniedTools: runner.SplitTools(j.set.ClaudeDeniedTools),
 		MCPServers:  mcp,
+		AddDirs:     j.addDirs,
 	}
 	if skillTool {
 		req.Tools = append(req.Tools, "Skill")

@@ -25,24 +25,41 @@ type Comment struct {
 	Author    string    `json:"author"`
 	Body      string    `json:"body"`
 	RunID     *int64    `json:"runId"`
+	Files     []string  `json:"files"` // tên các hình đính kèm (chỉ lời của bạn); lời chỉ có hình thì Body rỗng
 	CreatedAt time.Time `json:"createdAt"`
 }
 
 func (s *Store) AddComment(ctx context.Context, taskID int64, author, body string, runID *int64) (Comment, error) {
+	return s.AddCommentFiles(ctx, taskID, author, body, runID, nil)
+}
+
+// AddCommentFiles ghi một bình luận kèm tên các hình đã lưu trong thư mục dữ liệu của task.
+func (s *Store) AddCommentFiles(ctx context.Context, taskID int64, author, body string, runID *int64, files []string) (Comment, error) {
 	now := nowMs()
-	res, err := s.db.ExecContext(ctx, `INSERT INTO comments (task_id, author, body, run_id, created_at) VALUES (?, ?, ?, ?, ?)`,
-		taskID, author, body, runID, now)
+	var list string
+	if len(files) > 0 {
+		raw, err := json.Marshal(files)
+		if err != nil {
+			return Comment{}, err
+		}
+		list = string(raw)
+	}
+	res, err := s.db.ExecContext(ctx, `INSERT INTO comments (task_id, author, body, run_id, files, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		taskID, author, body, runID, list, now)
 	if err != nil {
 		return Comment{}, err
 	}
 	id, _ := res.LastInsertId()
-	return Comment{ID: id, TaskID: taskID, Author: author, Body: body, RunID: runID, CreatedAt: fromMs(now)}, nil
+	if files == nil {
+		files = []string{}
+	}
+	return Comment{ID: id, TaskID: taskID, Author: author, Body: body, RunID: runID, Files: files, CreatedAt: fromMs(now)}, nil
 }
 
 // ListComments trả về bình luận của task có id lớn hơn afterID; author rỗng nghĩa là mọi tác giả.
 func (s *Store) ListComments(ctx context.Context, taskID, afterID int64, author string) ([]Comment, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT id, task_id, author, body, run_id, created_at FROM comments
+		`SELECT id, task_id, author, body, run_id, files, created_at FROM comments
 		 WHERE task_id = ? AND id > ? AND (? = '' OR author = ?) ORDER BY id`, taskID, afterID, author, author)
 	if err != nil {
 		return nil, err
@@ -53,10 +70,15 @@ func (s *Store) ListComments(ctx context.Context, taskID, afterID int64, author 
 		var c Comment
 		var runID sql.NullInt64
 		var created int64
-		if err := rows.Scan(&c.ID, &c.TaskID, &c.Author, &c.Body, &runID, &created); err != nil {
+		var files string
+		if err := rows.Scan(&c.ID, &c.TaskID, &c.Author, &c.Body, &runID, &files, &created); err != nil {
 			return nil, err
 		}
 		c.RunID, c.CreatedAt = optID(runID), fromMs(created)
+		c.Files = []string{}
+		if files != "" {
+			json.Unmarshal([]byte(files), &c.Files) // danh sách hỏng thì coi như không có hình
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()

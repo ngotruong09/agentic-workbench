@@ -43,7 +43,8 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | POST | `/tasks/{id}/reopen` | Mở lại task của agent đã xong: task về chờ duyệt, không có gì tự chạy. Lỗi nếu task chưa xong, đã bỏ, hoặc là task không giao cho agent. Task vừa mở lại có `"reopened": true` cho tới khi agent chạy tiếp, hoặc task được nhận hay bị bỏ |
 | POST | `/tasks/{id}/undo-reopen` | Hoàn tác việc mở lại: task về xong với giờ xong cũ. Chỉ được khi task còn `"reopened": true` |
 | POST | `/tasks/{id}/approve-plan` | Duyệt plan và cho agent làm; lỗi nếu không có plan nào đang chờ |
-| POST | `/tasks/{id}/comments` | `{"body", "run"}` |
+| POST | `/tasks/{id}/comments` | `{"body", "run", "files"}`. `files` là các hình đính kèm, mỗi hình `{"name", "data"}` với `data` là nội dung dạng base64: tối đa 10 hình, mỗi hình 10 MB, chỉ png, jpg, gif, webp (xét theo nội dung file). Có hình thì `body` được để trống. Lỗi 400 nếu người nhận của task chỉ đọc được chữ |
+| GET | `/tasks/{id}/files/{name}` | Một hình đính kèm của task. Tên hình nằm ở `files` của từng bình luận trong `GET /tasks/{id}`; trường `noImages` ở đó là lý do task không nhận hình, rỗng nếu nhận được |
 | GET | `/tasks/{id}/diff` | Thay đổi trong thư mục dự án kể từ lần chạy đầu của task; `direct` là `true` với task chạy thẳng trong thư mục dự án; `noGit` là `true` khi thư mục đó không dùng git, lúc này `stat` và `patch` để trống |
 | POST | `/tasks/{id}/open` | `{"worktree"}`: `false` mở thư mục dự án của task; `true` mở worktree riêng, chỉ task tạo từ bản cũ mới có |
 | POST | `/tasks/{id}/open-session` | Mở phiên Claude Code của task trong một cửa sổ lệnh trên máy: ở thư mục agent đã làm, chạy `claude --resume <mã phiên>`. Trả `{"path"}`. 409 nếu task không chạy bằng Claude Code, chưa có phiên (trường `claudeSession` của task là `false`), đang trong hàng chờ hoặc đang chạy, hoặc không mở được cửa sổ lệnh |
