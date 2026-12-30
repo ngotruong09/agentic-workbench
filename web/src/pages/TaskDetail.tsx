@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, type TaskDetail } from "../api";
 import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { Markdown } from "../Markdown";
 import { OpenSession } from "../OpenSession";
 import { TaskDialog, templateFields } from "../TaskDialog";
+import { TaskTools } from "../TaskTools";
 import {
   ConfirmButton,
   ErrorText,
@@ -335,7 +336,13 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
               </li>
             ))}
           </ol>
-          <CommentBox task={task} noImages={detail.data.noImages} onDone={(d) => detail.setData(d)} />
+          <CommentBox
+            task={task}
+            noImages={detail.data.noImages}
+            onDone={(d) => detail.setData(d)}
+            // Đang trao đổi mà cần thêm MCP server hay skill cho agent thì chọn ngay đây, không phải mở hộp thoại Sửa.
+            tools={byAgent && <TaskTools task={task} providers={providers.data ?? []} crews={crews.data?.crews ?? []} onDone={(d) => detail.setData(d)} />}
+          />
         </div>
       </section>
 
@@ -565,7 +572,7 @@ function OpenFolder({ taskId, worktree, label }: { taskId: number; worktree: boo
   );
 }
 
-function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; onDone: (d: TaskDetail) => void }) {
+function CommentBox({ task, noImages, onDone, tools }: { task: Task; noImages: string; onDone: (d: TaskDetail) => void; tools?: ReactNode }) {
   const [body, setBody] = useState("");
   const [images, setImageList] = useState<Attachment[]>([]);
   /** Bản mới nhất của danh sách hình, đọc được ngay cả khi màn hình chưa kịp vẽ lại. */
@@ -638,6 +645,7 @@ function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; 
         void add([...e.dataTransfer.files]);
       }}
     >
+      {tools}
       <label>
         {byAgent ? "Bình luận cho agent" : "Ghi chú"}
         <textarea

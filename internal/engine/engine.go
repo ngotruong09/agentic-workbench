@@ -380,6 +380,10 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 		// Hình bạn đính kèm khi trao đổi: chỉ Claude Code (làm một mình hay làm từng bước của cụm) mở được.
 		imageDir: e.TaskFilesDir(t.ID), seesImages: provider.Kind == store.KindClaudeCLI,
 	}
+	// Bạn đổi skill sau khi agent đã bắt đầu: lần chạy nối tiếp phiên không đọc lại đề bài nên phải báo riêng.
+	if told, terr := e.st.SessionSkills(ctx, t.ID); terr == nil && told != t.SkillsMark() {
+		opts.skillChange = skillChange(told, opts.skills)
+	}
 	var addDirs []string
 	if opts.seesImages && slices.ContainsFunc(comments, func(c store.Comment) bool { return len(c.Files) > 0 }) {
 		addDirs = []string{opts.imageDir} // hình nằm ngoài thư mục dự án
@@ -699,6 +703,10 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	case res.SessionID != "" || res.SessionData != "":
 		if serr := st.SetTaskSession(j.bg, j.task.ID, res.SessionID, res.SessionData); serr != nil {
 			log.Printf("lưu phiên của task #%d: %v", j.task.ID, serr)
+		}
+		// Phiên này đã được báo các skill hiện có của task (trong đề bài, hoặc trong lời báo đổi skill).
+		if serr := st.SetSessionSkills(j.bg, j.task.ID, j.task.SkillsMark()); serr != nil {
+			log.Printf("ghi skill đã báo của task #%d: %v", j.task.ID, serr)
 		}
 	case err != nil && resumed && res.Usage.Turns == 0 && ctx.Err() == nil:
 		// Nối phiên cũ thất bại ngay từ đầu (phiên đã mất): bỏ phiên để lần chạy sau bắt đầu lại từ đề bài.

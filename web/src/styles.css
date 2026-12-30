@@ -1824,6 +1824,19 @@ button.open-session-small {
   gap: 10px;
 }
 
+/* MCP server và skill của task, đổi ngay trên ô bình luận: một dòng gọn, bấm thì mở danh sách để tick. */
+.task-tools > summary {
+  overflow-wrap: anywhere;
+}
+
+.task-tools-body > p {
+  margin: 8px 0 0;
+}
+
+.task-tools-body .checks {
+  max-height: 240px;
+}
+
 /* Đang kéo hình vào ô trao đổi. */
 .comment-box-over textarea {
   border-color: var(--accent);

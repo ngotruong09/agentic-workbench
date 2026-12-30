@@ -474,3 +474,69 @@ func TestOpenFolders(t *testing.T) {
 }
 
 func second(_ string, err error) error { return err }
+
+// Đổi MCP server và skill sau khi agent đã bắt đầu: lần chạy nối tiếp phiên dùng lựa chọn mới. Vì lần đó agent không
+// đọc lại đề bài, skill vừa đổi được báo riêng đúng một lần; không đổi gì thì không nhắc lại.
+func TestToolsChangedAfterStartReachTheNextRun(t *testing.T) {
+	f := setup(t)
+	for _, name := range []string{"viet-api", "viet-test"} {
+		if _, err := f.e.Skills().Save(name, "Cách làm "+name, "Bước 1.", true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mcp, err := f.st.CreateMCPServer(f.ctx, store.MCPServer{Name: "n8n", Kind: store.MCPHTTP, URL: "https://x/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := f.task("Viết API")
+	f.runToReview(task.ID)
+	if first := f.fake.request(0); len(first.MCPServers) != 0 || strings.Contains(first.Prompt, "skill") {
+		t.Fatalf("lần đầu chưa chọn gì: %+v / %q", first.MCPServers, first.Prompt)
+	}
+	edit := func(change func(*store.TaskFields)) {
+		t.Helper()
+		fields := mustTask(f, task.ID).Fields()
+		change(&fields)
+		if err := f.e.Edit(f.ctx, task.ID, fields); err != nil {
+			t.Fatalf("sửa task đã chạy: %v", err)
+		}
+	}
+	again := func() runner.Request {
+		t.Helper()
+		before := f.fake.count()
+		f.runToReview(task.ID)
+		if f.fake.count() != before+1 {
+			t.Fatalf("phải có đúng một lần chạy mới, có %d", f.fake.count()-before)
+		}
+		return f.fake.request(before)
+	}
+
+	// Thêm một MCP server và một skill bắt buộc.
+	edit(func(x *store.TaskFields) {
+		x.MCP, x.Skills, x.SkillsMust = store.IDList([]int64{mcp.ID}), "viet-api", true
+	})
+	req := again()
+	if req.SessionID != "phiên-1" || len(req.MCPServers) != 1 || req.MCPServers[0].Name != "n8n" || !slices.Contains(req.ExtraTools, "Skill") {
+		t.Fatalf("lần chạy nối tiếp phải có MCP server và tool Skill mới: phiên %q, %+v, %v", req.SessionID, req.MCPServers, req.ExtraTools)
+	}
+	if !strings.Contains(req.Prompt, "vừa thêm skill cho task này") || !strings.Contains(req.Prompt, "- viet-api: Cách làm viet-api\nBắt buộc dùng các skill trên") {
+		t.Fatalf("lần chạy nối tiếp phải báo skill mới: %q", req.Prompt)
+	}
+	// Không đổi gì: không nhắc lại skill.
+	if req = again(); strings.Contains(req.Prompt, "skill") || len(req.MCPServers) != 1 {
+		t.Fatalf("không đổi skill thì không báo lại: %q", req.Prompt)
+	}
+	// Đổi sang skill khác và thôi bắt buộc.
+	edit(func(x *store.TaskFields) { x.Skills, x.SkillsMust = "viet-test", false })
+	if req = again(); !strings.Contains(req.Prompt, "vừa đổi skill của task này") || !strings.Contains(req.Prompt, "- viet-test:") || strings.Contains(req.Prompt, "viet-api") {
+		t.Fatalf("đổi skill: %q", req.Prompt)
+	}
+	// Bỏ hết skill và MCP server.
+	edit(func(x *store.TaskFields) { x.MCP, x.Skills = "", "" })
+	if req = again(); !strings.Contains(req.Prompt, "đã bỏ hết skill") || len(req.MCPServers) != 0 || slices.Contains(req.ExtraTools, "Skill") {
+		t.Fatalf("bỏ hết: %q, %+v, %v", req.Prompt, req.MCPServers, req.ExtraTools)
+	}
+	if req = again(); strings.Contains(req.Prompt, "skill") {
+		t.Fatalf("sau khi đã báo bỏ skill thì không nhắc nữa: %q", req.Prompt)
+	}
+}

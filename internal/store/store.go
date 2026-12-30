@@ -437,6 +437,11 @@ var migrations = []string{
 	// comments.files: tên các hình bạn đính kèm theo một lời trao đổi, dạng mảng JSON; rỗng = không có hình. File hình
 	// nằm trong thư mục dữ liệu của task, không nằm trong database.
 	`ALTER TABLE comments ADD COLUMN files TEXT NOT NULL DEFAULT ''`,
+	// tasks.session_skills: các skill (kèm dấu ! khi bắt buộc dùng) mà phiên làm việc của task đã được báo. Bạn đổi skill
+	// giữa chừng thì lần chạy nối tiếp phiên báo lại cho agent, vì lần đó agent không đọc lại đề bài. Task đang giữ phiên
+	// thì coi như đã được báo các skill hiện có.
+	`ALTER TABLE tasks ADD COLUMN session_skills TEXT NOT NULL DEFAULT '';
+	UPDATE tasks SET session_skills = skills || CASE WHEN skills_required THEN '!' ELSE '' END WHERE session_id != '' OR session_data != ''`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -1023,6 +1028,31 @@ func (s *Store) TaskSession(ctx context.Context, id int64) (sessionID, sessionDa
 func (s *Store) SetTaskSession(ctx context.Context, id int64, sessionID, sessionData string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET session_id = ?, session_data = ? WHERE id = ?`, sessionID, sessionData, id)
 	return err
+}
+
+// SessionSkills trả về các skill mà phiên làm việc của task đã được báo, theo dạng của SkillsMark.
+func (s *Store) SessionSkills(ctx context.Context, id int64) (mark string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT session_skills FROM tasks WHERE id = ?`, id).Scan(&mark)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrNotFound
+	}
+	return
+}
+
+// SetSessionSkills ghi lại các skill mà phiên làm việc của task vừa được báo.
+func (s *Store) SetSessionSkills(ctx context.Context, id int64, mark string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET session_skills = ? WHERE id = ?`, mark, id)
+	return err
+}
+
+// SkillsMark gói các skill của task và việc có bắt buộc dùng hay không thành một chuỗi, để biết phiên làm việc đã được
+// báo đúng các skill này chưa.
+func (t Task) SkillsMark() string {
+	mark := NameList(t.Skills)
+	if t.SkillsMust {
+		mark += "!"
+	}
+	return mark
 }
 
 // ---------- Project ----------

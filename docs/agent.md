@@ -41,7 +41,7 @@ Effort là mức suy nghĩ của agent chạy bằng Claude Code: mức cao làm
 
 ## Skill và MCP server
 
-Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**. Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](su-dung.md#chat-với-agent); task tạo bằng `/new` trên [Telegram](telegram.md) cũng tick được skill và MCP server ở bước cuối (chỉ tick cả server, không chọn riêng từng tool). Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
+Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**, và đổi được giữa chừng ngay trên ô bình luận của trang task (xem [Đổi MCP server và skill khi đang trao đổi](su-dung.md#bắt-đầu-dùng)). Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](su-dung.md#chat-với-agent); task tạo bằng `/new` trên [Telegram](telegram.md) cũng tick được skill và MCP server ở bước cuối (chỉ tick cả server, không chọn riêng từng tool). Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
 
 **Skill** là bản hướng dẫn cách làm một loại việc: một thư mục có file `SKILL.md`, đúng dạng skill của Claude Code. Trang **Skill** quản lý thư viện: tạo mới, sửa, xóa, hoặc nhập từ `~/.claude/skills` (bản nhập là bản sao, thay bản trùng tên trong thư viện). Mặc định agent tự chọn skill phù hợp trong các skill của task; tích “Bắt buộc dùng skill đã chọn” thì đề bài yêu cầu agent phải dùng.
 

@@ -382,6 +382,7 @@ type promptOpts struct {
 	approved     bool   // lần chạy ngay sau khi bạn duyệt plan
 	approvedPlan string // nội dung plan vừa duyệt, dùng khi không nối lại được phiên đã lập plan
 	skills       string // đoạn giới thiệu skill của task; rỗng = không có
+	skillChange  string // lời báo skill của task vừa đổi, ghép vào lời mở khi nối tiếp phiên cũ; rỗng = không đổi
 	worktree     bool   // task cũ còn worktree riêng, workbench tự commit cho nó
 	noGit        bool   // thư mục dự án không dùng git
 	imageDir     string // nơi lưu hình đính kèm của các lời trao đổi
@@ -439,7 +440,7 @@ func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o pro
 	default:
 		resume = "Hãy tiếp tục công việc còn dang dở của task này."
 	}
-	return prompts{fresh: full.String(), resume: resume}
+	return prompts{fresh: full.String(), resume: resume + o.skillChange}
 }
 
 // ---------- Skill và MCP server của task ----------
@@ -483,6 +484,20 @@ func (e *Engine) skillNote(t store.Task, claude bool) string {
 		tail = "\nBắt buộc dùng các skill trên để làm task này."
 	}
 	return "\n\nSkill có sẵn cho task này (gọi bằng tool Skill):" + sb.String() + tail
+}
+
+// skillChange dựng lời báo cho agent đang nối tiếp phiên cũ rằng skill của task vừa đổi. told là các skill phiên đó đã
+// được báo, note là đoạn giới thiệu các skill hiện có (rỗng = task không còn skill nào).
+func skillChange(told, note string) string {
+	switch {
+	case note != "" && told != "":
+		return "\n\nNgười giao việc vừa đổi skill của task này. Skill đã nhắc trước đây mà không có tên dưới đây thì đừng dùng nữa." + note
+	case note != "":
+		return "\n\nNgười giao việc vừa thêm skill cho task này." + note
+	case told != "":
+		return "\n\nNgười giao việc đã bỏ hết skill của task này: đừng dùng các skill đã nhắc trước đây nữa."
+	}
+	return ""
 }
 
 // mcpServers đổi các MCP server mà task chọn thành cấu hình nạp vào phiên Claude Code. Server đã bị xóa thì bỏ qua và

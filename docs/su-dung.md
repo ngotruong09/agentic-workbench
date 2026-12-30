@@ -20,6 +20,12 @@
 
    Phần **Trao đổi** của task nằm trong một khung và xếp như một cuộc trò chuyện, ô viết bình luận ở đáy khung: lời của bạn (lời giao việc, bình luận) nằm bên phải, lời của agent nằm bên trái. Lời của agent thường viết bằng Markdown nên được hiện dạng đã dựng: tiêu đề, danh sách, bảng, khối mã, chữ đậm, liên kết. Lời của bạn hiện đúng như đã gõ. Task bạn tự làm thì phần này vẫn là danh sách ghi chú.
 
+   **Đổi MCP server và skill khi đang trao đổi.** Ngay trên ô bình luận có dòng **MCP server và skill: …**. Bấm vào để tick thêm hoặc bỏ MCP server (kèm **Chọn tool** cho từng server) và skill, không phải mở hộp thoại **Sửa**. Tick là lưu ngay; agent dùng lựa chọn mới từ lần chạy sau, ví dụ khi bạn bấm **Gửi và chạy tiếp**.
+
+   - Skill vừa thêm, vừa bỏ hoặc vừa đổi sang bắt buộc được báo cho agent một lần ở lần chạy sau, vì lần đó agent không đọc lại đề bài.
+   - Agent đang chạy hoặc task đang trong hàng chờ thì chưa đổi được. Task đã xong hoặc đã bỏ không có ô bình luận nên không có dòng này.
+   - Phần MCP server chỉ hiện khi task chạy bằng Claude Code.
+
    **Đính kèm hình khi trao đổi.** Bấm **Đính kèm hình**, kéo thả hình vào ô bình luận, hoặc dán hình vừa chụp màn hình. Hình hiện ngay dưới lời của bạn, bấm vào để xem lớn. Gửi hình không kèm chữ cũng được.
 
    - Mỗi lần gửi tối đa 10 hình, mỗi hình tối đa 10 MB; nhận png, jpg, gif, webp. Loại file khác chưa đính kèm được ở đây.
