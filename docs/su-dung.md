@@ -269,6 +269,25 @@ Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lầ
 
 **Phiên chat** lưu và nối phiên theo đúng cách của task: Claude Code giữ phiên của nó và workbench chỉ giữ id phiên; với provider chuẩn OpenAI thì workbench giữ cả cuộc trò chuyện.
 
+### Trao đổi được giữ bao lâu
+
+Workbench không tự xóa cuộc trao đổi nào theo thời gian: chúng nằm trong file database cho tới khi bạn tự xóa.
+
+| Thứ | Giữ bao lâu | Mất khi nào |
+|---|---|---|
+| Trao đổi trong task: lời của bạn, lời của agent, hình đính kèm | Không giới hạn | Bạn xóa task. Task agent đã chạy thì không xóa được, chỉ **Bỏ task** được; task đã bỏ vẫn giữ nguyên trao đổi |
+| Phiên chat và tin nhắn | Không giới hạn | Bạn xóa phiên chat |
+| Lần chạy, token, chi phí, Nhật ký | Không giới hạn | Không tự mất. Trang **Nhật ký** chỉ hiện 300 sự kiện gần nhất |
+| [Log chi tiết](log-bao-mat.md#log-chi-tiết) ở `data\logs` | 14 ngày | Workbench tự xóa file cũ hơn |
+| Phiên của Claude Code (trí nhớ của agent) | 30 ngày, theo mặc định của Claude Code | Claude Code tự dọn, không phải workbench |
+
+**Chữ còn nhưng trí nhớ của agent thì không.** Dòng cuối của bảng là thứ dễ nhầm: chữ trên trang task và trang Chat giữ mãi, còn thứ giúp agent nhớ việc đã làm là file phiên do Claude Code quản lý (xem ở trên). Theo tài liệu của Claude Code, nó tự xóa file phiên cũ hơn 30 ngày.
+
+- **Task.** Phiên đã bị xóa mà bạn bình luận tiếp vào task cũ: lần chạy đó báo lỗi vì không nối lại được phiên, và workbench bỏ phiên cũ. Chạy lại thì agent bắt đầu phiên mới từ đề bài và mọi bình luận của bạn; nó không còn nhớ những gì chính nó đã làm và đã trả lời.
+- **Chat.** Tin nhắn đó báo không nối lại được phiên; tin nhắn sau bắt đầu phiên mới, bạn nhắc lại ý chính.
+- **Muốn giữ lâu hơn** thì đặt `cleanupPeriodDays` (số ngày, nhỏ nhất là 1; `0` không hợp lệ) trong `~/.claude/settings.json`. Cài đặt này của Claude Code nên áp cho mọi phiên Claude Code trên máy, không riêng workbench. Chưa kiểm chứng Claude Code tính số ngày từ lúc tạo phiên hay từ lần dùng cuối.
+- Task và phiên chat của provider chuẩn OpenAI không bị ảnh hưởng: workbench tự giữ cả cuộc trò chuyện trong database.
+
 ### Nối tiếp phiên của task khác
 
 Một task có thể bắt đầu bằng trí nhớ của một task khác thay vì bắt đầu từ đầu. Hợp khi nhiều task nối nhau làm một việc lớn: task sau không phải tìm hiểu lại những gì task trước đã biết.
