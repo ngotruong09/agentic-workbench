@@ -308,3 +308,66 @@ func TestContinueCompactsCopiedSession(t *testing.T) {
 		t.Fatalf("phiên của C: %q", f.session(c.ID))
 	}
 }
+
+// Task đang chờ lượt trong hàng chờ mà chưa chạy lần nào vẫn nối phiên được: phiên nối tiếp chỉ được đọc lúc task bắt
+// đầu chạy. Nối xong task vẫn ở trong hàng chờ, chờ task kia xong rồi chạy với bản sao phiên của nó. Task đang chạy,
+// hoặc đang chờ lượt nhưng đã chạy rồi, thì không đổi được nữa.
+func TestQueuedTaskCanStillBeLinkedToASession(t *testing.T) {
+	f := setup(t)
+	next := sessions()
+	release := make(chan struct{})
+	f.fake.fn = func(ctx context.Context, req runner.Request, sink runner.Sink) (runner.Result, error) {
+		if strings.HasPrefix(req.Prompt, "Việc trước") {
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return runner.Result{}, context.Cause(ctx)
+			}
+		}
+		return next(ctx, req, sink)
+	}
+	a, b := f.task("Việc trước"), f.task("Việc sau")
+	f.enqueue(a.ID)
+	f.enqueue(b.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(a.ID, store.StatusRunning)
+	if got := f.status(b.ID); got != store.StatusQueued {
+		t.Fatalf("task sau phải đang chờ lượt vì dự án đang bận: %s", got)
+	}
+
+	refused(t, f.e.SetContinue(f.ctx, a.ID, b.ID), "đang chạy")
+	if err := f.e.SetContinue(f.ctx, b.ID, a.ID); err != nil {
+		t.Fatalf("nối phiên cho task đang chờ lượt: %v", err)
+	}
+	for _, on := range []bool{true, false} {
+		if err := f.e.SetContinueCompact(f.ctx, b.ID, on); err != nil {
+			t.Fatalf("đổi ô tóm gọn (%v) cho task đang chờ lượt: %v", on, err)
+		}
+	}
+	linked := mustTask(f, b.ID)
+	if linked.Status != store.StatusQueued || linked.ContinueFrom == nil || *linked.ContinueFrom != a.ID || !slices.Equal(linked.DependsOn, []int64{a.ID}) {
+		t.Fatalf("nối xong task vẫn ở hàng chờ và chờ task kia: %s, nối %v, chờ %v", linked.Status, linked.ContinueFrom, linked.DependsOn)
+	}
+	// Đổi thứ tự bằng tay cho task đang chờ lượt thì vẫn không được.
+	refused(t, f.e.SetDeps(f.ctx, b.ID, nil), "hàng chờ hoặc đang chạy")
+
+	// Task trước làm xong nhưng chưa được nhận: task sau còn chờ. Nhận rồi thì task sau chạy với bản sao phiên của nó.
+	close(release)
+	f.waitFor(a.ID, store.StatusReview)
+	f.e.Tick(f.ctx)
+	if got := f.status(b.ID); got != store.StatusQueued {
+		t.Fatalf("task trước chưa được nhận thì task sau còn chờ: %s", got)
+	}
+	if err := f.e.Accept(f.ctx, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.e.Tick(f.ctx)
+	f.waitFor(b.ID, store.StatusReview)
+	if req := f.fake.request(1); req.SessionID != "phiên-1" || !req.ForkSession {
+		t.Fatalf("task sau phải bắt đầu bằng bản sao phiên của task trước: phiên %q, chép %v", req.SessionID, req.ForkSession)
+	}
+
+	// Vào lại hàng chờ sau khi đã chạy: phiên của task đã có, không đổi được nữa.
+	f.enqueue(b.ID)
+	refused(t, f.e.SetContinue(f.ctx, b.ID, 0), "đã bắt đầu")
+}

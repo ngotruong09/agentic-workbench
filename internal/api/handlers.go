@@ -708,8 +708,12 @@ func (s *server) updateTask(r *http.Request) (any, error) {
 		if err := s.cleanTask(ctx, &f); err != nil {
 			return err
 		}
-		if err := s.engine.Edit(ctx, id, f); err != nil {
-			return err
+		// Không sửa trường nào (chỉ đổi thứ tự, phiên nối tiếp, trạng thái hoặc cho chạy) thì bỏ qua bước sửa: bước đó
+		// từ chối mọi task đang trong hàng chờ, trong khi nối phiên cho task đang chờ lượt là việc được phép.
+		if f != task.Fields() {
+			if err := s.engine.Edit(ctx, id, f); err != nil {
+				return err
+			}
 		}
 		if req.DependsOn != nil {
 			if err := s.engine.SetDeps(ctx, id, *req.DependsOn); err != nil {

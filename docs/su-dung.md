@@ -91,7 +91,7 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết 
 
 **Sửa và xóa.**
 
-- Task đang trong hàng chờ hoặc đang chạy thì không sửa được.
+- Task đang trong hàng chờ hoặc đang chạy thì không sửa được. Riêng việc [nối tiếp phiên](#nối-tiếp-phiên-của-task-khác) thì task đang chờ lượt mà chưa chạy lần nào vẫn đổi được.
 - Khi agent đã bắt đầu làm, hoặc task đã đóng, không đổi được nội dung, người nhận, model và project. Agent nối tiếp phiên cũ nên không đọc lại đề bài; muốn đổi yêu cầu thì viết bình luận.
 - Đổi người nhận đưa task về `Cần làm`.
 - Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
@@ -260,7 +260,7 @@ Một task có thể bắt đầu bằng trí nhớ của một task khác thay 
 - **Cũng là chờ.** Nối tiếp phiên của task nào thì tự chờ task đó xong mới chạy. Bỏ việc chờ là bỏ luôn việc nối phiên.
 - **Chọn ở đâu.** Trong hộp thoại task, mục **Chạy sau task khác**, ô **Phiên làm việc của agent**: “Phiên mới” (mặc định) hoặc “Nối tiếp phiên của #…”, kể cả task đã xong. Hoặc kéo thả trên trang **Sơ đồ**. Với chuỗi mẫu thì tick **Các bước nối tiếp phiên của nhau** (và **Tóm gọn phiên trước mỗi bước** nếu muốn tóm gọn).
 - **Nhiều task nối nhau.** Task 3 nối phiên task 2, task 2 nối phiên task 1 thì task 3 nhớ cả task 1 và task 2. Một task có thể được nhiều task khác nối vào (rẽ nhánh), nhưng mỗi task chỉ nối phiên của một task.
-- **Đã chạy thì khóa.** Agent đã bắt đầu làm task thì phiên đã chép xong, không đổi được nữa.
+- **Đã chạy thì khóa.** Agent đã bắt đầu làm task thì phiên đã chép xong, không đổi được nữa. Task đã bấm chạy nhưng còn chờ lượt trong hàng chờ, chưa chạy lần nào, thì vẫn nối, bỏ nối và tick tóm gọn được: phiên chỉ được chép lúc task bắt đầu chạy. Nối xong task ở nguyên trong hàng chờ và chờ thêm task kia.
 - **Không nối được thì vẫn chạy.** Task trước chưa từng chạy, phiên của nó đã bị Claude Code xóa (Claude Code tự dọn phiên cũ), hoặc hai task không còn cùng agent và project: task sau chạy bằng phiên mới, và log của lần chạy cùng Nhật ký ghi rõ lý do.
 - **Cái giá.** Task nối tiếp phiên mang theo cả cuộc trò chuyện của task trước, nên tốn token hơn phiên mới. Phiên dài quá thì được tóm gọn như mục dưới, và chi tiết của các task đầu có thể mờ đi.
 - **Tóm gọn trước khi làm.** Tick ô **Tóm gọn phiên đó trước khi làm** (ngay dưới ô Phiên làm việc của agent, hoặc bấm vào đường nối trên trang Sơ đồ) thì ở lần chạy đầu workbench chép phiên của task trước, cho agent tóm gọn **bản chép** thành một bản tóm tắt, rồi mới giao việc. Task sau nhẹ token hơn, đổi lại tốn thêm một lượt tóm gọn lúc bắt đầu và agent không còn nhớ từng chi tiết. Phiên của task trước vẫn giữ nguyên, đầy đủ. Bản tóm tắt hiện trong log của lần chạy. Không tóm gọn được (ví dụ phiên còn quá ngắn) thì task vẫn chạy với bản sao đầy đủ, và log ghi rõ lý do. Mặc định không tick.

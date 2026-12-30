@@ -55,6 +55,12 @@ func (e *Engine) startDue(ctx context.Context) {
 
 // SetDeps đổi danh sách task mà task này phải chờ xong trước. Không cho tạo vòng chờ lẫn nhau.
 func (e *Engine) SetDeps(ctx context.Context, taskID int64, deps []int64) error {
+	return e.setDeps(ctx, taskID, deps, false)
+}
+
+// setDeps là SetDeps; whileQueued cho đổi cả khi task đang chờ lượt trong hàng chờ, dùng khi nối phiên cho task đó
+// (bên gọi đang giữ queueMu nên task không bắt đầu chạy giữa chừng).
+func (e *Engine) setDeps(ctx context.Context, taskID int64, deps []int64, whileQueued bool) error {
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
 		return err
@@ -67,10 +73,10 @@ func (e *Engine) SetDeps(ctx context.Context, taskID int64, deps []int64) error 
 	if slices.Equal(want, have) {
 		return nil
 	}
-	switch t.Status {
-	case store.StatusQueued, store.StatusRunning:
+	switch {
+	case t.Status == store.StatusRunning || (t.Status == store.StatusQueued && !whileQueued):
 		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi đổi thứ tự.")
-	case store.StatusDone, store.StatusDiscarded:
+	case t.Status == store.StatusDone || t.Status == store.StatusDiscarded:
 		return Error("Task đã đóng nên không đổi được thứ tự.")
 	}
 	statuses, err := e.st.TaskStatuses(ctx, want)
@@ -113,6 +119,20 @@ func (e *Engine) SetDeps(ctx context.Context, taskID int64, deps []int64) error 
 // started cho biết agent đã bắt đầu làm task (đã có lần chạy đầu): từ đó task có phiên của riêng nó.
 func started(t store.Task) bool { return t.Worktree != "" || t.BaseSHA != "" }
 
+// sessionFixed trả về lý do không đổi được phiên nối tiếp của task nữa, nil nếu còn đổi được. Phiên nối tiếp chỉ được
+// đọc lúc task bắt đầu lần chạy đầu, nên task chưa chạy lần nào thì đổi được, kể cả khi nó đang chờ lượt trong hàng chờ.
+func sessionFixed(t store.Task) error {
+	switch {
+	case t.Status == store.StatusRunning:
+		return Error("Task đang chạy nên phiên làm việc của nó không đổi được nữa.")
+	case t.Closed():
+		return Error("Task đã đóng nên không đổi được phiên làm việc.")
+	case started(t):
+		return Error("Agent đã bắt đầu làm task này nên phiên làm việc của nó không đổi được nữa.")
+	}
+	return nil
+}
+
 // CheckContinue kiểm tra một task có các trường f (id taskID, 0 nếu chưa tạo) có nối tiếp được phiên của task from hay
 // không. Nối tiếp phiên là chép cuộc trò chuyện của agent, nên hai task phải cùng giao cho một agent và cùng project
 // (phiên của Claude Code gắn với thư mục làm việc). Task giao cho cụm agent hoặc cho người thì không có phiên để chép.
@@ -145,7 +165,12 @@ func (e *Engine) CheckContinue(ctx context.Context, f store.TaskFields, taskID, 
 // SetContinue chọn task mà task này nối tiếp phiên làm việc: ở lần chạy đầu, agent bắt đầu bằng một bản sao phiên của
 // task đó thay vì phiên trống. from bằng 0 là bỏ, task chạy bằng phiên mới. Nối tiếp phiên của task nào thì cũng chờ
 // task đó xong, nên task đó được thêm vào danh sách chờ nếu chưa có.
+//
+// Task đang chờ lượt trong hàng chờ mà chưa chạy lần nào vẫn đổi được: phiên nối tiếp chỉ được đọc lúc task bắt đầu
+// chạy. Nối xong task vẫn ở trong hàng chờ và chờ thêm task kia.
 func (e *Engine) SetContinue(ctx context.Context, taskID, from int64) error {
+	e.queueMu.Lock()
+	defer e.queueMu.Unlock()
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
 		return err
@@ -157,13 +182,8 @@ func (e *Engine) SetContinue(ctx context.Context, taskID, from int64) error {
 	if cur == from {
 		return nil
 	}
-	switch {
-	case t.Status == store.StatusQueued || t.Status == store.StatusRunning:
-		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi đổi phiên làm việc.")
-	case t.Closed():
-		return Error("Task đã đóng nên không đổi được phiên làm việc.")
-	case started(t):
-		return Error("Agent đã bắt đầu làm task này nên phiên làm việc của nó không đổi được nữa.")
+	if err := sessionFixed(t); err != nil {
+		return err
 	}
 	if from == 0 {
 		if err := e.st.SetTaskContinue(ctx, taskID, 0); err != nil {
@@ -176,7 +196,7 @@ func (e *Engine) SetContinue(ctx context.Context, taskID, from int64) error {
 		return err
 	}
 	if !slices.Contains(t.DependsOn, from) {
-		if err := e.SetDeps(ctx, taskID, append(slices.Clone(t.DependsOn), from)); err != nil {
+		if err := e.setDeps(ctx, taskID, append(slices.Clone(t.DependsOn), from), true); err != nil {
 			return err
 		}
 	}
@@ -190,6 +210,8 @@ func (e *Engine) SetContinue(ctx context.Context, taskID, from int64) error {
 // SetContinueCompact bật hoặc tắt việc tóm gọn trước khi làm cho task đang nối tiếp phiên của task khác: ở lần chạy
 // đầu, bản sao phiên của task kia được tóm gọn rồi agent mới nhận việc. Phiên của task kia không bị đụng tới.
 func (e *Engine) SetContinueCompact(ctx context.Context, taskID int64, on bool) error {
+	e.queueMu.Lock()
+	defer e.queueMu.Unlock()
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
 		return err
@@ -197,15 +219,11 @@ func (e *Engine) SetContinueCompact(ctx context.Context, taskID int64, on bool) 
 	if t.ContinueCompact == on {
 		return nil
 	}
-	switch {
-	case t.ContinueFrom == nil:
+	if t.ContinueFrom == nil {
 		return Error("Task này không nối tiếp phiên của task nào nên không có gì để tóm gọn. Hãy chọn task để nối tiếp phiên trước.")
-	case t.Status == store.StatusQueued || t.Status == store.StatusRunning:
-		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi đổi phiên làm việc.")
-	case t.Closed():
-		return Error("Task đã đóng nên không đổi được phiên làm việc.")
-	case started(t):
-		return Error("Agent đã bắt đầu làm task này nên phiên làm việc của nó không đổi được nữa.")
+	}
+	if err := sessionFixed(t); err != nil {
+		return err
 	}
 	if err := e.st.SetTaskContinueCompact(ctx, taskID, on); err != nil {
 		return err

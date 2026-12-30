@@ -141,3 +141,45 @@ func TestContinueSessionOverHTTP(t *testing.T) {
 		t.Fatal("chuỗi không bật nối tiếp phiên thì mọi task chạy phiên mới")
 	}
 }
+
+// Task đã bấm chạy và đang chờ lượt sau một task khác, chưa chạy lần nào: vẫn nối phiên và tick tóm gọn được qua API,
+// task ở nguyên trong hàng chờ. Sửa nội dung của task đang chờ lượt thì vẫn bị từ chối.
+func TestLinkSessionForQueuedTaskOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	projectID, providerID, _ := e.seed()
+	var first, second taskView
+	base := map[string]any{"projectId": projectID, "assignee": "agent", "providerId": providerID, "model": "haiku"}
+	create := func(extra map[string]any, out *taskView) {
+		t.Helper()
+		body := map[string]any{}
+		for _, m := range []map[string]any{base, extra} {
+			for k, v := range m {
+				body[k] = v
+			}
+		}
+		if code := e.call("POST", "/api/tasks", body, out); code != http.StatusCreated {
+			t.Fatalf("tạo task %v: HTTP %d", extra, code)
+		}
+	}
+	create(map[string]any{"title": "Việc trước"}, &first)
+	create(map[string]any{"title": "Việc sau", "dependsOn": []int64{first.ID}, "run": true}, &second)
+	if second.Status != store.StatusQueued {
+		t.Fatalf("task sau phải vào hàng chờ: %s", second.Status)
+	}
+
+	path := "/api/tasks/" + itoa(second.ID)
+	var d detail
+	if code := e.call("PATCH", path, map[string]any{"continueFrom": first.ID, "continueCompact": true}, &d); code != http.StatusOK {
+		t.Fatalf("nối phiên cho task đang chờ lượt: HTTP %d", code)
+	}
+	if d.Task.Status != store.StatusQueued || d.Task.ContinueFrom == nil || *d.Task.ContinueFrom != first.ID || !d.Task.ContinueCompact {
+		t.Fatalf("sau khi nối: %s, nối %v, tóm gọn %v", d.Task.Status, d.Task.ContinueFrom, d.Task.ContinueCompact)
+	}
+	if code := e.call("PATCH", path, map[string]any{"continueFrom": 0}, &d); code != http.StatusOK || d.Task.ContinueFrom != nil || d.Task.Status != store.StatusQueued {
+		t.Fatalf("bỏ nối phiên cho task đang chờ lượt: HTTP %d, nối %v, %s", code, d.Task.ContinueFrom, d.Task.Status)
+	}
+	var bad struct{ Error string }
+	if code := e.call("PATCH", path, map[string]any{"prompt": "đề bài khác"}, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "hàng chờ") {
+		t.Fatalf("sửa nội dung task đang chờ lượt: HTTP %d %q", code, bad.Error)
+	}
+}

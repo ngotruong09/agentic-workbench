@@ -51,6 +51,9 @@ type Engine struct {
 	wake    chan struct{}
 	wg      sync.WaitGroup
 	gitMu   sync.Mutex // mỗi lúc chỉ một thao tác merge hoặc gỡ worktree (task cũ còn worktree riêng)
+	// queueMu giữ trong lúc vòng điều phối chọn task để cho chạy, và trong lúc đổi phiên nối tiếp của một task đang chờ
+	// lượt. Nhờ đó task không bắt đầu chạy đúng lúc cấu hình nối phiên của nó mới ghi được một nửa.
+	queueMu sync.Mutex
 
 	mu     sync.Mutex
 	active map[int64]context.CancelCauseFunc // task đang chạy → hàm dừng
@@ -204,6 +207,8 @@ func (e *Engine) activeCount() int {
 // ---------- Hàng chờ ----------
 
 func (e *Engine) dispatch(ctx context.Context) {
+	e.queueMu.Lock()
+	defer e.queueMu.Unlock()
 	queued, err := e.st.QueuedTasks(ctx)
 	if err != nil {
 		if ctx.Err() == nil {

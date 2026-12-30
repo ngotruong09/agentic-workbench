@@ -63,7 +63,7 @@ Các trường của `POST /tasks`:
 | `dueDate` | `YYYY-MM-DD` hoặc `YYYY-MM-DDTHH:MM` |
 | `startAt` | RFC 3339; rỗng là không hẹn |
 | `dependsOn` | Id các task phải xong trước |
-| `continueFrom` | Id task mà task này nối tiếp phiên làm việc: ở lần chạy đầu, agent bắt đầu với một bản sao phiên của task đó. `0` (khi đọc là `null`) là phiên mới. Hai task phải cùng giao cho một agent (cùng provider) và cùng project, không thì trả 409. Task đó tự được thêm vào `dependsOn`; gửi `dependsOn` không còn task đó thì việc nối phiên bị bỏ. Agent đã bắt đầu làm task thì không đổi được nữa (409) |
+| `continueFrom` | Id task mà task này nối tiếp phiên làm việc: ở lần chạy đầu, agent bắt đầu với một bản sao phiên của task đó. `0` (khi đọc là `null`) là phiên mới. Hai task phải cùng giao cho một agent (cùng provider) và cùng project, không thì trả 409. Task đó tự được thêm vào `dependsOn`; gửi `dependsOn` không còn task đó thì việc nối phiên bị bỏ. Task đang chờ lượt (`queued`) mà chưa chạy lần nào vẫn đổi được `continueFrom` và `continueCompact`, và ở nguyên trong hàng chờ. Task đang chạy, hoặc agent đã bắt đầu làm, thì không đổi được nữa (409) |
 | `continueCompact` | `true`: ở lần chạy đầu, bản sao phiên của task trong `continueFrom` được tóm gọn rồi agent mới nhận việc; phiên của task đó giữ nguyên. Chỉ dùng được khi task đang nối tiếp phiên: tạo task có `continueCompact` mà không có `continueFrom` trả 400, bật cho task không nối phiên trả 409. Bỏ nối phiên thì trường này tự về `false`. Agent đã bắt đầu làm task thì không đổi được nữa (409) |
 | `planFirst`, `autoAccept` | Duyệt plan trước; tự nhận kết quả |
 | `mcpIds`, `skills`, `skillsRequired` | Id MCP server; tên skill; bắt buộc dùng skill |
