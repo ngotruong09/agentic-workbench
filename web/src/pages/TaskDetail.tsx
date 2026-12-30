@@ -351,7 +351,7 @@ export default function TaskDetailPage(props: {
         </section>
       )}
 
-      <section aria-labelledby={`thread-heading-${task.id}`}>
+      <section id={`thread-${task.id}`} aria-labelledby={`thread-heading-${task.id}`}>
         <div className="thread-head">
           <h3 id={`thread-heading-${task.id}`}>{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
           {task.assignee === "agent" && task.claudeSession && (
@@ -477,6 +477,63 @@ export default function TaskDetailPage(props: {
           </div>
         </section>
       )}
+      {active && <ScrollJump taskId={task.id} />}
+    </div>
+  );
+}
+
+/**
+ * Hai nút mũi tên nổi ở góc dưới bên phải trang task: lên đầu trang, và xuống ô bình luận ở cuối phần Trao đổi (task đã
+ * đóng không có ô bình luận thì xuống cuối phần Trao đổi). Trang ngắn không cần cuộn thì không hiện; đang ở sẵn chỗ đó thì
+ * nút mờ đi.
+ */
+function ScrollJump({ taskId }: { taskId: number }) {
+  const [at, setAt] = useState({ need: false, top: true, end: false });
+  const target = () => document.getElementById(`comment-${taskId}`)?.closest(".comment-box") ?? document.getElementById(`thread-${taskId}`);
+  useEffect(() => {
+    const look = () => {
+      const box = (document.getElementById(`comment-${taskId}`)?.closest(".comment-box") ?? document.getElementById(`thread-${taskId}`))?.getBoundingClientRect();
+      const next = {
+        need: document.documentElement.scrollHeight > window.innerHeight + 40,
+        top: window.scrollY < 8,
+        // Đã thấy đáy của ô bình luận trong màn hình: không còn gì để cuộn tới.
+        end: !!box && box.bottom <= window.innerHeight + 4 && box.bottom > 0,
+      };
+      setAt((was) => (was.need === next.need && was.top === next.top && was.end === next.end ? was : next));
+    };
+    look();
+    window.addEventListener("scroll", look, { passive: true });
+    window.addEventListener("resize", look);
+    // Trang dài ra hay ngắn lại (tin nhắn mới, mở log, thu gọn một phần) cũng phải xét lại.
+    const watch = new ResizeObserver(look);
+    watch.observe(document.body);
+    return () => {
+      window.removeEventListener("scroll", look);
+      window.removeEventListener("resize", look);
+      watch.disconnect();
+    };
+  }, [taskId]);
+  if (!at.need) return null;
+  const behavior: ScrollBehavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  return (
+    <div className="scroll-jump">
+      <button type="button" className="scroll-up" disabled={at.top} aria-label="Lên đầu trang" title="Lên đầu trang" onClick={() => window.scrollTo({ top: 0, behavior })}>
+        <Icon name="back" size={16} />
+      </button>
+      <button
+        type="button"
+        className="scroll-down"
+        disabled={at.end}
+        aria-label="Xuống ô bình luận"
+        title="Xuống ô bình luận ở cuối phần Trao đổi"
+        onClick={() => {
+          target()?.scrollIntoView({ block: "end", behavior });
+          // Xuống tới nơi là gõ được ngay.
+          document.getElementById(`comment-${taskId}`)?.focus({ preventScroll: true });
+        }}
+      >
+        <Icon name="back" size={16} />
+      </button>
     </div>
   );
 }

@@ -22,6 +22,8 @@
 
    **Thanh thao tác luôn ở đầu trang.** Hàng nút của task (**Chạy**, **Dừng**, **Nhận kết quả**, **Sửa**, **Quay về**…) và phần chọn model, effort, MCP server, skill nằm chung một thanh. Khi bạn kéo xuống đọc một cuộc trao đổi dài, thanh này dính lại ngay dưới dải tab, nên lúc nào cũng bấm được mà không phải kéo ngược lên. Trên màn hình hẹp (điện thoại) thanh trôi theo trang như bình thường.
 
+   **Nút lên đầu trang và xuống ô bình luận.** Khi trang task dài, góc dưới bên phải có hai nút mũi tên: **↑** cuộn lên đầu trang, **↓** cuộn xuống ô bình luận ở cuối phần Trao đổi và đặt sẵn con trỏ vào đó để gõ. Đang ở sẵn chỗ đó thì nút mờ đi; trang ngắn không cần cuộn thì không có hai nút này.
+
    **Đổi model, effort, MCP server và skill khi đang trao đổi.** Trên thanh thao tác, ngay dưới hàng nút, có hai ô chọn **Model** và **Effort**, và dòng **MCP server và skill: …**. Bấm vào dòng đó thì danh sách xổ xuống để tick thêm hoặc bỏ MCP server (kèm **Chọn tool** cho từng server) và skill; bấm ra ngoài hoặc nhấn Esc để đóng. Không phải mở hộp thoại **Sửa**: chọn là lưu ngay, agent dùng lựa chọn mới từ lần chạy sau, ví dụ khi bạn bấm **Gửi và chạy tiếp**.
 
    - Đổi model thì agent vẫn nối tiếp phiên làm việc cũ, chỉ chạy bằng model mới; ví dụ việc khó thì đổi `sonnet` sang `opus`, xong lại đổi về. Chỉ chọn được trong các model của cùng agent. Ô **Effort** chỉ có với Claude Code. Task giao cho cụm agent không có hai ô này vì model nằm trong định nghĩa của cụm.
