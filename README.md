@@ -32,9 +32,9 @@ Hình trong trang này chụp từ dữ liệu mẫu.
 
 ### Bảng task
 
-Năm cột: Backlog, Cần làm, Đang làm, Chờ duyệt, Xong. Kéo thẻ của agent sang **Đang làm** là agent chạy; task có giờ bắt đầu thì tự chạy khi tới giờ. Thẻ đang chạy hiện agent đang làm gì, đã chạy bao lâu và dùng bao nhiêu token. Task có thể chờ task khác xong rồi mới chạy. Mỗi cột có ô tìm riêng, và chọn được nhiều task để xóa một lần.
+Năm cột: Backlog, Cần làm, Đang làm, Chờ duyệt, Xong. Kéo thẻ của agent sang **Đang làm** là agent chạy; task có giờ bắt đầu thì tự chạy khi tới giờ. Thẻ đang chạy hiện agent đang làm gì, đã chạy bao lâu và dùng bao nhiêu token. Task có thể chờ task khác xong rồi mới chạy. Mỗi cột có ô tìm riêng, nút **Agent đang chạy** lọc ra những task agent đang làm, và chọn được nhiều task để xóa một lần. Task đã xong mà còn chỗ chưa ổn thì kéo về **Chờ duyệt** để mở lại.
 
-Chi tiết: [Bảng task](docs/su-dung.md#bảng-task) · [Điều khiển việc chạy](docs/su-dung.md#điều-khiển-việc-chạy) · [Theo dõi agent đang chạy](docs/su-dung.md#theo-dõi-agent-đang-chạy)
+Chi tiết: [Bảng task](docs/su-dung.md#bảng-task) · [Mở lại task đã xong](docs/su-dung.md#mở-lại-task-đã-xong) · [Điều khiển việc chạy](docs/su-dung.md#điều-khiển-việc-chạy)
 
 ### Backlog
 
@@ -44,15 +44,21 @@ Chi tiết: [Backlog](docs/su-dung.md#backlog)
 
 ### Duyệt việc của agent
 
-Mở một task để đọc trả lời của agent. Muốn sửa thêm thì viết bình luận rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong cùng phiên, vẫn nhớ việc trước đó. Task nào hay lặp lại thì bấm **Lưu thành mẫu**.
+Mở một task để đọc cuộc trao đổi giữa bạn và agent, xếp như một cuộc trò chuyện. Muốn sửa thêm thì viết bình luận, đính kèm hình nếu cần, rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong cùng phiên, vẫn nhớ việc trước đó. Hàng nút thao tác luôn nằm ở đầu trang dù bạn cuộn tới đâu, kèm chỗ đổi model, effort, MCP server và skill cho lần chạy sau. Mỗi task bạn mở thành một tab ở đầu mọi trang, nên làm song song nhiều task được. Task nào hay lặp lại thì bấm **Lưu thành mẫu**.
 
-![Trang chi tiết task: phần trao đổi giữa bạn và agent, các nút Nhận kết quả, Bỏ task](docs/images/task-review.png)
+![Trang task: dải tab các task đang mở, thanh nút thao tác kèm chỗ chọn model, effort, MCP server và skill, phần trao đổi dạng trò chuyện và các câu nhắc nhanh cạnh ô bình luận](docs/images/task-review.png)
 
-Cùng trang đó có phần **Thay đổi** (mọi dòng agent đã sửa trong thư mục dự án), bảng các lần chạy kèm token và chi phí, và log từng bước của mỗi lần chạy.
+Trong lúc agent chạy, ngay trong phần trao đổi có một dòng cho biết agent đang làm gì; bấm vào để xem từng bước.
+
+![Task đang chạy: khung Agent đang chạy trong phần trao đổi, đã bung ra danh sách các bước](docs/images/task-live.png)
+
+Cùng trang đó có phần **Thay đổi** (mọi dòng agent đã sửa trong thư mục dự án), bảng các lần chạy kèm token và chi phí, và log từng bước của mỗi lần chạy. Phần nào dài thì thu gọn được.
 
 ![Phần Thay đổi dạng diff, bảng các lần chạy và log của một lần chạy](docs/images/task-diff-log.png)
 
-Chi tiết: [Agent làm việc ở đâu](docs/su-dung.md#agent-làm-việc-ở-đâu) · [Phiên làm việc và lịch sử](docs/su-dung.md#phiên-làm-việc-và-lịch-sử)
+Task của Claude Code còn có nút mở đúng phiên đó trong một cửa sổ lệnh để bạn đọc và gõ tiếp. Để lâu, phiên cũ có thể đã bị Claude Code dọn: khi đó workbench hỏi bạn có muốn tóm tắt cuộc trao đổi đã lưu rồi chạy tiếp không.
+
+Chi tiết: [Agent làm việc ở đâu](docs/su-dung.md#agent-làm-việc-ở-đâu) · [Phiên làm việc và lịch sử](docs/su-dung.md#phiên-làm-việc-và-lịch-sử) · [Theo dõi agent đang chạy](docs/su-dung.md#theo-dõi-agent-đang-chạy) · [Khi phiên cũ của agent không còn](docs/su-dung.md#khi-phiên-cũ-của-agent-không-còn)
 
 ### Danh sách task
 
@@ -66,11 +72,19 @@ Soạn sẵn những task hay lặp lại; khi cần thì bấm **Tạo task**, 
 
 ![Trang Mẫu task: lưới các mẫu độc lập, mẫu để trống project ghi Chọn khi tạo task](docs/images/templates.png)
 
-Ghép các mẫu thành **chuỗi tuần tự** để tạo cả dãy task một lần: task sau tự chờ task trước xong, nên chạy đúng thứ tự. Chuỗi có lựa chọn chung cho cả dãy và lựa chọn riêng cho từng bước, và có thể chạy liền mạch không chờ bạn duyệt giữa chừng.
+Ghép các mẫu thành **chuỗi tuần tự** để tạo cả dãy task một lần: task sau tự chờ task trước xong, nên chạy đúng thứ tự. Chuỗi có lựa chọn chung cho cả dãy và lựa chọn riêng cho từng bước, cho các bước nối tiếp phiên của nhau được, và có thể chạy liền mạch không chờ bạn duyệt giữa chừng.
 
 ![Tab Chuỗi tuần tự: ba chuỗi, mỗi chuỗi là một dãy mẫu nối nhau](docs/images/chains.png)
 
 Chi tiết: [Mẫu task](docs/su-dung.md#mẫu-task)
+
+### Sơ đồ và nối tiếp phiên
+
+Việc lớn thường chia thành nhiều task nối nhau. Task sau có thể **nối tiếp phiên** của task trước: nó bắt đầu bằng trí nhớ của task trước thay vì tìm hiểu lại từ đầu, và có thể tóm gọn phần đó trước khi làm để đỡ tốn token. Trang **Sơ đồ** vẽ các task theo thứ tự chạy; kéo từ task này thả vào task kia để nối.
+
+![Trang Sơ đồ: các task xếp theo thứ tự chạy, nét liền là chờ và nối tiếp phiên, nét đứt là chỉ chờ](docs/images/flow.png)
+
+Chi tiết: [Nối tiếp phiên của task khác](docs/su-dung.md#nối-tiếp-phiên-của-task-khác)
 
 ### Chat với agent
 
@@ -130,13 +144,15 @@ Chi tiết: [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md)
 
 ### Còn nữa
 
-- **Bot Telegram**: báo khi agent chạy xong, hỏi lại hoặc gặp sự cố; duyệt và giao việc, tạo task từ mẫu (`/mau`) và ghi ý tưởng vào backlog (`/note`) ngay trong Telegram. Xem [Telegram](docs/telegram.md).
+- **Bot Telegram**: báo khi agent chạy xong, hỏi lại hoặc gặp sự cố; duyệt và giao việc, xem task theo từng cột của bảng (`/canlam`, `/danglam`, `/choduyet`, `/xong`), tạo task từ mẫu (`/mau`) và ghi ý tưởng vào backlog (`/note`) ngay trong Telegram. Xem [Telegram](docs/telegram.md).
 - **Cảnh báo agent kẹt**: báo khi một lần chạy im lặng quá lâu hoặc lặp mãi một thao tác.
 - **Log chi tiết**: mỗi ngày một file, tự che API key và token. Xem [Log chi tiết](docs/log-bao-mat.md#log-chi-tiết).
 - **Nhật ký**: mọi sự kiện trong workbench, có phân trang.
 - **Thu gọn menu**: menu bên trái và danh sách phiên chat thu lại được, nhường chỗ cho nội dung.
 - **Dùng như một ứng dụng Windows**: Edge hoặc Chrome cài giao diện thành ứng dụng có cửa sổ và icon riêng. Xem [Dùng như một ứng dụng Windows](docs/cai-dat.md#dùng-như-một-ứng-dụng-windows).
 - **Quyền của agent**: chọn agent được dùng tool nào, có được chạy lệnh shell hay không. Xem [Provider và quyền của agent](docs/agent.md#provider-và-quyền-của-agent).
+- **Model và effort theo từng việc**: chọn model và mức suy nghĩ (effort) của Claude Code cho từng task, mẫu task, phiên chat và cụm agent; việc khó thì nâng lên, việc dễ thì hạ xuống cho đỡ tốn. Xem [Mức effort của Claude Code](docs/agent.md#mức-effort-của-claude-code).
+- **Thư mục nào cũng làm project được**: không bắt buộc là repo git. Có git thì xem được từng dòng agent đã sửa. Xem [Agent làm việc ở đâu](docs/su-dung.md#agent-làm-việc-ở-đâu).
 
 ## Công nghệ
 
@@ -208,7 +224,7 @@ Hướng dẫn đầy đủ, cách dùng như một ứng dụng Windows, chuy�
 | Trang | Nội dung |
 |---|---|
 | [Cài đặt](docs/cai-dat.md) | Cài từng bước, chuyển dữ liệu sang máy khác, cập nhật, lỗi thường gặp, tham số dòng lệnh |
-| [Hướng dẫn sử dụng](docs/su-dung.md) | Bắt đầu dùng, bảng task, backlog, mẫu task, chat, nơi agent làm việc, phiên và lịch sử, điều khiển việc chạy, theo dõi agent, trần token, báo cáo |
+| [Hướng dẫn sử dụng](docs/su-dung.md) | Bắt đầu dùng, bảng task, backlog, mẫu task, chat, nơi agent làm việc, phiên và lịch sử, nối tiếp phiên và sơ đồ, điều khiển việc chạy, theo dõi agent, trần token, báo cáo |
 | [Provider, skill, MCP server và cụm agent](docs/agent.md) | Thêm provider, quyền của agent, skill, MCP server cho agent, dựng cụm agent |
 | [MCP server cho MantisBT và Redmine](docs/mcp-mantis-redmine.md) | Hai chương trình riêng `mantis-mcp.exe` và `redmine-mcp.exe`: cấu hình, tool, lưu ý |
 | [Nối agent khác vào workbench (MCP)](docs/mcp-workbench.md) | Cách nối Codex, Claude Code; 39 tool theo 10 nhóm; chọn agent được làm gì |
