@@ -4731,3 +4731,130 @@ fieldset.pick .pair {
 .chain-compact {
   margin-left: 26px;
 }
+
+/* ---------- Dải tab các task đang mở ---------- */
+
+/* Nằm trên đầu mọi trang và dính ở mép trên khi cuộn, để đang đọc dở một task vẫn bấm sang task khác được. */
+.task-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 15;
+  flex: none;
+  margin: -30px -36px 18px;
+  padding: 8px 36px 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border-strong);
+}
+
+.task-tabs ul {
+  display: flex;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.task-tab {
+  flex: 0 1 230px;
+  min-width: 130px;
+  display: flex;
+  align-items: center;
+  background: var(--sunken);
+  border: 1px solid var(--border);
+  border-bottom: none;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+}
+
+.task-tab-on {
+  background: var(--surface);
+  border-color: var(--border-strong);
+}
+
+.task-tab a {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 2px 6px 10px;
+  color: var(--muted);
+  font-size: 0.88rem;
+  text-decoration: none;
+}
+
+.task-tab a:hover,
+.task-tab-on a {
+  color: var(--text);
+}
+
+.task-tab-on .task-tab-title {
+  font-weight: 600;
+}
+
+.task-tab-id {
+  flex: none;
+  color: var(--muted);
+}
+
+.task-tab-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Chấm trạng thái: cùng màu với nhãn trạng thái của task. */
+.task-tab-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.task-tab-dot[data-status="running"],
+.task-tab-dot[data-status="doing"],
+.task-tab-dot[data-status="queued"] {
+  background: var(--info);
+}
+
+.task-tab-dot[data-status="running"] {
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+.task-tab-dot[data-status="review"],
+.task-tab-dot[data-status="waiting"] {
+  background: var(--warn);
+}
+
+.task-tab-dot[data-status="done"] {
+  background: var(--ok);
+}
+
+.task-tab-dot[data-status="failed"] {
+  background: var(--error);
+}
+
+button.task-tab-close {
+  flex: none;
+  margin-right: 4px;
+  padding: 4px;
+  color: var(--muted);
+  background: none;
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+button.task-tab-close:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--border);
+}
+
+@media (max-width: 900px) {
+  .task-tabs {
+    margin: -20px -16px 14px;
+    padding: 6px 16px 0;
+  }
+}

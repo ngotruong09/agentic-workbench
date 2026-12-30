@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "./api";
+import { TaskTabs, useTaskTabs, type TaskTab } from "./TaskTabs";
 import { Icon, Meter, num, usePoll, useSavedFlag, type IconName } from "./ui";
 import ActivityPage from "./pages/Activity";
 import ChatPage from "./pages/Chat";
@@ -136,6 +137,50 @@ export default function App() {
   const chat = current.path === "/chat";
   const chatId = chat ? route.match(/^\/chat\/(\d+)$/)?.[1] : undefined;
   const s = status.data;
+
+  // Mỗi task đang mở là một tab. Trang của mọi tab được giữ nguyên (chỉ ẩn đi) khi bạn sang tab khác hoặc sang trang
+  // khác, để chữ đang gõ trong ô bình luận và log đang mở không mất.
+  const { tabs, open, close, note } = useTaskTabs();
+  const activeId = taskId ? Number(taskId) : null;
+  /** Tab đang xem vừa bị đóng: trong lúc chờ chuyển sang trang khác thì không mở lại nó. */
+  const closing = useRef<number | null>(null);
+  if (closing.current !== activeId) closing.current = null;
+  const fromPath = current.path;
+  useEffect(() => {
+    if (activeId !== null && closing.current !== activeId) open(activeId, fromPath);
+  }, [activeId, fromPath, open]);
+  // Task vừa mở có tab ngay trong lần vẽ này, không chờ tới lúc danh sách tab được cập nhật.
+  const shownTabs: TaskTab[] =
+    activeId !== null && closing.current !== activeId && !tabs.some((t) => t.id === activeId)
+      ? [...tabs, { id: activeId, from: fromPath, title: "", status: "", waitingFor: "" }]
+      : tabs;
+  // Mỗi tab nhớ chỗ đang cuộn tới, để quay lại là thấy đúng chỗ đang đọc dở.
+  const scrolls = useRef(new Map<number, number>());
+  const viewing = useRef<number | null>(null);
+  useEffect(() => {
+    const onScroll = () => {
+      if (viewing.current !== null) scrolls.current.set(viewing.current, window.scrollY);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  useLayoutEffect(() => {
+    viewing.current = activeId;
+    if (activeId !== null) window.scrollTo(0, scrolls.current.get(activeId) ?? 0);
+  }, [activeId]);
+  /** Đóng một tab. Đóng tab đang xem thì sang tab bên cạnh; hết tab (hoặc task vừa bị xóa) thì về trang đã mở nó. */
+  const closeTab = (id: number, deleted = false) => {
+    const i = shownTabs.findIndex((t) => t.id === id);
+    if (i < 0) return;
+    scrolls.current.delete(id);
+    if (id === activeId) {
+      closing.current = id;
+      const next = deleted ? undefined : (shownTabs[i + 1] ?? shownTabs[i - 1]);
+      window.location.hash = next ? `#${next.from}/${next.id}` : `#${shownTabs[i].from}`;
+    }
+    close(id);
+  };
+
   // Bảng task và màn hình chat vừa khít chiều cao màn hình (bên trong tự cuộn); bảng, chat, Gantt và danh sách task dùng hết chiều ngang.
   const fit = !taskId && (current.path === "/tasks" || chat);
   const wide = !taskId && ["/tasks", "/chat", "/gantt", "/flow", "/list", "/templates"].includes(current.path);
@@ -209,6 +254,7 @@ export default function App() {
         )}
       </aside>
       <main className={`main${wide ? " main-wide" : ""}${fit ? " main-fit" : ""}`}>
+        <TaskTabs tabs={shownTabs} active={activeId} onClose={closeTab} />
         <div className="main-inner">
           {status.error && <p className="banner banner-error">{status.error}</p>}
           {s?.paused && <p className="banner banner-warn">{s.paused}</p>}
@@ -222,9 +268,23 @@ export default function App() {
               </header>
             )
           )}
-          {taskId ? (
-            <TaskDetailPage key={taskId} id={Number(taskId)} from={current.path} fromTitle={current.title} />
-          ) : chat ? (
+          {shownTabs.map((tab) => {
+            const on = tab.id === activeId;
+            const from = on ? fromPath : tab.from;
+            return (
+              <div key={tab.id} hidden={!on}>
+                <TaskDetailPage
+                  id={tab.id}
+                  from={from}
+                  fromTitle={(NAV.find((item) => item.path === from) ?? NAV[0]).title}
+                  active={on}
+                  onInfo={(info) => note(tab.id, info)}
+                  onDeleted={() => closeTab(tab.id, true)}
+                />
+              </div>
+            );
+          })}
+          {taskId ? null : chat ? (
             <ChatPage id={chatId ? Number(chatId) : null} />
           ) : current.path === "/list" ? (
             <TaskListPage />

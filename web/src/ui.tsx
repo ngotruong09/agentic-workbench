@@ -34,6 +34,7 @@ const ICONS = {
   code: "M8 7l-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14",
   terminal: "M4 5h16v14H4zM7.5 9.5l3 2.5-3 2.5M12.5 14.5h4",
   flow: "M3 5h7v5H3zM14 14h7v5h-7zM10 7.5h4.5a3 3 0 0 1 3 3V14M15 11.5l2.5 2.5 2.5-2.5",
+  close: "M6 6l12 12M18 6L6 18",
 } as const;
 
 export type IconName = keyof typeof ICONS;
@@ -289,12 +290,17 @@ export function Pager(props: {
   );
 }
 
-/** Tải dữ liệu rồi tải lại định kỳ; kết quả của lần gọi cũ bị bỏ qua nếu có lần gọi mới hơn. */
-export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: unknown[] = []) {
+/**
+ * Tải dữ liệu rồi tải lại định kỳ; kết quả của lần gọi cũ bị bỏ qua nếu có lần gọi mới hơn. skip (nếu có) được hỏi trước
+ * mỗi lần tải lại định kỳ: trả về true thì bỏ qua lần đó, dùng cho phần đang bị che (như một tab task không được xem).
+ */
+export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: unknown[] = [], skip?: () => boolean) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const loadRef = useRef(load);
   loadRef.current = load;
+  const skipRef = useRef(skip);
+  skipRef.current = skip;
   const seq = useRef(0);
 
   const reload = useCallback(async () => {
@@ -314,7 +320,7 @@ export function usePoll<T>(load: () => Promise<T>, intervalMs: number, deps: unk
     setData(null);
     void reload();
     const timer = window.setInterval(() => {
-      if (!document.hidden) void reload();
+      if (!document.hidden && !skipRef.current?.()) void reload();
     }, intervalMs);
     return () => {
       seq.current++;

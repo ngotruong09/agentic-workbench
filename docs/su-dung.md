@@ -95,6 +95,14 @@ Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần t�
 
 Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết, và nút **Quay về** nằm cuối hàng nút của task, đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Sơ đồ, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
 
+**Mở nhiều task cùng lúc.** Mỗi task bạn mở thành một **tab** trên dải tab ở đầu mọi trang, nên làm song song nhiều task mà không phải đóng task này mới mở được task kia.
+
+- Bấm một tab để sang task đó. Chữ đang gõ trong ô bình luận, hình đang đính kèm, log đang mở và chỗ đang cuộn tới của từng tab được giữ nguyên khi bạn sang tab khác hoặc sang trang khác.
+- Chấm màu trên tab là trạng thái của task, tự cập nhật: đang làm task này vẫn thấy agent của task kia đã chạy xong hay đang hỏi bạn.
+- Bấm dấu **×** (hoặc bấm nút giữa của chuột vào tab) để đóng tab. Đóng tab đang xem thì sang tab bên cạnh; hết tab thì về trang đã mở task. Đóng tab không ảnh hưởng gì tới task; chữ đang gõ dở trong tab đó thì mất.
+- Nút **Quay về** đưa về trang đã mở task và vẫn giữ tab. Xóa task thì tab của nó tự đóng.
+- Các tab được nhớ trong trình duyệt, nên còn nguyên khi tải lại trang hoặc mở lại workbench; riêng chữ đang gõ dở thì không còn sau khi tải lại.
+
 **Sửa và xóa.**
 
 - Task đang trong hàng chờ hoặc đang chạy thì không sửa được. Riêng việc [nối tiếp phiên](#nối-tiếp-phiên-của-task-khác) thì task đang chờ lượt mà chưa chạy lần nào vẫn đổi được.

@@ -41,19 +41,63 @@ const CAUSE: Record<string, string> = {
 
 const OPEN_STATUSES = ["todo", "doing", "queued", "running", "review", "waiting"];
 
-/** from là trang đã mở task này (ví dụ "/list") và fromTitle là tên trang đó: nút quay về và việc xóa task trả về đó. */
-export default function TaskDetailPage({ id, from, fromTitle }: { id: number; from: string; fromTitle: string }) {
-  const detail = usePoll(() => api.task(id), 2000, [id]);
-  const projects = usePoll(api.projects, 30000);
-  const providers = usePoll(api.providers, 30000);
-  const crews = usePoll(api.crews, 30000);
-  const tasks = usePoll(api.tasks, 30000);
+/** Điều dải tab cần biết về task của một tab; status rỗng khi task không mở được. */
+export type TaskInfo = { title: string; status: Task["status"] | ""; waitingFor: Task["waitingFor"] };
+
+/**
+ * from là trang đã mở task này (ví dụ "/list") và fromTitle là tên trang đó: nút quay về và việc xóa task trả về đó.
+ *
+ * Mỗi task đang mở là một tab và trang của nó được giữ nguyên khi bạn sang tab khác, để chữ đang gõ và log đang mở không
+ * mất. active: tab này đang được xem; tab bị che thì tải lại thưa hơn. onInfo báo tên và trạng thái cho dải tab; onDeleted
+ * được gọi khi task vừa bị xóa.
+ */
+export default function TaskDetailPage(props: {
+  id: number;
+  from: string;
+  fromTitle: string;
+  active: boolean;
+  onInfo: (info: TaskInfo) => void;
+  onDeleted: () => void;
+}) {
+  const { id, from, fromTitle, active } = props;
+  const shown = useRef(active);
+  shown.current = active;
+  /** Tab bị che: chỉ tải lại một trong bốn lần, đủ để dải tab biết agent đã xong chưa. */
+  const idle = useRef(0);
+  const hidden = () => !shown.current;
+  const detail = usePoll(() => api.task(id), 2000, [id], () => !shown.current && ++idle.current % 4 !== 0);
+  const projects = usePoll(api.projects, 30000, [], hidden);
+  const providers = usePoll(api.providers, 30000, [], hidden);
+  const crews = usePoll(api.crews, 30000, [], hidden);
+  const tasks = usePoll(api.tasks, 30000, [], hidden);
+  // Vừa quay lại tab: lấy ngay bản mới nhất, không chờ tới lượt tải lại.
+  const reload = detail.reload;
+  const first = useRef(true);
+  useEffect(() => {
+    if (active && !first.current) void reload();
+    first.current = false;
+  }, [active, reload]);
+  const seen = detail.data?.task;
+  const report = useRef(props.onInfo);
+  report.current = props.onInfo;
+  // Task không mở được (thường là đã bị xóa): tab nói rõ, để bạn biết mà đóng.
+  const broken = detail.error !== null && !detail.data;
+  useEffect(() => {
+    if (seen) report.current({ title: seen.title, status: seen.status, waitingFor: seen.waitingFor });
+    else if (broken) report.current({ title: "không mở được", status: "", waitingFor: "" });
+  }, [seen?.title, seen?.status, seen?.waitingFor, broken]);
   const action = useAction();
   // Log chỉ mở khi bạn bấm vào một lần chạy; mặc định không lần nào mở.
   const [openRun, setOpenRun] = useState<number | null>(null);
   const [editing, setEditing] = useState(false);
   /** Hộp thoại lưu task này thành mẫu: đang mở, hoặc vừa lưu xong. */
   const [templating, setTemplating] = useState<"open" | "saved" | null>(null);
+  // Rời tab (ví dụ bấm nút lùi của trình duyệt) trong lúc một hộp thoại đang mở: đóng hộp thoại, để nó không che trang khác.
+  useEffect(() => {
+    if (active) return;
+    setEditing(false);
+    setTemplating((v) => (v === "open" ? null : v));
+  }, [active]);
 
   if (detail.error && !detail.data) {
     return (
@@ -90,7 +134,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
   const remove = () =>
     action.run(async () => {
       await api.deleteTask(task.id);
-      window.location.hash = `#${from}`;
+      props.onDeleted();
     });
 
   return (
@@ -271,8 +315,8 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
       )}
 
       {fromBacklog.length > 0 && (
-        <section aria-labelledby="backlog-heading">
-          <h3 id="backlog-heading">Từ backlog</h3>
+        <section aria-labelledby={`backlog-heading-${task.id}`}>
+          <h3 id={`backlog-heading-${task.id}`}>Từ backlog</h3>
           <ul className="from-backlog">
             {fromBacklog.map((b) => (
               <li key={b.id}>
@@ -287,9 +331,9 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
         </section>
       )}
 
-      <section aria-labelledby="thread-heading">
+      <section aria-labelledby={`thread-heading-${task.id}`}>
         <div className="thread-head">
-          <h3 id="thread-heading">{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
+          <h3 id={`thread-heading-${task.id}`}>{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
           {task.assignee === "agent" && task.claudeSession && (
             <OpenSession
               open={() => api.openTaskSession(task.id)}
@@ -349,8 +393,8 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
       {(task.worktree || task.baseSha) && <DiffSection taskId={task.id} version={`${runs.length}:${latestRun?.status}`} />}
 
       {(byAgent || runs.length > 0) && (
-        <section aria-labelledby="runs-heading">
-          <h3 id="runs-heading">Lần chạy ({runs.length})</h3>
+        <section aria-labelledby={`runs-heading-${task.id}`}>
+          <h3 id={`runs-heading-${task.id}`}>Lần chạy ({runs.length})</h3>
           {runs.length === 0 && <p className="muted">Agent chưa chạy task này lần nào.</p>}
           {runs.length > 0 && (
             <div className="table-wrap">
@@ -388,7 +432,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
                           type="button"
                           className="ghost"
                           aria-expanded={shownRun?.id === r.id}
-                          aria-controls="run-log"
+                          aria-controls={`run-log-${task.id}`}
                           onClick={() => setOpenRun(shownRun?.id === r.id ? null : r.id)}
                         >
                           {shownRun?.id === r.id ? "Ẩn log" : "Xem log"}
@@ -400,7 +444,7 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
               </table>
             </div>
           )}
-          {shownRun && <RunLog key={shownRun.id} run={shownRun} onClose={() => setOpenRun(null)} />}
+          {shownRun && <RunLog key={shownRun.id} run={shownRun} panelId={`run-log-${task.id}`} onClose={() => setOpenRun(null)} />}
         </section>
       )}
     </div>
@@ -737,8 +781,8 @@ function DiffSection({ taskId, version }: { taskId: number; version: string }) {
   }, [taskId, version]);
 
   return (
-    <section aria-labelledby="diff-heading">
-      <h3 id="diff-heading">Thay đổi</h3>
+    <section aria-labelledby={`diff-heading-${taskId}`}>
+      <h3 id={`diff-heading-${taskId}`}>Thay đổi</h3>
       <ErrorText>{error}</ErrorText>
       {diff && diff.noGit && (
         <p className="muted">
@@ -842,7 +886,7 @@ function StepHead({ ev }: { ev: RunEvent }) {
 }
 
 /** Log của một lần chạy, nhận trực tiếp qua SSE cho tới khi lần chạy kết thúc. */
-function RunLog({ run, onClose }: { run: Run; onClose: () => void }) {
+function RunLog({ run, panelId, onClose }: { run: Run; panelId: string; onClose: () => void }) {
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [live, setLive] = useState(true);
   const panel = useRef<HTMLDivElement>(null);
@@ -877,7 +921,7 @@ function RunLog({ run, onClose }: { run: Run; onClose: () => void }) {
   }, [events]);
 
   return (
-    <div className="log-panel" id="run-log" ref={panel}>
+    <div className="log-panel" id={panelId} ref={panel}>
       <div className="log-head">
         <strong>Log lần chạy #{run.id}</strong>
         <span className={live ? "log-state log-live" : "log-state"}>{live ? "đang nhận trực tiếp" : "đã kết thúc"}</span>
