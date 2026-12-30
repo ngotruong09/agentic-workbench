@@ -442,6 +442,10 @@ var migrations = []string{
 	// thì coi như đã được báo các skill hiện có.
 	`ALTER TABLE tasks ADD COLUMN session_skills TEXT NOT NULL DEFAULT '';
 	UPDATE tasks SET session_skills = skills || CASE WHEN skills_required THEN '!' ELSE '' END WHERE session_id != '' OR session_data != ''`,
+	// tasks.lost_session: phiên làm việc cũ của agent không còn (ví dụ Claude Code đã dọn) và người dùng chưa chọn cách
+	// chạy tiếp. Rỗng = bình thường; 'ask' = đang chờ người dùng chọn; 'recap' = người dùng chọn tóm tắt cuộc trao đổi
+	// đã lưu rồi mới chạy, lần chạy kế tiếp sẽ làm việc đó.
+	`ALTER TABLE tasks ADD COLUMN lost_session TEXT NOT NULL DEFAULT ''`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -565,16 +569,19 @@ type Task struct {
 	// ContinueCompact: tóm gọn bản sao phiên của task kia trước khi làm. Chỉ true khi ContinueFrom khác nil.
 	ContinueCompact bool `json:"continueCompact"`
 	// ClaudeSession: task đang giữ một phiên Claude Code, tức là có phiên để mở lại trong cửa sổ lệnh.
-	ClaudeSession bool       `json:"claudeSession"`
-	Tokens        int64      `json:"tokens"` // token mới (vào + ra) của mọi lần chạy
-	Cost          float64    `json:"cost"`
-	QueuedAt      *time.Time `json:"queuedAt"`
-	RunStartedAt  *time.Time `json:"runStartedAt"` // lần chạy đầu tiên bắt đầu
-	RunEndedAt    *time.Time `json:"runEndedAt"`   // lần chạy cuối cùng kết thúc; nil khi chưa chạy hoặc còn đang chạy
-	CreatedAt     time.Time  `json:"createdAt"`
-	UpdatedAt     time.Time  `json:"updatedAt"`
-	StatusAt      time.Time  `json:"statusAt"` // lúc task vào trạng thái hiện tại; với task đã xong là lúc xong
-	Reopened      bool       `json:"reopened"` // vừa được mở lại từ Xong và chưa có gì xảy ra sau đó: còn hoàn tác được
+	ClaudeSession bool `json:"claudeSession"`
+	// LostSession: phiên cũ của agent không còn. LostAsk = chờ bạn chọn cách chạy tiếp, LostRecap = bạn đã chọn tóm tắt
+	// cuộc trao đổi rồi chạy; rỗng = bình thường.
+	LostSession  string     `json:"lostSession"`
+	Tokens       int64      `json:"tokens"` // token mới (vào + ra) của mọi lần chạy
+	Cost         float64    `json:"cost"`
+	QueuedAt     *time.Time `json:"queuedAt"`
+	RunStartedAt *time.Time `json:"runStartedAt"` // lần chạy đầu tiên bắt đầu
+	RunEndedAt   *time.Time `json:"runEndedAt"`   // lần chạy cuối cùng kết thúc; nil khi chưa chạy hoặc còn đang chạy
+	CreatedAt    time.Time  `json:"createdAt"`
+	UpdatedAt    time.Time  `json:"updatedAt"`
+	StatusAt     time.Time  `json:"statusAt"` // lúc task vào trạng thái hiện tại; với task đã xong là lúc xong
+	Reopened     bool       `json:"reopened"` // vừa được mở lại từ Xong và chưa có gì xảy ra sau đó: còn hoàn tác được
 }
 
 // Closed cho biết task đã đóng: đã xong hoặc đã bỏ (cột Xong của bảng task).
@@ -678,7 +685,7 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
 	COALESCE((SELECT SUM(r.input_tokens + r.output_tokens) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.task_id = t.id), 0),
-	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from, t.continue_compact, t.session_id <> ''
+	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from, t.continue_compact, t.session_id <> '', t.lost_session
 	FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN providers pr ON pr.id = t.provider_id
 	LEFT JOIN crews c ON c.id = t.crew_id`
 
@@ -691,7 +698,7 @@ func scanTask(row scanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Effort, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
-		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom, &t.ContinueCompact, &t.ClaudeSession)
+		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom, &t.ContinueCompact, &t.ClaudeSession, &t.LostSession)
 	if err != nil {
 		return Task{}, err
 	}
@@ -1027,6 +1034,18 @@ func (s *Store) TaskSession(ctx context.Context, id int64) (sessionID, sessionDa
 
 func (s *Store) SetTaskSession(ctx context.Context, id int64, sessionID, sessionData string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET session_id = ?, session_data = ? WHERE id = ?`, sessionID, sessionData, id)
+	return err
+}
+
+// Các giá trị của Task.LostSession.
+const (
+	LostAsk   = "ask"   // phiên cũ không còn, chờ người dùng chọn cách chạy tiếp
+	LostRecap = "recap" // người dùng chọn tóm tắt cuộc trao đổi đã lưu rồi mới chạy
+)
+
+// SetLostSession ghi tình trạng "phiên cũ không còn" của task: LostAsk, LostRecap, hoặc rỗng khi đã xử lý xong.
+func (s *Store) SetLostSession(ctx context.Context, id int64, state string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET lost_session = ? WHERE id = ?`, state, id)
 	return err
 }
 

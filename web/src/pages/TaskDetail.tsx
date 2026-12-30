@@ -374,7 +374,7 @@ export default function TaskDetailPage(props: {
             {comments.map((c) => (
               <li key={c.id} className={`msg msg-${c.author}`}>
                 <span className="msg-meta">
-                  {c.author === "agent" ? agentName : "Bạn"} · {when(c.createdAt)}
+                  {c.author === "agent" ? agentName : c.author === "system" ? "Workbench" : "Bạn"} · {when(c.createdAt)}
                   {c.runId != null && runs.some((r) => r.id === c.runId) && (
                     <>
                       {" · "}
@@ -385,7 +385,20 @@ export default function TaskDetailPage(props: {
                   )}
                 </span>
                 {/* Lời của agent thường viết bằng Markdown: hiện dạng đã dựng. Lời của bạn giữ nguyên như đã gõ. */}
-                {c.author === "agent" ? <Markdown text={c.body} /> : c.body && <div className="msg-body">{c.body}</div>}
+                {c.author === "agent" ? (
+                  <Markdown text={c.body} />
+                ) : c.author === "system" ? (
+                  // Bản tóm tắt có thể dài: để gọn một dòng, bấm mới bung ra.
+                  <details>
+                    <summary>
+                      <Icon name="back" />
+                      Bản tóm tắt cuộc trao đổi đã gửi cho agent, vì phiên làm việc cũ không còn
+                    </summary>
+                    <Markdown text={c.body} />
+                  </details>
+                ) : (
+                  c.body && <div className="msg-body">{c.body}</div>
+                )}
                 {c.files.length > 0 && (
                   <ul className="msg-images">
                     {c.files.map((name) => (
@@ -401,6 +414,28 @@ export default function TaskDetailPage(props: {
             ))}
             {busyWithAgent && <LiveRun key={`live-${task.progress?.runId ?? 0}`} task={task} name={agentName} active={active} onLog={showLog} />}
           </ol>
+          {/* Đặt ngay trên ô bình luận: đó là chỗ người dùng đang nhìn khi vừa bấm "Gửi và chạy tiếp" và gặp lỗi. */}
+          {byAgent && !closed && !busyWithAgent && task.lostSession === "ask" && (
+            <div className="lost-session" role="alert">
+              <p>
+                <strong>Phiên làm việc cũ của agent không còn</strong> nên agent đã quên phần trao đổi trước. Bạn muốn chạy tiếp thế nào?
+              </p>
+              <div className="actions">
+                <button type="button" className="primary" disabled={action.busy} onClick={() => act(() => api.runFresh(task.id, true))}>
+                  Tóm tắt rồi chạy tiếp
+                </button>
+                <button type="button" className="ghost" disabled={action.busy} onClick={() => act(() => api.runFresh(task.id, false))}>
+                  Chạy tiếp, không tóm tắt
+                </button>
+              </div>
+              <p className="small">
+                Tóm tắt: workbench lấy cuộc trao đổi đã lưu (lời của bạn và của agent), nhờ model đang chọn của task tóm tắt lại rồi đưa
+                cho agent cùng các ghi chú mới của bạn. Việc này tốn thêm một lần gọi model. Không tóm tắt: agent chỉ nhận lại nội dung
+                giao việc và các bình luận của bạn, không có phần agent đã trả lời.
+              </p>
+              <ErrorText>{action.error}</ErrorText>
+            </div>
+          )}
           <CommentBox task={task} noImages={detail.data.noImages} onDone={(d) => detail.setData(d)} />
         </div>
       </section>

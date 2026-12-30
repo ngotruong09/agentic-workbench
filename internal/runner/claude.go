@@ -13,6 +13,23 @@ import (
 	"strings"
 )
 
+// ErrSessionGone: Claude Code không còn giữ phiên được yêu cầu nối lại (file phiên đã bị dọn hoặc bị xóa). Kết quả trả
+// về kèm lỗi này có SessionID rỗng, để nơi gọi bỏ phiên cũ thay vì nối lại mãi một phiên không còn.
+var ErrSessionGone = errors.New("Claude Code không tìm thấy phiên đó")
+
+// sessionGone cho biết Claude Code vừa từ chối nối lại phiên vì không tìm thấy nó. Bản 2.1.358 phát một sự kiện result
+// lỗi có startup_failure_reason "resume_target_not_found" và danh sách errors; câu báo cũng có ở stderr.
+func sessionGone(final *claudeEvent, stderr string) bool {
+	const notFound = "No conversation found with session ID"
+	if final == nil {
+		return strings.Contains(stderr, notFound)
+	}
+	if final.StartupFailureReason == "resume_target_not_found" {
+		return true
+	}
+	return final.IsError && final.NumTurns == 0 && strings.Contains(final.Result+"\n"+strings.Join(final.Errors, "\n")+"\n"+stderr, notFound)
+}
+
 // Claude chạy task bằng Claude Code ở chế độ headless (`claude -p`), dùng phiên đăng nhập sẵn có trên máy.
 type Claude struct {
 	Bin string // mặc định "claude"
@@ -200,6 +217,9 @@ type claudeEvent struct {
 	NumTurns     int         `json:"num_turns"`
 	TotalCostUSD float64     `json:"total_cost_usd"`
 	Usage        claudeUsage `json:"usage"`
+	// Lỗi lúc khởi động (ví dụ không tìm thấy phiên cần nối lại): result để trống, lời báo nằm ở errors.
+	Errors               []string `json:"errors"`
+	StartupFailureReason string   `json:"startup_failure_reason"`
 	// Mức dùng theo từng model, kèm sức chứa ngữ cảnh của model. Với phiên nối lại (--resume), modelUsage và
 	// total_cost_usd là số cộng dồn của cả phiên từ trước tới giờ; phần của riêng lần gọi này nằm ở
 	// model_usage_since_last_result (đo trên Claude Code 2.1.333).
@@ -510,6 +530,12 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 			res.SessionID = final.SessionID
 		}
 	}
+	// Phiên cần nối lại không còn: không trả lại id của nó, và báo bằng ErrSessionGone để nơi gọi biết đây là mất phiên
+	// chứ không phải một lỗi tạm thời. Sự kiện result lỗi mang lại chính id được yêu cầu nên phải xóa ở đây.
+	if req.SessionID != "" && context.Cause(runCtx) == nil && sessionGone(final, stderr.String()) {
+		res.SessionID, res.Text = "", ""
+		return res, fmt.Errorf("%w (mã phiên %s)", ErrSessionGone, req.SessionID)
+	}
 	if final == nil {
 		// Không có sự kiện result: tiến trình bị dừng giữa chừng (hủy, chạm trần, quá số lượt) hoặc tự lỗi.
 		if cause := context.Cause(runCtx); cause != nil {
@@ -527,6 +553,9 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	}
 	if final.IsError {
 		msg := final.Result
+		if msg == "" {
+			msg = strings.Join(final.Errors, "; ")
+		}
 		if msg == "" {
 			msg = final.Subtype
 		}

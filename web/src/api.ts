@@ -61,6 +61,11 @@ export interface Task {
   cost: number;
   createdAt: string;
   updatedAt: string;
+  /**
+   * "ask": lần chạy vừa rồi không nối lại được phiên cũ của agent, đang chờ bạn chọn tóm tắt rồi chạy tiếp hay chạy tiếp
+   * không tóm tắt. "recap": bạn đã chọn tóm tắt, task đang chờ chạy. Rỗng: bình thường.
+   */
+  lostSession: "" | "ask" | "recap";
 }
 
 /** Tiến độ của một lần chạy đang diễn ra: để biết agent đang làm thật hay có vẻ kẹt. */
@@ -193,7 +198,8 @@ export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "shar
 
 export interface Comment {
   id: number;
-  author: "user" | "agent";
+  /** "system": lời do workbench ghi vào, ví dụ bản tóm tắt gửi cho agent khi phiên làm việc cũ không còn. */
+  author: "user" | "agent" | "system";
   /** Rỗng khi lời đó chỉ có hình. */
   body: string;
   runId: number | null;
@@ -837,6 +843,8 @@ export const api = {
   /** Xóa nhiều task một lần; task không xóa được thì để nguyên và được báo lại. */
   deleteTasks: (ids: number[]) => request<BulkDeleteResult>("POST", "/api/tasks/delete", { ids }),
   runTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/run`),
+  /** Chạy tiếp bằng phiên mới sau khi phiên cũ của agent không còn; recap = tóm tắt cuộc trao đổi đã lưu trước khi chạy. */
+  runFresh: (id: number, recap: boolean) => request<TaskDetail>("POST", `/api/tasks/${id}/run-fresh`, { recap }),
   cancelTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/cancel`),
   acceptTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/accept`),
   reopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/reopen`),

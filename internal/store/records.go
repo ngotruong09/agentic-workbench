@@ -17,6 +17,8 @@ import (
 const (
 	AuthorUser  = "user"
 	AuthorAgent = "agent"
+	// AuthorSystem: lời do workbench ghi vào cuộc trao đổi, ví dụ bản tóm tắt gửi cho agent khi phiên cũ không còn.
+	AuthorSystem = "system"
 )
 
 type Comment struct {

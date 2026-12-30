@@ -41,6 +41,22 @@ func fakeClaude(mode string) {
 	assistant := func(id, content, u string) {
 		fmt.Printf(`{"type":"assistant","message":{"id":%q,"content":[%s],"usage":%s}}`+"\n", id, content, u)
 	}
+	switch mode {
+	case "gone":
+		// Đúng những gì Claude Code 2.1.358 phát ra khi --resume một phiên không còn: không có init, chỉ một result lỗi
+		// mang lại chính id được yêu cầu, câu báo ở errors và ở stderr, rồi thoát với mã 1.
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","duration_ms":0,"is_error":true,"num_turns":0,"stop_reason":null,"session_id":"phien-cu","total_cost_usd":0,"usage":` + usage(0, 0, 0, 0) + `,"modelUsage":{},"errors":["No conversation found with session ID: phien-cu"],"startup_failure_reason":"resume_target_not_found"}`)
+		fmt.Fprintln(os.Stderr, "No conversation found with session ID: phien-cu")
+		os.Exit(1)
+	case "gone-stderr":
+		// Bản Claude Code không phát result cho lỗi này: chỉ có câu báo ở stderr.
+		fmt.Fprintln(os.Stderr, "No conversation found with session ID: phien-cu")
+		os.Exit(1)
+	case "errors":
+		// Lỗi lúc khởi động khác: result để trống, lời báo nằm ở errors.
+		fmt.Println(`{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"phien-cu","usage":` + usage(0, 0, 0, 0) + `,"errors":["không đọc được cấu hình"]}`)
+		os.Exit(1)
+	}
 	fmt.Println(`{"type":"system","subtype":"init","session_id":"phien-moi","model":"claude-haiku-5-5","tools":[],"mcp_servers":[]}`)
 	fmt.Println(`{"type":"rate_limit_event","rate_limit_info":{}}`)
 	fmt.Println(`dòng này không phải JSON và phải bị bỏ qua`)
@@ -299,6 +315,36 @@ func TestClaudeChromeFlag(t *testing.T) {
 	}
 	if only := run(Request{Chrome: true}); !strings.Contains(only, "--chrome --allowedTools "+chromeTools) || strings.Contains(only, "Bash") {
 		t.Fatalf("chỉ bật Chrome: %s", only)
+	}
+}
+
+// Phiên cần nối lại đã bị dọn: báo bằng ErrSessionGone và không trả lại id phiên cũ, để task hay phiên chat không nối
+// lại mãi một phiên không còn. Lỗi khác trên phiên đang nối thì vẫn giữ id phiên.
+func TestClaudeSessionGone(t *testing.T) {
+	resume := Request{Workdir: t.TempDir(), Prompt: "làm tiếp", SessionID: "phien-cu"}
+	for _, mode := range []string{"gone", "gone-stderr"} {
+		res, err := fake(t, mode).Run(context.Background(), resume, &recSink{})
+		if !errors.Is(err, ErrSessionGone) || res.SessionID != "" || res.Usage.Turns != 0 || !strings.Contains(err.Error(), "phien-cu") {
+			t.Fatalf("%s: phiên trả về %q, %d lượt, lỗi %v", mode, res.SessionID, res.Usage.Turns, err)
+		}
+	}
+	fork := resume
+	fork.ForkSession = true
+	if res, err := fake(t, "gone").Run(context.Background(), fork, &recSink{}); !errors.Is(err, ErrSessionGone) || res.SessionID != "" {
+		t.Fatalf("chép một phiên không còn: phiên trả về %q, lỗi %v", res.SessionID, err)
+	}
+	// Lỗi khác (hết hạn mức, chưa đăng nhập, lỗi cấu hình) không phải mất phiên: giữ id để lần sau nối lại.
+	res, err := fake(t, "errors").Run(context.Background(), resume, &recSink{})
+	if err == nil || errors.Is(err, ErrSessionGone) || res.SessionID != "phien-cu" || !strings.Contains(err.Error(), "không đọc được cấu hình") {
+		t.Fatalf("lỗi khởi động khác: phiên trả về %q, lỗi %v", res.SessionID, err)
+	}
+	res, err = fake(t, "silent").Run(context.Background(), resume, &recSink{})
+	if err == nil || errors.Is(err, ErrSessionGone) || res.SessionID == "" {
+		t.Fatalf("chưa đăng nhập: phiên trả về %q, lỗi %v", res.SessionID, err)
+	}
+	// Không nối phiên nào thì câu báo đó (nếu có) không được coi là mất phiên.
+	if _, err = fake(t, "gone-stderr").Run(context.Background(), Request{Workdir: t.TempDir(), Prompt: "p"}, &recSink{}); err == nil || errors.Is(err, ErrSessionGone) {
+		t.Fatalf("không nối phiên nào: %v", err)
 	}
 }
 

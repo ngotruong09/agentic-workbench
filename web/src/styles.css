@@ -1720,6 +1720,66 @@ button.open-session-small {
   border-left: 3px solid var(--gold);
 }
 
+/* Lời do workbench ghi vào cuộc trao đổi (bản tóm tắt gửi cho agent khi phiên cũ không còn): một dòng gọn, bấm mới bung. */
+.msg-system,
+.thread-chat .msg-system {
+  align-self: stretch;
+  width: min(100%, 860px);
+  max-width: none;
+  padding: 8px 14px;
+  background: transparent;
+  border-style: dashed;
+}
+
+.msg-system summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.9rem;
+  list-style: none;
+  cursor: pointer;
+}
+
+.msg-system summary::-webkit-details-marker {
+  display: none;
+}
+
+.msg-system summary .icon {
+  flex: none;
+  rotate: 180deg;
+  transition: rotate 0.15s;
+}
+
+.msg-system details[open] summary .icon {
+  rotate: -90deg;
+}
+
+.msg-system details[open] summary {
+  margin-bottom: 8px;
+}
+
+/* Câu hỏi khi phiên làm việc cũ của agent không còn: nằm ngay trên ô bình luận. */
+.lost-session {
+  margin: 14px 0 0;
+  padding: 12px 14px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-radius: var(--radius-sm);
+}
+
+.lost-session p {
+  margin: 0 0 10px;
+}
+
+.lost-session .actions {
+  margin: 0 0 10px;
+}
+
+.lost-session p.small {
+  margin: 0;
+}
+
 /* Tên mục Trao đổi và nút mở phiên Claude Code nằm trên một hàng. */
 .thread-head {
   display: flex;

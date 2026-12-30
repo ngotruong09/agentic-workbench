@@ -428,7 +428,9 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 			cancel(nil)
 			e.Wake()
 		}()
-		job.execute(runCtx, composePrompt(t, comments, lastSeen, opts))
+		p := composePrompt(t, comments, lastSeen, opts)
+		p.again = func(recap string, talk []store.Comment) string { return recapPrompt(t, comments, talk, opts, recap) }
+		job.execute(runCtx, p)
 	}()
 }
 
@@ -445,8 +447,12 @@ func (e *Engine) release(taskID int64) {
 	e.mu.Unlock()
 }
 
-// prompts gồm hai cách mở lời: fresh cho phiên mới, resume khi nối tiếp phiên cũ (chỉ gồm bình luận agent chưa đọc).
-type prompts struct{ fresh, resume string }
+// prompts gồm các cách mở lời: fresh cho phiên mới, resume khi nối tiếp phiên cũ (chỉ gồm bình luận agent chưa đọc), và
+// again cho phiên mới thay phiên cũ đã mất, khi đã có bản tóm tắt phần đã trao đổi (xem recap.go).
+type prompts struct {
+	fresh, resume string
+	again         func(recap string, talk []store.Comment) string
+}
 
 // ---------- Một lần chạy ----------
 
@@ -633,6 +639,15 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		j.Event(runner.EventSystem, "Nối tiếp phiên làm việc trước của task.")
 	} else if inheritedFrom, sessionID, sessionData, inherited = j.inherit(j.bg); inherited {
 		prompt = continueNote(j.task, inheritedFrom) + p.fresh
+	} else if j.task.LostSession == store.LostRecap {
+		// Phiên cũ không còn và bạn chọn tóm tắt rồi chạy. Lựa chọn chỉ dùng cho lần chạy này: lần chạy hỏng giữa chừng
+		// thì câu hỏi hiện lại.
+		st.SetLostSession(j.bg, j.task.ID, store.LostAsk)
+		if j.crew == nil && p.again != nil {
+			if text, talk, ok := j.recap(ctx, workdir); ok {
+				prompt = p.again(text, talk)
+			}
+		}
 	}
 	var a2a *runner.A2ASpec
 	closeScope, claudeURL := func() {}, ""
@@ -708,10 +723,21 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		if serr := st.SetSessionSkills(j.bg, j.task.ID, j.task.SkillsMark()); serr != nil {
 			log.Printf("ghi skill đã báo của task #%d: %v", j.task.ID, serr)
 		}
+		// Task đã có phiên mới: chuyện mất phiên cũ coi như xong.
+		if j.task.LostSession != "" {
+			st.SetLostSession(j.bg, j.task.ID, "")
+		}
 	case err != nil && resumed && res.Usage.Turns == 0 && ctx.Err() == nil:
-		// Nối phiên cũ thất bại ngay từ đầu (phiên đã mất): bỏ phiên để lần chạy sau bắt đầu lại từ đề bài.
+		// Nối phiên cũ thất bại ngay từ đầu (phiên đã mất): bỏ phiên để lần chạy sau bắt đầu phiên mới. Agent đã từng
+		// trả lời thì có thứ đáng tóm tắt: task chờ bạn chọn tóm tắt cuộc trao đổi rồi chạy, hay chạy không tóm tắt.
 		st.SetTaskSession(j.bg, j.task.ID, "", "")
-		j.Event(runner.EventSystem, "Không nối lại được phiên cũ. Lần chạy sau sẽ bắt đầu phiên mới từ đề bài.")
+		if j.talked() {
+			st.SetLostSession(j.bg, j.task.ID, store.LostAsk)
+			j.Event(runner.EventSystem, "Không nối lại được phiên cũ của agent nên agent đã quên phần trao đổi trước. Trên trang task, hãy chọn tóm tắt cuộc trao đổi rồi chạy tiếp, hoặc chạy tiếp không tóm tắt.")
+		} else {
+			j.Event(runner.EventSystem, "Không nối lại được phiên cũ. Lần chạy sau sẽ bắt đầu phiên mới từ đề bài.")
+		}
+		err = fmt.Errorf("Không nối lại được phiên làm việc cũ của agent (phiên có thể đã bị dọn): %v", err)
 	}
 
 	if direct {

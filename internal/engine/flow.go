@@ -389,15 +389,22 @@ type promptOpts struct {
 	seesImages   bool   // agent mở được file hình (Claude Code)
 }
 
+// footer là đoạn cuối lời giao của một phiên mới: bối cảnh làm việc của agent, hoặc lời dặn của bước lập plan.
+func (o promptOpts) footer() string {
+	switch {
+	case o.planning:
+		return planFooter
+	case o.worktree:
+		return worktreeFooter
+	case o.noGit:
+		return noGitFooter
+	}
+	return promptFooter
+}
+
 // composePrompt dựng nội dung gửi agent khi bắt đầu phiên mới: đề bài kèm mọi ghi chú của người giao việc.
 func composePrompt(t store.Task, comments []store.Comment, lastSeen int64, o promptOpts) prompts {
-	footer := promptFooter
-	switch {
-	case o.worktree:
-		footer = worktreeFooter
-	case o.noGit:
-		footer = noGitFooter
-	}
+	footer := promptOpts{worktree: o.worktree, noGit: o.noGit}.footer()
 	var full strings.Builder
 	full.WriteString(t.Title)
 	if strings.TrimSpace(t.Prompt) != "" {

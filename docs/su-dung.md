@@ -70,7 +70,7 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 
 Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần tạo task mới: kéo thẻ từ cột **Xong** về **Chờ duyệt**, hoặc mở task rồi bấm **Mở lại**.
 
-- **Mở lại không tự chạy gì.** Task chỉ quay về chờ duyệt, thư mục dự án giữ nguyên. Muốn agent sửa thêm thì viết bình luận rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong phiên cũ của task nếu phiên đó còn, không còn thì bắt đầu phiên mới từ đề bài và các bình luận. Xong thì nhận kết quả lại như thường.
+- **Mở lại không tự chạy gì.** Task chỉ quay về chờ duyệt, thư mục dự án giữ nguyên. Muốn agent sửa thêm thì viết bình luận rồi bấm **Gửi và chạy tiếp**; agent làm tiếp trong phiên cũ của task nếu phiên đó còn. Phiên không còn thì lần chạy đó báo lỗi và trang task hỏi bạn muốn chạy tiếp thế nào (xem [Khi phiên cũ của agent không còn](#khi-phiên-cũ-của-agent-không-còn)). Xong thì nhận kết quả lại như thường.
 - **Task đang chờ nó.** Task xếp sau mà chưa chạy sẽ chờ lại cho tới khi bạn nhận kết quả lần nữa. Task đã chạy rồi thì không bị kéo lùi.
 - **Lỡ tay mở lại.** Kéo thẻ về lại **Xong**, hoặc mở task rồi bấm **Hoàn tác mở lại**: task về xong như trước, giờ xong giữ nguyên nên báo cáo không đổi. Chỉ hoàn tác được khi agent chưa chạy thêm lần nào; đã chạy rồi thì mở task, xem thay đổi và bấm **Nhận kết quả** như thường.
 - **Báo cáo.** Task mở lại không còn tính là xong; lần nhận kết quả sau mới tính, vào kỳ của lần đó.
@@ -291,10 +291,28 @@ Workbench không tự xóa cuộc trao đổi nào theo thời gian: chúng nằ
 
 **Chữ còn nhưng trí nhớ của agent thì không.** Dòng cuối của bảng là thứ dễ nhầm: chữ trên trang task và trang Chat giữ mãi, còn thứ giúp agent nhớ việc đã làm là file phiên do Claude Code quản lý (xem ở trên). Theo tài liệu của Claude Code, nó tự xóa file phiên cũ hơn 30 ngày.
 
-- **Task.** Phiên đã bị xóa mà bạn bình luận tiếp vào task cũ: lần chạy đó báo lỗi vì không nối lại được phiên, và workbench bỏ phiên cũ. Chạy lại thì agent bắt đầu phiên mới từ đề bài và mọi bình luận của bạn; nó không còn nhớ những gì chính nó đã làm và đã trả lời.
+- **Task.** Phiên đã bị xóa mà bạn bình luận tiếp vào task cũ: lần chạy đó báo lỗi vì không nối lại được phiên, workbench bỏ phiên cũ và hỏi bạn muốn chạy tiếp thế nào. Xem mục [Khi phiên cũ của agent không còn](#khi-phiên-cũ-của-agent-không-còn) ngay dưới.
 - **Chat.** Tin nhắn đó báo không nối lại được phiên; tin nhắn sau bắt đầu phiên mới, bạn nhắc lại ý chính.
 - **Muốn giữ lâu hơn** thì đặt `cleanupPeriodDays` (số ngày, nhỏ nhất là 1; `0` không hợp lệ) trong `~/.claude/settings.json`. Cài đặt này của Claude Code nên áp cho mọi phiên Claude Code trên máy, không riêng workbench. Chưa kiểm chứng Claude Code tính số ngày từ lúc tạo phiên hay từ lần dùng cuối.
 - Task và phiên chat của provider chuẩn OpenAI không bị ảnh hưởng: workbench tự giữ cả cuộc trò chuyện trong database.
+
+### Khi phiên cũ của agent không còn
+
+Bạn mở lại một task cũ, viết bình luận rồi bấm **Gửi và chạy tiếp**, nhưng phiên của agent đã bị dọn: lần chạy đó báo lỗi. Nếu agent đã từng trả lời trong task, ngay trên ô bình luận hiện một câu hỏi với hai nút:
+
+| Nút | Agent nhận được gì ở phiên mới | Tốn thêm |
+|---|---|---|
+| **Tóm tắt rồi chạy tiếp** | Đề bài, một bản tóm tắt phần đã trao đổi, vài lời gần nhất nguyên văn, và các bình luận mới của bạn | Một lần gọi model để tóm tắt |
+| **Chạy tiếp, không tóm tắt** | Đề bài và mọi bình luận của bạn. Không có những gì agent đã trả lời | Không |
+
+- **Tóm tắt lấy từ đâu.** Từ cuộc trao đổi workbench còn lưu: lời của bạn và lời của agent, tới câu trả lời gần nhất của agent. Bình luận bạn viết sau đó được coi là ghi chú mới và gửi nguyên văn. Việc tóm tắt dùng model đang chọn của task, không dùng tool nào, và tính vào token của lần chạy.
+- **Bản tóm tắt nằm ở đâu.** Trong phần Trao đổi có thêm một dòng của **Workbench**; bấm vào để đọc bản tóm tắt đã gửi cho agent.
+- **Cuộc trao đổi rất dài** thì các lời ở giữa được lược bớt trước khi tóm tắt, giữ phần đầu và phần gần nhất; mỗi lời quá dài bị cắt bớt.
+- **Không tóm tắt được** (model lỗi, hoặc không trả về gì): task vẫn chạy tiếp bằng phiên mới không có bản tóm tắt, và log của lần chạy ghi rõ lý do.
+- **Workbench không tự chọn.** Nó không tự chạy lại và không tự tóm tắt. Bỏ qua câu hỏi và bấm chạy như thường thì giống “Chạy tiếp, không tóm tắt”.
+- File agent đã tạo hoặc sửa trước đây vẫn nằm trong thư mục dự án; thứ mất chỉ là trí nhớ của agent về cuộc trò chuyện.
+- Agent chưa từng trả lời trong task thì không có gì để tóm tắt: workbench không hỏi, lần chạy sau bắt đầu phiên mới từ đề bài.
+- Câu hỏi này chỉ có trên trang task. Qua bot Telegram và cổng MCP, task chỉ báo lỗi; cho chạy lại từ đó thì là chạy tiếp không tóm tắt. Trang Chat chưa có: tin nhắn sau bắt đầu phiên mới như nói ở trên.
 
 ### Nối tiếp phiên của task khác
 

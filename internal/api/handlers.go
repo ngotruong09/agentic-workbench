@@ -876,6 +876,19 @@ func (s *server) runTask(r *http.Request) (any, error) {
 	return s.taskAction(r, func(ctx context.Context, id int64) error { return s.engine.Enqueue(ctx, id, "manual") })
 }
 
+// runTaskFresh là câu trả lời của người dùng khi phiên làm việc cũ của agent không còn (task.lostSession là "ask"):
+// recap true thì tóm tắt cuộc trao đổi đã lưu rồi mới chạy phiên mới, false thì chạy phiên mới không tóm tắt. Chỉ có ở
+// giao diện: cổng MCP và bot Telegram không trả lời câu hỏi này.
+func (s *server) runTaskFresh(r *http.Request) (any, error) {
+	var req struct {
+		Recap bool `json:"recap"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return s.taskAction(r, func(ctx context.Context, id int64) error { return s.engine.RunFresh(ctx, id, req.Recap) })
+}
+
 func (s *server) cancelTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Cancel)
 }
