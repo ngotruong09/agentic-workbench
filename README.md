@@ -155,7 +155,30 @@ Cấu trúc mã nguồn và cách chạy test: xem [Phát triển](docs/phat-tri
 
 ## Cài đặt nhanh
 
-Cần Windows 10 trở lên, bản 64-bit. Mở PowerShell:
+Cần Windows 10 trở lên, bản 64-bit. Chọn một trong hai cách.
+
+### Cách 1: đã có file `workbench.exe`
+
+Không cần Go, Node.js hay pnpm. Mở PowerShell, cài ba thành phần workbench dùng tới:
+
+```powershell
+winget install --id Git.Git -e
+winget install --id Anthropic.ClaudeCode -e
+winget install --id astral-sh.uv -e
+```
+
+Git để xem thay đổi của agent, Claude Code để chạy agent, uv chỉ cần khi dùng trang Cụm agent. Sau đó:
+
+1. Mở một cửa sổ PowerShell mới, gõ `claude` và đăng nhập Claude Code một lần.
+2. Tạo một thư mục riêng, ví dụ `D:\workbench`, rồi chép file `workbench.exe` vào đó.
+3. Bấm đúp vào `workbench.exe`. Giữ cửa sổ hiện ra luôn mở; đóng nó là tắt workbench.
+4. Mở `http://127.0.0.1:7900` trên trình duyệt. Vào **Cài đặt** thêm một project, rồi tạo task đầu tiên ở trang **Task**.
+
+Lần chạy đầu workbench tạo thư mục `data` ngay cạnh file exe để giữ task và cấu hình. Cập nhật bản mới: tắt workbench, chép đè file `workbench.exe` mới, chạy lại; thư mục `data` được giữ nguyên.
+
+### Cách 2: build từ mã nguồn
+
+Mở PowerShell:
 
 ```powershell
 winget install --id Git.Git -e
@@ -174,9 +197,9 @@ cd workbench
 .\run.ps1
 ```
 
-Mở `http://127.0.0.1:7900` trên trình duyệt. Vào **Cài đặt** thêm một project, rồi tạo task đầu tiên ở trang **Task**.
+Mở `http://127.0.0.1:7900` trên trình duyệt. Vào **Cài đặt** thêm một project, rồi tạo task đầu tiên ở trang **Task**. File `bin\workbench.exe` vừa build ra chính là file để chép sang máy khác theo cách 1.
 
-Đã có sẵn file `workbench.exe` thì không cần Go, Node.js hay pnpm: chép file vào một thư mục riêng rồi chạy. Hướng dẫn đầy đủ, cách cập nhật và lỗi thường gặp: xem [Cài đặt](docs/cai-dat.md).
+Hướng dẫn đầy đủ, cách dùng như một ứng dụng Windows, chuyển dữ liệu từ máy cũ và lỗi thường gặp: xem [Cài đặt](docs/cai-dat.md).
 
 > Workbench không có đăng nhập và chỉ nhận kết nối từ chính máy bạn. Đừng mở nó ra mạng. Xem [Bảo mật](docs/log-bao-mat.md#bảo-mật).
 
