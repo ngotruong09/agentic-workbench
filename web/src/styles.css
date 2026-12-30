@@ -5256,3 +5256,109 @@ button.task-tab-close:hover:not(:disabled) {
     padding: 6px 16px 0;
   }
 }
+
+/* ---------- Trang task: nút, nhãn và ô chọn gọn hơn ---------- */
+
+/* Ở trang task, nút, nhãn và ô chọn nhỏ hơn các trang khác một chút và các phần nằm sát nhau hơn, để phần Trao đổi
+   được nhiều chỗ. Chữ của các lời trao đổi và ô gõ bình luận giữ nguyên cỡ. */
+.detail {
+  gap: 10px;
+}
+
+.detail section {
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.detail-head h1 {
+  font-size: 1.3rem;
+}
+
+.detail-head .pill {
+  margin-top: 5px;
+}
+
+.detail .back {
+  font-size: 0.84rem;
+}
+
+.detail .meta {
+  gap: 4px 20px;
+  padding: 7px 14px;
+  font-size: 0.9rem;
+}
+
+.detail .meta dt {
+  font-size: 0.66rem;
+}
+
+.detail .task-bar {
+  gap: 6px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+
+.detail .task-bar .actions,
+.detail .comment-box .actions {
+  gap: 6px;
+}
+
+.detail .task-bar .actions button,
+.detail .comment-box .actions button,
+.detail .lost-session .actions button {
+  gap: 5px;
+  padding: 5px 11px;
+  font-size: 0.86rem;
+}
+
+.detail .task-run-with {
+  gap: 4px 14px;
+}
+
+.detail .task-run-with label,
+.detail .task-tools > summary {
+  font-size: 0.82rem;
+}
+
+.detail .task-run-with select {
+  padding: 2px 8px;
+  font-size: 0.86rem;
+}
+
+.detail .thread-head + * {
+  margin-top: 8px;
+}
+
+.detail .thread-frame {
+  gap: 12px;
+  padding: 14px;
+}
+
+.detail .thread-frame .comment-box {
+  padding-top: 12px;
+}
+
+.detail .comment-box {
+  gap: 7px;
+}
+
+.detail .comment-box .field {
+  gap: 5px;
+}
+
+.detail .comment-head label {
+  font-size: 0.82rem;
+}
+
+.detail button.preset {
+  padding: 1px 8px;
+  font-size: 0.74rem;
+}
+
+.detail .session-size {
+  gap: 8px;
+}
+
+.detail .session-size .chat-context {
+  font-size: 0.82rem;
+}
