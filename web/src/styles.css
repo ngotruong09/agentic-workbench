@@ -1824,6 +1824,20 @@ button.open-session-small {
   gap: 10px;
 }
 
+/* Nút lọc bật tắt trên thanh lọc của Bảng task: to bằng các ô chọn bên cạnh. */
+.toolbar > button.preset {
+  padding: 6px 12px;
+  font-size: 0.88rem;
+}
+
+/* Model và effort cho lần chạy sau, nằm ngay trên ô bình luận. */
+.task-run-with {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
 /* MCP server và skill của task, đổi ngay trên ô bình luận: một dòng gọn, bấm thì mở danh sách để tick. */
 .task-tools > summary {
   overflow-wrap: anywhere;

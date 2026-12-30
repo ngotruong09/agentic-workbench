@@ -94,7 +94,7 @@ function dropAction(task: Task, column: ColumnKey): Drop {
   }
 }
 
-const NO_FILTER = { q: "", project: 0, who: "all", priority: "all", discarded: false };
+const NO_FILTER = { q: "", project: 0, who: "all", priority: "all", discarded: false, running: false };
 const NO_COLUMN_SEARCH: Record<ColumnKey, string> = { todo: "", doing: "", review: "", done: "" };
 
 /** Mọi chữ của một thẻ task mà ô tìm trong cột dò tới, đã bỏ dấu và viết thường. */
@@ -140,7 +140,7 @@ export default function TasksPage() {
 
   const all = tasks.data ?? [];
   const q = filter.q.trim().toLowerCase();
-  const visible = all.filter((t) => {
+  const matched = all.filter((t) => {
     if (t.status === "discarded" && !filter.discarded) return false;
     if (filter.project !== 0 && t.projectId !== filter.project) return false;
     if (filter.who !== "all" && t.assignee !== filter.who) return false;
@@ -148,6 +148,9 @@ export default function TasksPage() {
     if (q && !`#${t.id} ${t.title} ${t.prompt}`.toLowerCase().includes(q)) return false;
     return true;
   });
+  // Nút "Agent đang chạy" đếm trong các task khớp những bộ lọc còn lại, nên số trên nút đúng bằng số thẻ sẽ hiện khi bấm.
+  const running = matched.filter((t) => t.status === "running");
+  const visible = filter.running ? running : matched;
   const filtered = JSON.stringify({ ...filter, discarded: false }) !== JSON.stringify(NO_FILTER);
   // Task đã tick vẫn được tính dù đang bị bộ lọc ẩn đi; task không còn tồn tại thì tự rời danh sách chọn.
   const chosen = all.filter((t) => selection.ids.has(t.id)).map((t) => t.id);
@@ -270,6 +273,16 @@ export default function TasksPage() {
             ))}
           </select>
         </label>
+        <button
+          type="button"
+          className="preset"
+          aria-pressed={filter.running}
+          title={filter.running ? "Đang chỉ hiện task mà agent đang chạy. Bấm để hiện lại mọi task." : "Chỉ hiện các task mà agent đang chạy"}
+          onClick={() => setFilter({ ...filter, running: !filter.running })}
+        >
+          <span className={running.length > 0 ? "dot dot-live" : "dot"} aria-hidden="true" />
+          Agent đang chạy ({running.length})
+        </button>
         <label className="check">
           <input type="checkbox" checked={filter.discarded} onChange={(e) => setFilter({ ...filter, discarded: e.target.checked })} />
           Hiện task đã bỏ

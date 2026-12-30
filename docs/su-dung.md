@@ -20,7 +20,9 @@
 
    Phần **Trao đổi** của task nằm trong một khung và xếp như một cuộc trò chuyện, ô viết bình luận ở đáy khung: lời của bạn (lời giao việc, bình luận) nằm bên phải, lời của agent nằm bên trái. Lời của agent thường viết bằng Markdown nên được hiện dạng đã dựng: tiêu đề, danh sách, bảng, khối mã, chữ đậm, liên kết. Lời của bạn hiện đúng như đã gõ. Task bạn tự làm thì phần này vẫn là danh sách ghi chú.
 
-   **Đổi MCP server và skill khi đang trao đổi.** Ngay trên ô bình luận có dòng **MCP server và skill: …**. Bấm vào để tick thêm hoặc bỏ MCP server (kèm **Chọn tool** cho từng server) và skill, không phải mở hộp thoại **Sửa**. Tick là lưu ngay; agent dùng lựa chọn mới từ lần chạy sau, ví dụ khi bạn bấm **Gửi và chạy tiếp**.
+   **Đổi model, effort, MCP server và skill khi đang trao đổi.** Ngay trên ô bình luận có hai ô chọn **Model** và **Effort**, và dòng **MCP server và skill: …**. Bấm vào dòng đó để tick thêm hoặc bỏ MCP server (kèm **Chọn tool** cho từng server) và skill. Không phải mở hộp thoại **Sửa**: chọn là lưu ngay, agent dùng lựa chọn mới từ lần chạy sau, ví dụ khi bạn bấm **Gửi và chạy tiếp**.
+
+   - Đổi model thì agent vẫn nối tiếp phiên làm việc cũ, chỉ chạy bằng model mới; ví dụ việc khó thì đổi `sonnet` sang `opus`, xong lại đổi về. Chỉ chọn được trong các model của cùng agent. Ô **Effort** chỉ có với Claude Code. Task giao cho cụm agent không có hai ô này vì model nằm trong định nghĩa của cụm.
 
    - Skill vừa thêm, vừa bỏ hoặc vừa đổi sang bắt buộc được báo cho agent một lần ở lần chạy sau, vì lần đó agent không đọc lại đề bài.
    - Agent đang chạy hoặc task đang trong hàng chờ thì chưa đổi được. Task đã xong hoặc đã bỏ không có ô bình luận nên không có dòng này.
@@ -78,6 +80,8 @@ Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần t�
 - Quy tắc xóa giống xóa từng task ở trang chi tiết: không xóa được task đang chạy hoặc trong hàng chờ, task đã từng chạy, và task đang có task khác chờ nó xong.
 - Task xóa được thì bị xóa; task không xóa được thì ở lại và được liệt kê kèm lý do. Hai task chờ nhau mà cùng được chọn thì xóa được cả hai.
 - Thẻ đã tick mà bị bộ lọc ẩn đi vẫn được tính là đã chọn.
+
+**Chỉ xem task agent đang chạy.** Trên thanh lọc có nút **Agent đang chạy (n)**, n là số task mà agent đang chạy. Bấm vào thì bảng chỉ còn các task đó; bấm lần nữa, hoặc bấm **Xóa bộ lọc**, để hiện lại mọi task. Task còn chờ lượt trong hàng chờ không tính là đang chạy.
 - Trang Danh sách cũng có cột tick để chọn nhiều và xóa; task đã tick được giữ khi lật trang.
 
 **Trang Danh sách.** Cùng các task đó ở dạng lưới, hợp cho việc tra cứu và làm báo cáo.
@@ -106,7 +110,7 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết,
 **Sửa và xóa.**
 
 - Task đang trong hàng chờ hoặc đang chạy thì không sửa được. Riêng việc [nối tiếp phiên](#nối-tiếp-phiên-của-task-khác) thì task đang chờ lượt mà chưa chạy lần nào vẫn đổi được.
-- Khi agent đã bắt đầu làm, hoặc task đã đóng, không đổi được nội dung, người nhận, model và project. Agent nối tiếp phiên cũ nên không đọc lại đề bài; muốn đổi yêu cầu thì viết bình luận.
+- Khi agent đã bắt đầu làm, không đổi được nội dung, người nhận và project. Agent nối tiếp phiên cũ nên không đọc lại đề bài; muốn đổi yêu cầu thì viết bình luận. Model (trong các model của cùng agent), effort, MCP server và skill vẫn đổi được, có hiệu lực từ lần chạy sau. Task đã đóng thì không đổi được cả model.
 - Đổi người nhận đưa task về `Cần làm`.
 - Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
 

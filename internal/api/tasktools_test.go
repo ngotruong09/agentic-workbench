@@ -9,8 +9,8 @@ import (
 	"workbench/internal/store"
 )
 
-// Trang task đổi MCP server và skill bằng cách gửi riêng từng trường: task đã chạy vẫn đổi được, các trường khác giữ
-// nguyên; task đang trong hàng chờ thì không.
+// Trang task đổi MCP server, skill, model và effort bằng cách gửi riêng từng trường: task đã chạy vẫn đổi được, các trường
+// khác giữ nguyên; task đang trong hàng chờ thì không.
 func TestChangeTaskToolsOverHTTP(t *testing.T) {
 	e := newEnv(t)
 	projectID, providerID, _ := e.seed()
@@ -66,11 +66,25 @@ func TestChangeTaskToolsOverHTTP(t *testing.T) {
 		t.Fatalf("bỏ skill: %v bắt buộc %t, MCP %v", got.Skills, got.SkillsMust, got.MCPIDs)
 	}
 
+	// Model và effort: đổi được sang model khác của cùng agent; nội dung giao việc thì vẫn khóa.
+	var d detail
+	if code := e.call("PATCH", path, map[string]any{"model": "sonnet", "effort": "low"}, &d); code != http.StatusOK || d.Task.Model != "sonnet" || d.Task.Effort != "low" ||
+		d.Task.Status != store.StatusReview || d.Task.Prompt != before.Prompt || !slices.Equal(d.Task.MCPIDs, []int64{a.ID}) {
+		t.Fatalf("đổi model và effort của task đã chạy: HTTP %d, %+v", code, d.Task.Task)
+	}
+	var locked struct{ Error string }
+	if code := e.call("PATCH", path, map[string]any{"prompt": "đề bài khác"}, &locked); code != http.StatusConflict || !strings.Contains(locked.Error, "Agent đã bắt đầu làm task này") {
+		t.Fatalf("đổi nội dung của task đã chạy: HTTP %d %q", code, locked.Error)
+	}
+
 	// Task đang trong hàng chờ: agent sắp chạy bằng lựa chọn đang có nên không đổi được.
 	first := create(map[string]any{"title": "Việc trước"})
 	queued := create(map[string]any{"title": "Việc sau", "dependsOn": []int64{first.ID}, "run": true})
 	var bad struct{ Error string }
 	if code := e.call("PATCH", "/api/tasks/"+itoa(queued.ID), map[string]any{"mcpIds": []int64{a.ID}}, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "hàng chờ") {
 		t.Fatalf("đổi MCP server của task đang chờ lượt: HTTP %d %q", code, bad.Error)
+	}
+	if code := e.call("PATCH", "/api/tasks/"+itoa(queued.ID), map[string]any{"model": "sonnet"}, &bad); code != http.StatusConflict || !strings.Contains(bad.Error, "hàng chờ") {
+		t.Fatalf("đổi model của task đang chờ lượt: HTTP %d %q", code, bad.Error)
 	}
 }

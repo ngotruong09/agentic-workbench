@@ -191,9 +191,12 @@ export function TaskDialog(props: {
   const crew = crews.find((c) => c.id === crewId);
   /** MCP server và skill dạng thư mục là tính năng của Claude Code. */
   const byClaude = (isAgent ? provider : providers.find((p) => p.id === crew?.providerId))?.kind === "claude_cli";
+  /** Các model chọn được. Model task đang dùng mà provider không còn liệt kê vẫn được giữ, để mở ra sửa việc khác không vô tình đổi model. */
+  const kept = seed && seed.assignee === "agent" && seed.providerId === providerId ? seed.model : "";
+  const models = provider ? (kept && !provider.models.includes(kept) ? [kept, ...provider.models] : provider.models) : [];
   useEffect(() => {
-    if (provider && !provider.models.includes(model)) setModel(provider.models[0] ?? "");
-  }, [provider, model]);
+    if (provider && model !== kept && !provider.models.includes(model)) setModel(provider.models[0] ?? "");
+  }, [provider, model, kept]);
   /** Mức effort chỉ có với agent chạy bằng Claude Code, và chỉ khi Cài đặt có khai báo các mức. Mức đầu là mặc định. */
   const efforts = isAgent && provider?.kind === "claude_cli" ? provider.efforts : [];
   const effortNow = efforts.includes(effort) ? effort : (efforts[0] ?? "");
@@ -379,8 +382,8 @@ export function TaskDialog(props: {
         {locked && (
           <p className="banner banner-warn">
             {closed
-              ? "Task đã đóng nên chỉ sửa được tiêu đề, độ ưu tiên và thời gian."
-              : "Agent đã bắt đầu làm task này nên không đổi được nội dung, người nhận và project. Muốn đổi yêu cầu thì viết bình luận trong task."}
+              ? "Task đã đóng nên không đổi được nội dung, người nhận, model và project."
+              : "Agent đã bắt đầu làm task này nên không đổi được nội dung, người nhận và project. Model, effort, MCP server và skill vẫn đổi được, có hiệu lực từ lần chạy sau. Muốn đổi yêu cầu thì viết bình luận trong task."}
           </p>
         )}
         {picker}
@@ -436,8 +439,8 @@ export function TaskDialog(props: {
           {isAgent && (
             <label>
               Model
-              <select value={model} onChange={(e) => setModel(e.target.value)} disabled={locked}>
-                {provider?.models.map((m) => (
+              <select value={model} onChange={(e) => setModel(e.target.value)} disabled={closed}>
+                {models.map((m) => (
                   <option key={m} value={m}>
                     {m}
                   </option>

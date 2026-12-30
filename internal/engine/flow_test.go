@@ -540,3 +540,46 @@ func TestToolsChangedAfterStartReachTheNextRun(t *testing.T) {
 		t.Fatalf("sau khi đã báo bỏ skill thì không nhắc nữa: %q", req.Prompt)
 	}
 }
+
+// Đổi model và mức effort sau khi agent đã bắt đầu: lần chạy sau nối tiếp phiên cũ bằng model và mức mới. Đổi sang agent
+// khác thì vẫn bị chặn, và task đã đóng thì không đổi được model.
+func TestModelChangedAfterStartReachesTheNextRun(t *testing.T) {
+	f := setup(t)
+	task := f.task("Viết API")
+	f.runToReview(task.ID)
+	if first := f.fake.request(0); first.Model != "haiku" {
+		t.Fatalf("lần đầu chạy bằng model của task: %q", first.Model)
+	}
+	fields := mustTask(f, task.ID).Fields()
+	fields.Model, fields.Effort = "opus", "low"
+	if err := f.e.Edit(f.ctx, task.ID, fields); err != nil {
+		t.Fatalf("đổi model của task agent đã bắt đầu: %v", err)
+	}
+	if got := mustTask(f, task.ID); got.Model != "opus" || got.Effort != "low" || got.Status != store.StatusReview {
+		t.Fatalf("sau khi đổi: model %q, effort %q, %s", got.Model, got.Effort, got.Status)
+	}
+	f.runToReview(task.ID)
+	if req := f.fake.request(1); req.Model != "opus" || req.Effort != "low" || req.SessionID != "phiên-1" {
+		t.Fatalf("lần chạy sau phải nối phiên cũ bằng model và effort mới: model %q, effort %q, phiên %q", req.Model, req.Effort, req.SessionID)
+	}
+	if runs, _ := f.st.ListRuns(f.ctx, task.ID); len(runs) != 2 || runs[0].Model != "haiku" || runs[1].Model != "opus" {
+		t.Fatalf("mỗi lần chạy ghi đúng model đã dùng: %+v", runs)
+	}
+
+	// Đổi sang agent khác vẫn là đổi phần cốt lõi.
+	other, err := f.st.CreateProvider(f.ctx, store.Provider{Name: "hub", Kind: store.KindOpenAI, BaseURL: "https://hub/v1", Models: []string{"m1"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved := mustTask(f, task.ID).Fields()
+	moved.ProviderID, moved.Model = other.ID, "m1"
+	refused(t, f.e.Edit(f.ctx, task.ID, moved), "Agent đã bắt đầu làm task này")
+
+	// Task đã đóng: không đổi model nữa.
+	if err := f.e.Accept(f.ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	closed := mustTask(f, task.ID).Fields()
+	closed.Model = "sonnet"
+	refused(t, f.e.Edit(f.ctx, task.ID, closed), "Task đã đóng")
+}

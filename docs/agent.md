@@ -36,7 +36,7 @@ Effort là mức suy nghĩ của agent chạy bằng Claude Code: mức cao làm
 - **Chọn ở đâu.** Hộp thoại task, mẫu task, phiên chat (lúc mở phiên và giữa chừng), và cụm agent chạy bằng Claude Code (mức mặc định của cụm, và mức riêng của từng agent nếu muốn). Task tạo từ mẫu mang theo mức của mẫu.
 - **Chỗ chưa chọn** (task và phiên chat có từ trước, task do lịch, Telegram hay agent tạo) dùng mức đầu tiên trong danh sách.
 - **Để trống ô Effort** thì không còn ô chọn ở đâu nữa và workbench không gửi mức nào: Claude Code tự quyết như trước khi có tính năng này.
-- Mức của task sửa được cả khi agent đã chạy; lần chạy sau dùng mức mới. Nhật ký ghi mức của từng lần chạy, ví dụ "bằng Claude Code (CLI) · sonnet · effort high".
+- Mức của task sửa được cả khi agent đã chạy, trong hộp thoại **Sửa** hoặc ngay trên ô bình luận của trang task; lần chạy sau dùng mức mới. Nhật ký ghi mức của từng lần chạy, ví dụ "bằng Claude Code (CLI) · sonnet · effort high".
 - Workbench chuyển nguyên mức này cho lệnh `claude --effort`. Bản Claude Code quá cũ chưa có tùy chọn đó thì lần chạy báo lỗi và chỉ cách xử lý: cập nhật Claude Code, hoặc để trống ô Effort. Provider chuẩn OpenAI không có effort.
 
 ## Skill và MCP server

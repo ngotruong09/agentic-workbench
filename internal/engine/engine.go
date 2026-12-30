@@ -842,17 +842,16 @@ func (e *Engine) Edit(ctx context.Context, taskID int64, f store.TaskFields) err
 		return Error("Task đang trong hàng chờ hoặc đang chạy. Hãy rút khỏi hàng chờ hoặc dừng agent trước khi sửa.")
 	}
 	cur := t.Fields()
-	// Mức effort không nằm trong phần cốt lõi: đổi được cả khi agent đã bắt đầu, lần chạy sau dùng mức mới.
+	// Model và mức effort không nằm trong phần cốt lõi: đổi được cả khi agent đã bắt đầu, lần chạy sau nối tiếp phiên cũ
+	// bằng model và mức mới. Model ở đây là model khác của cùng agent: đổi agent (provider) thì vẫn là đổi phần cốt lõi.
 	coreChanged := f.Prompt != cur.Prompt || f.Assignee != cur.Assignee || f.ProjectID != cur.ProjectID || f.ProviderID != cur.ProviderID ||
-		f.CrewID != cur.CrewID || f.Model != cur.Model
-	if coreChanged {
-		switch {
-		case t.Status == store.StatusDone || t.Status == store.StatusDiscarded:
-			return Error("Task đã đóng nên chỉ sửa được tiêu đề, độ ưu tiên và hạn chót.")
-		case t.Worktree != "" || t.BaseSHA != "" || (store.Automated(cur.Assignee) && (t.Status == store.StatusReview || t.Status == store.StatusWaiting)):
-			// Agent nối tiếp phiên cũ nên không đọc lại đề bài, và phiên đó gắn với thư mục của project cũ.
-			return Error("Agent đã bắt đầu làm task này nên chỉ sửa được tiêu đề, độ ưu tiên và hạn chót. Muốn đổi yêu cầu thì viết bình luận; muốn đổi người nhận thì nhận hoặc bỏ kết quả trước.")
-		}
+		f.CrewID != cur.CrewID
+	switch closed := t.Status == store.StatusDone || t.Status == store.StatusDiscarded; {
+	case closed && (coreChanged || f.Model != cur.Model):
+		return Error("Task đã đóng nên không đổi được nội dung giao việc, người nhận, model và project.")
+	case coreChanged && (t.Worktree != "" || t.BaseSHA != "" || (store.Automated(cur.Assignee) && (t.Status == store.StatusReview || t.Status == store.StatusWaiting))):
+		// Agent nối tiếp phiên cũ nên không đọc lại đề bài, và phiên đó gắn với thư mục của project cũ.
+		return Error("Agent đã bắt đầu làm task này nên không đổi được nội dung giao việc, người nhận và project. Muốn đổi yêu cầu thì viết bình luận; muốn đổi người nhận thì nhận hoặc bỏ kết quả trước.")
 	}
 	status := t.Status
 	if f.Assignee != cur.Assignee {
