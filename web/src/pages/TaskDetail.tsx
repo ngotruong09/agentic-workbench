@@ -9,7 +9,9 @@ import {
   ConfirmButton,
   ErrorText,
   Icon,
+  PAGE_SIZES,
   PRIORITY_LABELS,
+  Pager,
   StatusPill,
   assigneeLabel,
   automated,
@@ -43,6 +45,7 @@ const CAUSE: Record<string, string> = {
   schedule: "theo lịch",
   start: "tới giờ bắt đầu",
   plan: "sau khi duyệt plan",
+  compact: "tóm gọn phiên",
 };
 
 const OPEN_STATUSES = ["todo", "doing", "queued", "running", "review", "waiting"];
@@ -101,9 +104,16 @@ export default function TaskDetailPage(props: {
   // Phần Lần chạy thu gọn được như phần Thay đổi; lựa chọn được nhớ cho mọi task.
   const [runsShut, flipRuns] = useSavedFlag("workbench.runsClosed");
   /** Mở log của một lần chạy từ chỗ khác trên trang (một tin nhắn, khung đang chạy): phần Lần chạy đang thu gọn thì mở ra. */
+  // Bảng Lần chạy chia trang ngay trên trình duyệt (mọi lần chạy đã có sẵn trong dữ liệu của task). runPage là trang
+  // đang xem; null là bám theo trang cuối, nơi có lần chạy mới nhất.
+  const [runPage, setRunPage] = useState<number | null>(null);
+  const [runSize, setRunSize] = useState(PAGE_SIZES[0]);
   const showLog = (runId: number | null) => {
     if (runId !== null && runsShut) flipRuns();
     setOpenRun(runId);
+    // Lần chạy cần xem có thể nằm ở trang khác: lật tới trang có nó.
+    const at = runId === null ? -1 : (detail.data?.runs ?? []).findIndex((r) => r.id === runId);
+    if (at >= 0) setRunPage(Math.floor(at / runSize) + 1);
   };
   const [editing, setEditing] = useState(false);
   /** Hộp thoại lưu task này thành mẫu: đang mở, hoặc vừa lưu xong. */
@@ -135,8 +145,28 @@ export default function TaskDetailPage(props: {
   const latestRun = runs.length > 0 ? runs[runs.length - 1] : null;
   // Task đang ở chờ duyệt mà chưa có kết quả trọn vẹn để duyệt: lần chạy gần nhất là lần bạn dừng agent, hoặc task chưa
   // chạy lần nào (task đã bỏ từ trước khi chạy, vừa được mở lại). Khi đó có nút cho agent chạy mà không cần viết bình luận.
-  const resume = task.status !== "review" ? "" : latestRun === null ? "Chạy" : latestRun.status === "canceled" ? "Chạy tiếp" : "";
+  // Lượt tóm gọn phiên không phải lần agent làm việc nên không tính ở đây.
+  const worked = runs.filter((r) => r.cause !== "compact");
+  const lastWork = worked.length > 0 ? worked[worked.length - 1] : null;
+  const resume = task.status !== "review" ? "" : lastWork === null ? "Chạy" : lastWork.status === "canceled" ? "Chạy tiếp" : "";
+  /** Các lần chạy chỉ tóm gọn phiên: lời workbench ghi ở các lần đó hiện khác bản tóm tắt khi mất phiên. */
+  const compactRuns = new Set(runs.filter((r) => r.cause === "compact").map((r) => r.id));
+  const compacting = latestRun !== null && latestRun.cause === "compact" && latestRun.status === "running";
   const shownRun = runs.find((r) => r.id === openRun) ?? null;
+  const runPages = Math.max(1, Math.ceil(runs.length / runSize));
+  const runPageNow = runPage === null ? runPages : Math.min(Math.max(runPage, 1), runPages);
+  const pageRuns = runs.slice((runPageNow - 1) * runSize, runPageNow * runSize);
+  // Dòng tổng cộng mọi lần chạy của task, không chỉ trang đang xem.
+  const runSum = runs.reduce(
+    (sum, r) => ({
+      turns: sum.turns + r.turns,
+      input: sum.input + r.inputTokens,
+      cached: sum.cached + r.cachedTokens,
+      output: sum.output + r.outputTokens,
+      cost: sum.cost + r.cost,
+    }),
+    { turns: 0, input: 0, cached: 0, output: 0, cost: 0 },
+  );
   const act = (fn: () => Promise<TaskDetail>) => action.run(async () => detail.setData(await fn()));
   const byAgent = automated(task);
   // Phần Trao đổi xếp kiểu hội thoại khi có agent tham gia; task bạn tự làm thì vẫn là một danh sách ghi chú.
@@ -395,6 +425,8 @@ export default function TaskDetailPage(props: {
                   <Markdown text={c.body} />
                 ) : c.author === "system" && c.body === STOP_NOTE ? (
                   <div className="msg-stop">{c.body}</div>
+                ) : c.author === "system" && c.runId != null && compactRuns.has(c.runId) ? (
+                  <CompactNote body={c.body} />
                 ) : c.author === "system" ? (
                   // Bản tóm tắt có thể dài: để gọn một dòng, bấm mới bung ra.
                   <details>
@@ -420,7 +452,16 @@ export default function TaskDetailPage(props: {
                 )}
               </li>
             ))}
-            {busyWithAgent && <LiveRun key={`live-${task.progress?.runId ?? 0}`} task={task} name={agentName} active={active} onLog={showLog} />}
+            {busyWithAgent && (
+              <LiveRun
+                key={`live-${task.progress?.runId ?? 0}`}
+                task={task}
+                name={agentName}
+                compacting={compacting}
+                active={active}
+                onLog={showLog}
+              />
+            )}
           </ol>
           {/* Đặt ngay trên ô bình luận: đó là chỗ người dùng đang nhìn khi vừa bấm "Gửi và chạy tiếp" và gặp lỗi. */}
           {byAgent && !closed && !busyWithAgent && task.lostSession === "ask" && (
@@ -444,7 +485,7 @@ export default function TaskDetailPage(props: {
               <ErrorText>{action.error}</ErrorText>
             </div>
           )}
-          <CommentBox task={task} noImages={detail.data.noImages} onDone={(d) => detail.setData(d)} />
+          <CommentBox task={task} noImages={detail.data.noImages} compacting={compacting} onDone={(d) => detail.setData(d)} />
         </div>
       </section>
 
@@ -485,7 +526,18 @@ export default function TaskDetailPage(props: {
                     </tr>
                   </thead>
                   <tbody>
-                    {runs.map((r) => (
+                    <tr className="total">
+                      <th scope="row" colSpan={4}>
+                        Tổng {num(runs.length)} lần chạy
+                      </th>
+                      <td className="n">{num(runSum.turns)}</td>
+                      <td className="n">{num(runSum.input)}</td>
+                      <td className="n">{num(runSum.cached)}</td>
+                      <td className="n">{num(runSum.output)}</td>
+                      <td className="n">{money(runSum.cost)}</td>
+                      <td></td>
+                    </tr>
+                    {pageRuns.map((r) => (
                       <tr key={r.id} className={shownRun?.id === r.id ? "selected" : undefined}>
                         <td>#{r.id}</td>
                         <td>
@@ -514,6 +566,21 @@ export default function TaskDetailPage(props: {
                   </tbody>
                 </table>
               </div>
+            )}
+            {/* Ít lần chạy thì không cần thanh phân trang. */}
+            {runs.length > PAGE_SIZES[0] && (
+              <Pager
+                page={runPageNow}
+                pages={runPages}
+                pageSize={runSize}
+                total={runs.length}
+                unit="lần chạy"
+                onPage={(p) => setRunPage(p >= runPages ? null : p)}
+                onPageSize={(n) => {
+                  setRunSize(n);
+                  setRunPage(null);
+                }}
+              />
             )}
             {/* Đang thu gọn thì không dựng log, để không giữ kết nối nhận log khi không ai xem. */}
             {shownRun && !runsShut && <RunLog key={shownRun.id} run={shownRun} panelId={`run-log-${task.id}`} onClose={() => setOpenRun(null)} />}
@@ -772,7 +839,25 @@ function OpenFolder({ taskId, worktree, label }: { taskId: number; worktree: boo
   );
 }
 
-function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; onDone: (d: TaskDetail) => void }) {
+/** Lời workbench ghi sau một lượt tóm gọn phiên: dòng đầu là lời báo, phần sau (nếu có) là bản tóm tắt agent giữ lại. */
+function CompactNote({ body }: { body: string }) {
+  const cut = body.indexOf("\n\n");
+  const head = (cut < 0 ? body : body.slice(0, cut)).trim();
+  const rest = cut < 0 ? "" : body.slice(cut).trim();
+  if (!rest) return <div className="msg-stop">{head}</div>;
+  return (
+    <details>
+      <summary title="Bấm để xem bản tóm tắt agent giữ lại thay cho phần cũ của phiên">
+        <Icon name="back" />
+        {head}
+      </summary>
+      <Markdown text={rest} />
+    </details>
+  );
+}
+
+function CommentBox(props: { task: Task; noImages: string; compacting: boolean; onDone: (d: TaskDetail) => void }) {
+  const { task, noImages, compacting, onDone } = props;
   const [body, setBody] = useState("");
   const [images, setImageList] = useState<Attachment[]>([]);
   /** Bản mới nhất của danh sách hình, đọc được ngay cả khi màn hình chưa kịp vẽ lại. */
@@ -799,6 +884,10 @@ function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; 
   const canRun = byAgent && ["todo", "review", "waiting", "failed", "canceled"].includes(task.status);
   const closed = task.status === "done" || task.status === "discarded";
   if (closed) return null;
+  // Phiên làm việc của agent: mức đầy ngữ cảnh và nút tóm gọn. Cụm agent không giữ phiên nên không có phần này.
+  const session = task.assignee === "agent" && task.hasSession;
+  const running = task.status === "running" || task.status === "queued";
+  const full = task.contextLimit > 0 ? Math.min(100, Math.max(1, Math.round((task.contextTokens / task.contextLimit) * 100))) : 0;
 
   async function add(list: File[]) {
     if (noImages) {
@@ -915,7 +1004,11 @@ function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; 
             type="button"
             className="danger"
             disabled={action.busy}
-            title="Ngắt agent đang chạy. Phần đã làm được giữ lại, task về Chờ duyệt; viết bình luận rồi gửi là agent làm tiếp."
+            title={
+              compacting
+                ? "Dừng lượt tóm gọn phiên. Phiên của agent giữ nguyên như trước khi tóm gọn."
+                : "Ngắt agent đang chạy. Phần đã làm được giữ lại, task về Chờ duyệt; viết bình luận rồi gửi là agent làm tiếp."
+            }
             onClick={() => action.run(async () => onDone(await api.cancelTask(task.id)))}
           >
             Dừng agent
@@ -959,6 +1052,35 @@ function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; 
           <Icon name="clip" size={16} />
           Đính kèm hình
         </button>
+        {session && (
+          <span className="session-size">
+            {task.contextTokens > 0 && (
+              <span
+                className={full >= 70 ? "chat-context chat-context-high" : "chat-context"}
+                title={
+                  `Mỗi lần chạy tiếp, agent mang theo khoảng ${num(task.contextTokens)}` +
+                  (task.contextLimit > 0 ? ` / ${num(task.contextLimit)} token` : " token") +
+                  " của cuộc trao đổi. Càng đầy thì mỗi lần chạy càng tốn token."
+                }
+              >
+                Ngữ cảnh {full > 0 ? `${full}%` : `${num(task.contextTokens)} token`}
+              </span>
+            )}
+            <button
+              type="button"
+              className="ghost"
+              disabled={action.busy || running}
+              title={
+                running
+                  ? "Agent đang chạy. Chờ agent chạy xong rồi tóm gọn."
+                  : "Nhờ agent thay phần cũ của phiên bằng một bản tóm tắt, để các lần chạy sau tốn ít token hơn. Tốn một lần gọi model. Lời đã trao đổi trên trang vẫn giữ nguyên; agent chỉ còn nhớ bản tóm tắt của phần cũ."
+              }
+              onClick={() => action.run(async () => onDone(await api.compactTask(task.id)))}
+            >
+              Tóm gọn phiên
+            </button>
+          </span>
+        )}
       </div>
       {byAgent && images.length > 0 && (
         <p className="muted small">Hình được gửi tới agent của task: đừng đính kèm hình có mật khẩu, khóa API hay dữ liệu cá nhân của người khác.</p>
@@ -1113,7 +1235,8 @@ const LIVE_KINDS: RunEvent["kind"][] = ["text", "tool", "step", "error", "compac
  * Mặc định chỉ là một dòng tự cập nhật; bấm vào mới bung ra các bước agent đã làm trong lần chạy này, để phần Trao đổi
  * không bị tràn. Chỉ nhận các bước khi khung đang mở và tab đang được xem, để không giữ kết nối thừa.
  */
-function LiveRun({ task, name, active, onLog }: { task: Task; name: string; active: boolean; onLog: (runId: number) => void }) {
+function LiveRun(props: { task: Task; name: string; compacting: boolean; active: boolean; onLog: (runId: number) => void }) {
+  const { task, name, compacting, active, onLog } = props;
   const now = useNow();
   const [open, setOpen] = useState(false);
   const [steps, setSteps] = useState<RunEvent[]>([]);
@@ -1164,7 +1287,7 @@ function LiveRun({ task, name, active, onLog }: { task: Task; name: string; acti
         <summary title="Bấm để xem các bước agent đã làm trong lần chạy này">
           <span className="live-dot" aria-hidden="true" />
           <span className="live-what">
-            {name} đang chạy · {span(now - Date.parse(p.startedAt))} · {num(p.turns)} lượt{step}
+            {compacting ? `${name} đang tóm gọn phiên` : `${name} đang chạy`} · {span(now - Date.parse(p.startedAt))} · {num(p.turns)} lượt{step}
           </span>
           {warning && <span className="live-warn">{warning}</span>}
           {p.doing && <span className="live-doing">Đang: {p.doing}</span>}

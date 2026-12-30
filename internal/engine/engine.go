@@ -483,6 +483,8 @@ type job struct {
 	said        []string // các lời agent đã nói trong lượt chính của lần chạy, để giữ lại khi bạn dừng agent giữa chừng
 	saidBytes   int
 	saidCut     bool // đã bỏ bớt các lời đầu vì quá dài
+	// Mức đầy ngữ cảnh đã ghi vào task, để không ghi lại con số không đổi.
+	contextTokens, contextLimit int64
 }
 
 // saidMaxBytes là độ dài tối đa của phần lời agent được giữ lại khi bạn dừng agent; dài hơn thì bỏ bớt các lời đầu.
@@ -580,6 +582,12 @@ func (j *job) setUsage(part int, pu runner.Usage) {
 	j.prog.lastEvent = j.e.now() // runner báo mức dùng cũng là một dấu hiệu nó còn chạy
 	u := j.totalLocked()
 	err := j.e.st.UpdateRunUsage(j.bg, j.run.ID, u.Input, u.Cached, u.Output, u.Cost, u.Turns)
+	// Mức đầy ngữ cảnh của phiên làm việc của task: chỉ runner chính nối vào phiên đó. Cụm agent không giữ phiên nào.
+	if err == nil && part == 0 && j.crew == nil && pu.Context > 0 && (pu.Context != j.contextTokens || pu.ContextLimit != j.contextLimit) {
+		if err = j.e.st.SetTaskContext(j.bg, j.task.ID, pu.Context, pu.ContextLimit); err == nil {
+			j.contextTokens, j.contextLimit = pu.Context, pu.ContextLimit
+		}
+	}
 	j.mu.Unlock()
 	if err != nil {
 		log.Printf("ghi mức dùng lần chạy #%d: %v", j.run.ID, err)

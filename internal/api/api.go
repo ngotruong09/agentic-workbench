@@ -131,6 +131,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("POST /api/tasks/{id}/run", s.runTask)
 	route("POST /api/tasks/{id}/run-fresh", s.runTaskFresh)
 	route("POST /api/tasks/{id}/cancel", s.cancelTask)
+	route("POST /api/tasks/{id}/compact", s.compactTask)
 	route("POST /api/tasks/{id}/comments", s.addComment)
 	mux.HandleFunc("GET /api/tasks/{id}/files/{name}", s.taskFile)
 	route("GET /api/tasks/{id}/diff", s.taskDiff)

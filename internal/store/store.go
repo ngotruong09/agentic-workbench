@@ -446,6 +446,10 @@ var migrations = []string{
 	// chạy tiếp. Rỗng = bình thường; 'ask' = đang chờ người dùng chọn; 'recap' = người dùng chọn tóm tắt cuộc trao đổi
 	// đã lưu rồi mới chạy, lần chạy kế tiếp sẽ làm việc đó.
 	`ALTER TABLE tasks ADD COLUMN lost_session TEXT NOT NULL DEFAULT ''`,
+	// tasks.context_tokens / context_limit: mức đầy ngữ cảnh của phiên làm việc của task ở lần gọi model gần nhất (số
+	// token agent đang mang theo và sức chứa), 0 = chưa biết. Trang task hiện con số này cạnh nút tóm gọn phiên.
+	`ALTER TABLE tasks ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE tasks ADD COLUMN context_limit  INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.
@@ -570,6 +574,12 @@ type Task struct {
 	ContinueCompact bool `json:"continueCompact"`
 	// ClaudeSession: task đang giữ một phiên Claude Code, tức là có phiên để mở lại trong cửa sổ lệnh.
 	ClaudeSession bool `json:"claudeSession"`
+	// HasSession: agent của task đang giữ một phiên làm việc để nối tiếp (Claude Code hay provider chuẩn OpenAI), tức là
+	// có thứ để tóm gọn.
+	HasSession bool `json:"hasSession"`
+	// ContextTokens, ContextLimit: mức đầy ngữ cảnh của phiên đó ở lần gọi model gần nhất; 0 = chưa biết.
+	ContextTokens int64 `json:"contextTokens"`
+	ContextLimit  int64 `json:"contextLimit"`
 	// LostSession: phiên cũ của agent không còn. LostAsk = chờ bạn chọn cách chạy tiếp, LostRecap = bạn đã chọn tóm tắt
 	// cuộc trao đổi rồi chạy; rỗng = bình thường.
 	LostSession  string     `json:"lostSession"`
@@ -685,7 +695,8 @@ const taskSelect = `SELECT t.id, t.title, t.prompt, t.status, t.assignee, t.prio
 	COALESCE((SELECT group_concat(d.depends_on) FROM task_deps d WHERE d.task_id = t.id), ''),
 	COALESCE((SELECT SUM(r.input_tokens + r.output_tokens) FROM runs r WHERE r.task_id = t.id), 0),
 	COALESCE((SELECT SUM(r.cost) FROM runs r WHERE r.task_id = t.id), 0),
-	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from, t.continue_compact, t.session_id <> '', t.lost_session
+	t.queued_at, t.created_at, t.updated_at, t.status_at, t.reopened_from > 0, t.continue_from, t.continue_compact, t.session_id <> '', t.lost_session,
+	t.session_id <> '' OR t.session_data <> '', t.context_tokens, t.context_limit
 	FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN providers pr ON pr.id = t.provider_id
 	LEFT JOIN crews c ON c.id = t.crew_id`
 
@@ -698,7 +709,8 @@ func scanTask(row scanner) (Task, error) {
 	err := row.Scan(&t.ID, &t.Title, &t.Prompt, &t.Status, &t.Assignee, &priority, &t.DueDate, &projectID, &t.ProjectName, &providerID, &t.ProviderName,
 		&crewID, &t.CrewName, &t.Model, &t.Effort, &t.Branch, &t.Worktree, &t.BaseSHA, &t.Error, &scheduleID,
 		&startAt, &t.AutoAccept, &t.PlanFirst, &t.PlanApproved, &t.WaitingFor, &mcp, &mcpTools, &skills, &t.SkillsMust, &runStart, &runEnd,
-		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom, &t.ContinueCompact, &t.ClaudeSession, &t.LostSession)
+		&deps, &t.Tokens, &t.Cost, &queued, &created, &updated, &statusAt, &t.Reopened, &continueFrom, &t.ContinueCompact, &t.ClaudeSession, &t.LostSession,
+		&t.HasSession, &t.ContextTokens, &t.ContextLimit)
 	if err != nil {
 		return Task{}, err
 	}
@@ -1045,9 +1057,41 @@ func (s *Store) TaskSession(ctx context.Context, id int64) (sessionID, sessionDa
 	return
 }
 
+// SetTaskSession lưu phiên làm việc của agent của task. Bỏ phiên (cả hai rỗng) thì mức đầy ngữ cảnh cũng về 0.
 func (s *Store) SetTaskSession(ctx context.Context, id int64, sessionID, sessionData string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE tasks SET session_id = ?, session_data = ? WHERE id = ?`, sessionID, sessionData, id)
+	query := `UPDATE tasks SET session_id = ?, session_data = ? WHERE id = ?`
+	if sessionID == "" && sessionData == "" {
+		query = `UPDATE tasks SET session_id = ?, session_data = ?, context_tokens = 0, context_limit = 0 WHERE id = ?`
+	}
+	_, err := s.db.ExecContext(ctx, query, sessionID, sessionData, id)
 	return err
+}
+
+// SetTaskContext ghi mức đầy ngữ cảnh của phiên làm việc của task. limit bằng 0 nghĩa là chưa biết sức chứa: giữ con
+// số đang có.
+func (s *Store) SetTaskContext(ctx context.Context, id, tokens, limit int64) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET context_tokens = ?, context_limit = CASE WHEN ? > 0 THEN ? ELSE context_limit END WHERE id = ?`, tokens, limit, limit, id)
+	return err
+}
+
+// RestoreTask đưa task về đúng trạng thái nó có trước một lượt tóm gọn phiên (xem StartSideRun): trạng thái, điều đang
+// chờ, lỗi đang mang và lúc vào trạng thái đó, như thể lượt tóm gọn chưa từng làm task đổi cột.
+func (s *Store) RestoreTask(ctx context.Context, before Task) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status = ?, waiting_for = ?, error = ?, updated_at = ? WHERE id = ?`,
+		before.Status, before.WaitingFor, before.Error, nowMs(), before.ID); err != nil {
+		return err
+	}
+	// Trigger vừa ghi giờ vào trạng thái là bây giờ: đặt lại giờ cũ.
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET status_at = ? WHERE id = ?`, before.StatusAt.UnixMilli(), before.ID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // Các giá trị của Task.LostSession.

@@ -893,6 +893,13 @@ func (s *server) cancelTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Cancel)
 }
 
+// compactTask cho agent tóm gọn phiên làm việc của task: phần cũ của phiên được thay bằng một bản tóm tắt để các lần
+// chạy sau tốn ít token hơn. Task tạm ở trạng thái đang chạy rồi về lại trạng thái cũ. Chỉ có ở giao diện: cổng MCP và
+// bot Telegram không tóm gọn phiên.
+func (s *server) compactTask(r *http.Request) (any, error) {
+	return s.taskAction(r, s.engine.CompactTask)
+}
+
 func (s *server) approvePlan(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.ApprovePlan)
 }

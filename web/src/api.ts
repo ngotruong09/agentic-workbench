@@ -54,6 +54,11 @@ export interface Task {
   continueCompact: boolean;
   /** Task đang giữ một phiên Claude Code, tức là có phiên để mở lại trong cửa sổ lệnh. */
   claudeSession: boolean;
+  /** Agent của task đang giữ một phiên làm việc để nối tiếp, tức là có thứ để tóm gọn. */
+  hasSession: boolean;
+  /** Mức đầy ngữ cảnh của phiên đó ở lần gọi model gần nhất: số token agent đang mang theo và sức chứa. 0 = chưa biết. */
+  contextTokens: number;
+  contextLimit: number;
   blockedBy: number[];
   /** Tiến độ của lần chạy đang diễn ra; null khi task không chạy. */
   progress: TaskProgress | null;
@@ -846,6 +851,8 @@ export const api = {
   /** Chạy tiếp bằng phiên mới sau khi phiên cũ của agent không còn; recap = tóm tắt cuộc trao đổi đã lưu trước khi chạy. */
   runFresh: (id: number, recap: boolean) => request<TaskDetail>("POST", `/api/tasks/${id}/run-fresh`, { recap }),
   cancelTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/cancel`),
+  /** Nhờ agent tóm gọn phiên làm việc của task; task tạm ở trạng thái đang chạy rồi về lại trạng thái cũ. */
+  compactTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/compact`),
   acceptTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/accept`),
   reopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/reopen`),
   undoReopenTask: (id: number) => request<TaskDetail>("POST", `/api/tasks/${id}/undo-reopen`),

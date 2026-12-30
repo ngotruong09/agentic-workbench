@@ -36,6 +36,8 @@
 
    **Thu gọn phần Thay đổi và phần Lần chạy.** Hai phần này có thể rất dài: bấm vào tiêu đề của từng phần để thu gọn hoặc mở lại. Lựa chọn được nhớ trên trình duyệt này và áp dụng cho mọi task. Phần **Lần chạy** đang thu gọn mà bạn bấm **Xem log đầy đủ** hoặc **log lần chạy #…** ở phần Trao đổi thì nó tự mở ra.
 
+   **Bảng Lần chạy.** Dòng đầu của bảng là dòng **Tổng**: số lần chạy, tổng lượt, token vào, từ cache, token ra và chi phí của mọi lần chạy của task. Task có hơn 20 lần chạy thì bảng chia trang (20, 50, 100 hoặc 200 lần mỗi trang) và mở sẵn trang cuối, nơi có lần chạy mới nhất; dòng Tổng vẫn tính trên mọi trang. Bấm **log lần chạy #…** ở phần Trao đổi thì bảng tự lật tới trang có lần chạy đó.
+
    **Đính kèm hình khi trao đổi.** Bấm **Đính kèm hình**, kéo thả hình vào ô bình luận, hoặc dán hình vừa chụp màn hình. Hình hiện ngay dưới lời của bạn, bấm vào để xem lớn. Gửi hình không kèm chữ cũng được.
 
    - Mỗi lần gửi tối đa 10 hình, mỗi hình tối đa 10 MB; nhận png, jpg, gif, webp. Loại file khác chưa đính kèm được ở đây.
@@ -342,11 +344,19 @@ Mỗi model chỉ nhận được một lượng chữ nhất định trong mộ
 | Ai tóm gọn | Claude Code tự làm khi gần đầy | Workbench làm, vì provider không tự làm |
 | Khi nào | Do Claude Code quyết định | Khi cuộc trò chuyện chiếm quá khoảng 70% chỗ dành cho nó trong giới hạn ngữ cảnh của provider |
 | Cách làm | Tóm tắt phần cũ | Nấc 1: thay kết quả tool cũ bằng một dòng ghi chú, không tốn lần gọi model nào. Nấc 2, nếu vẫn dài: nhờ chính model đó tóm tắt phần cũ |
-| Nút **Tóm gọn** ở Chat | Gửi lệnh `/compact` vào phiên | Tóm tắt ngay phần cũ |
+| Nút **Tóm gọn** ở Chat, nút **Tóm gọn phiên** ở trang task | Gửi lệnh `/compact` vào phiên | Tóm tắt ngay phần cũ |
+
+**Tóm gọn phiên của một task.** Task trao đổi lâu thì mỗi lần chạy tiếp agent phải mang theo cả cuộc trao đổi, nên càng về sau càng tốn token. Ở trang task, cuối hàng nút dưới ô bình luận có dòng **Ngữ cảnh N%** (agent đang mang theo bao nhiêu phần sức chứa của nó; rê chuột để xem số token) và nút **Tóm gọn phiên**. Bấm nút thì:
+
+- Agent chỉ tóm gọn, không làm thêm việc gì. Trong lúc đó task nằm ở cột **Đang làm** như khi agent chạy; xong thì task về đúng trạng thái trước đó (ví dụ Chờ duyệt). Workbench không tự nhận kết quả và không cho task đang chờ nó chạy.
+- Phần Trao đổi có thêm một dòng của Workbench: “Đã tóm gọn phần cũ của phiên (khoảng … → … token)”. Bấm vào dòng đó để đọc bản tóm tắt agent giữ lại. Dòng **Ngữ cảnh N%** giảm theo.
+- Lượt tóm gọn là một dòng trong bảng **Lần chạy** (ghi “tóm gọn phiên”), tính token như mọi lần chạy. Muốn ngừng giữa chừng thì bấm **Dừng agent**: phiên giữ nguyên như trước khi tóm gọn.
+- Phiên còn quá ngắn thì agent không tóm gọn. Khi đó không có gì thay đổi, và phần Trao đổi có một dòng nói lý do.
+- Nút chỉ có khi agent của task đang giữ một phiên (đã chạy ít nhất một lần) và mờ đi khi agent đang chạy. Task giao cho cụm agent không có nút này. Bot Telegram và cổng MCP không tóm gọn phiên của task.
 
 Điều cần biết:
 
-- **Trang Chat và log của task vẫn giữ đủ.** Chỉ thứ agent mang theo là gọn đi. Tại chỗ tóm gọn có một dòng báo kèm số token trước và sau; ở Chat, bấm **Xem bản tóm tắt agent đang giữ** để đọc đúng thứ agent còn nhớ.
+- **Trang Chat, phần Trao đổi và log của task vẫn giữ đủ.** Chỉ thứ agent mang theo là gọn đi. Tại chỗ tóm gọn có một dòng báo kèm số token trước và sau; ở Chat, bấm **Xem bản tóm tắt agent đang giữ** để đọc đúng thứ agent còn nhớ.
 - **Sau khi tóm gọn, agent chỉ còn nhớ bản tóm tắt của phần cũ.** Bản tóm tắt được dặn giữ yêu cầu của bạn, các quyết định đã chốt, danh sách task đang bàn, tên file và việc đang làm dở; chi tiết từng câu chữ có thể không còn. Điều gì quan trọng mà bạn thấy thiếu trong bản tóm tắt thì nhắn lại cho agent.
 - **Tóm gọn tốn token.** Mỗi lần tóm tắt là một lần gọi model, tính vào mức dùng của phiên hoặc task và vào trần ngày.
 - **Giới hạn ngữ cảnh của provider chuẩn OpenAI** đặt ở **Cài đặt**, mục provider, ô **Giới hạn ngữ cảnh (token)**. Để trống là 100.000. Model có ngữ cảnh nhỏ hơn thì nhập đúng con số của nó, nếu không endpoint sẽ từ chối trước khi workbench kịp tóm gọn. Trong trường hợp đó workbench tóm gọn rồi gửi lại một lần.

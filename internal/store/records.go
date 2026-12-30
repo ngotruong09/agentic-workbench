@@ -159,6 +159,41 @@ func (s *Store) StartRun(ctx context.Context, taskID int64, providerName, model,
 	return s.GetRun(ctx, id)
 }
 
+// RunCauseCompact là lý do của một lần chạy chỉ tóm gọn phiên làm việc của task: agent không làm thêm việc gì, và task
+// trở về trạng thái cũ khi lần chạy đó kết thúc. Giao diện nhận ra các lần chạy này qua lý do (web/src/pages/TaskDetail.tsx).
+const RunCauseCompact = "compact"
+
+// StartSideRun tạo một lần chạy phụ (hiện chỉ có lượt tóm gọn phiên) cho task đang ở trạng thái from, và chuyển task
+// sang đang chạy trong cùng một transaction. Task không còn ở trạng thái from (vừa được cho chạy, vừa bị đóng) thì
+// không tạo gì và ok là false.
+func (s *Store) StartSideRun(ctx context.Context, taskID int64, from, providerName, model, cause string, uptoCommentID int64) (run Run, ok bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return Run{}, false, err
+	}
+	defer tx.Rollback()
+	now := nowMs()
+	moved, err := tx.ExecContext(ctx, `UPDATE tasks SET status = ?, error = '', updated_at = ? WHERE id = ? AND status = ?`, StatusRunning, now, taskID, from)
+	if err != nil {
+		return Run{}, false, err
+	}
+	if n, _ := moved.RowsAffected(); n == 0 {
+		return Run{}, false, nil
+	}
+	res, err := tx.ExecContext(ctx,
+		`INSERT INTO runs (task_id, provider_name, model, cause, status, upto_comment_id, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		taskID, providerName, model, cause, RunRunning, uptoCommentID, now)
+	if err != nil {
+		return Run{}, false, err
+	}
+	id, _ := res.LastInsertId()
+	if err := tx.Commit(); err != nil {
+		return Run{}, false, err
+	}
+	run, err = s.GetRun(ctx, id)
+	return run, err == nil, err
+}
+
 func (s *Store) GetRun(ctx context.Context, id int64) (Run, error) {
 	r, err := scanRun(s.db.QueryRowContext(ctx, runSelect+` WHERE id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {

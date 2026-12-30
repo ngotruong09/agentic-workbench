@@ -1759,6 +1759,23 @@ button.open-session-small {
   margin-bottom: 8px;
 }
 
+/* Mức đầy ngữ cảnh và nút tóm gọn phiên, nằm ở cuối hàng nút dưới ô bình luận. */
+.session-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.session-size .chat-context {
+  font-size: 0.88rem;
+  white-space: nowrap;
+}
+
+.session-size .chat-context:not(.chat-context-high) {
+  color: var(--muted);
+}
+
 /* Dấu chỗ bạn dừng agent giữa chừng. */
 .msg-stop {
   color: var(--muted);
@@ -2380,6 +2397,15 @@ tfoot td {
 
 tr.selected td {
   background: var(--accent-soft);
+}
+
+/* Dòng tổng nằm ngay dưới tiêu đề bảng. */
+tbody tr.total th,
+tbody tr.total td,
+tbody tr.total:hover td {
+  background: var(--sunken);
+  border-bottom: 1px solid var(--border-strong);
+  font-weight: 600;
 }
 
 td button.ghost {
