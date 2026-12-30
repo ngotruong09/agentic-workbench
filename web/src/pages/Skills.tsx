@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, type Skill } from "../api";
+import { ListSearch, matching } from "../ListSearch";
 import { ConfirmButton, ErrorText, useAction, usePoll } from "../ui";
 
 const EMPTY = { name: "", description: "", body: "" };
@@ -10,6 +11,9 @@ export default function SkillsPage() {
   const [editing, setEditing] = useState<Skill | "new" | null>(null);
   const [form, setForm] = useState(EMPTY);
   const [importing, setImporting] = useState(false);
+  const [query, setQuery] = useState("");
+  const all = skills.data ?? [];
+  const shown = matching(all, query, (s) => `${s.name} ${s.description}`);
 
   async function open(target: Skill | "new") {
     action.setError(null);
@@ -50,8 +54,16 @@ export default function SkillsPage() {
           trong đề bài; file đi kèm của skill thì không dùng được.
         </p>
         <ErrorText>{skills.error}</ErrorText>
-        <ul className="list">
-          {skills.data?.map((s) => (
+        <ListSearch
+          query={query}
+          onChange={setQuery}
+          shown={shown.length}
+          total={all.length}
+          label="Tìm skill theo tên hoặc mô tả"
+          hint="Gõ một phần tên hoặc mô tả. Gõ không dấu cũng được."
+        />
+        <ul className="list list-scroll">
+          {shown.map((s) => (
             <li key={s.name} className="row">
               <span className="row-top">
                 <span className="row-title path">{s.name}</span>
@@ -73,6 +85,7 @@ export default function SkillsPage() {
             </li>
           ))}
         </ul>
+        {all.length > 0 && shown.length === 0 && <p className="muted">Không có skill nào khớp với chữ đã gõ.</p>}
         {skills.data?.length === 0 && editing === null && <p className="muted">Thư viện chưa có skill nào. Thêm skill mới hoặc nhập skill bạn đã có trong Claude Code.</p>}
         {editing === null ? (
           <div className="actions">
@@ -134,6 +147,9 @@ function ImportSection({ onDone }: { onDone: () => void }) {
   const action = useAction();
   const [picked, setPicked] = useState<string[]>([]);
   const [done, setDone] = useState("");
+  const [query, setQuery] = useState("");
+  const all = found.data?.skills ?? [];
+  const shown = matching(all, query, (s) => `${s.name} ${s.description}`);
 
   async function run() {
     const names = picked;
@@ -156,8 +172,17 @@ function ImportSection({ onDone }: { onDone: () => void }) {
       </p>
       <ErrorText>{found.error}</ErrorText>
       {found.data?.skills.length === 0 && <p className="muted">Không tìm thấy skill nào ở thư mục trên.</p>}
+      <ListSearch
+        query={query}
+        onChange={setQuery}
+        shown={shown.length}
+        total={all.length}
+        label="Tìm skill theo tên hoặc mô tả"
+        hint="Gõ một phần tên hoặc mô tả. Gõ không dấu cũng được."
+      />
+      {all.length > 0 && shown.length === 0 && <p className="muted">Không có skill nào khớp với chữ đã gõ.</p>}
       <div className="checks">
-        {found.data?.skills.map((s) => (
+        {shown.map((s) => (
           <label key={s.name} className="check">
             <input
               type="checkbox"

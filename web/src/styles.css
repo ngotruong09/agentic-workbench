@@ -5362,3 +5362,58 @@ button.task-tab-close:hover:not(:disabled) {
 .detail .session-size .chat-context {
   font-size: 0.82rem;
 }
+
+/* ---------- Trang Chat: đầu phiên và ô soạn gọn hơn ---------- */
+
+/* Như trang task: nút, nhãn và ô chọn ở đầu phiên và dưới ô nhắn nhỏ hơn các trang khác một chút, các phần nằm sát nhau
+   hơn, để phần trò chuyện được nhiều chỗ. Chữ của tin nhắn và ô gõ giữ nguyên cỡ. */
+.chat-main:not(.chat-start) {
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.chat-head {
+  gap: 5px;
+  padding-bottom: 8px;
+}
+
+.chat-head h2 {
+  font-size: 1.02rem;
+}
+
+.chat-meta {
+  gap: 4px 14px;
+  font-size: 0.82rem;
+}
+
+.chat-meta select {
+  padding: 2px 8px;
+  font-size: 0.86rem;
+}
+
+.chat-actions,
+.chat-compose-bar {
+  gap: 6px;
+}
+
+.chat-actions button,
+.chat-compose-bar button,
+.chat-rename button {
+  gap: 5px;
+  padding: 5px 11px;
+  font-size: 0.86rem;
+}
+
+.chat-rename input {
+  padding: 5px 9px;
+}
+
+.chat-compose {
+  gap: 6px;
+  padding: 8px;
+}
+
+.chat-compose-note {
+  font-size: 0.78rem;
+  line-height: 1.35;
+}

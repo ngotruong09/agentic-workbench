@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, type McpInfo, type McpKind, type McpServer, type ProbeResult, type Provider, type Settings, type Telegram } from "../api";
-import { fold } from "../BulkDelete";
 import { useInstall } from "../install";
+import { ListSearch, matching } from "../ListSearch";
 import { ConfirmButton, ErrorText, Icon, clock, message, useAction, usePoll, when } from "../ui";
 
 /** Tên các thẻ của trang, theo thứ tự hiện trên màn hình. */
@@ -78,33 +78,6 @@ function SettingsCard(props: { id: string; title: string; children: ReactNode })
         {props.children}
       </div>
     </section>
-  );
-}
-
-/** Giữ lại các mục có đủ mọi từ đã gõ, không phân biệt dấu và hoa thường. text là mọi chữ của mục mà ô tìm dò tới. */
-function matching<T>(items: T[], query: string, text: (item: T) => string) {
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return items;
-  return items.filter((item) => {
-    const haystack = fold(text(item));
-    return words.every((w) => haystack.includes(w));
-  });
-}
-
-/** Ô tìm trên đầu một danh sách ở Cài đặt, kèm số mục đang khớp. Chỉ hiện khi danh sách có từ hai mục. */
-function ListSearch(props: { query: string; onChange: (q: string) => void; shown: number; total: number; label: string; hint: string }) {
-  if (props.total < 2) return null;
-  return (
-    <div className="list-tools">
-      <label className="search">
-        <span className="sr-only">{props.label}</span>
-        <Icon name="search" size={16} />
-        <input type="search" value={props.query} onChange={(e) => props.onChange(e.target.value)} placeholder={props.label} title={props.hint} />
-      </label>
-      <span className="muted small" role="status">
-        {props.query.trim() ? `${props.shown} / ${props.total}` : `${props.total} mục`}
-      </span>
-    </div>
   );
 }
 
