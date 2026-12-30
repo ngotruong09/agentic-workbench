@@ -25,11 +25,11 @@ const (
 	StatusDoing     = "doing"     // người đang tự làm (task không giao cho agent)
 	StatusQueued    = "queued"    // chờ tới lượt chạy
 	StatusRunning   = "running"   // agent đang chạy
-	StatusReview    = "review"    // agent chạy xong, chờ bạn duyệt diff; hoặc bạn làm xong, chờ duyệt
+	StatusReview    = "review"    // agent chạy xong (hoặc bạn dừng agent giữa chừng), chờ bạn duyệt diff; hoặc bạn làm xong, chờ duyệt
 	StatusWaiting   = "waiting"   // agent dừng lại chờ bạn: duyệt plan hoặc trả lời câu hỏi (xem Task.WaitingFor)
 	StatusDone      = "done"      // xong: đã nhận kết quả của agent (merge vào repo), hoặc người tự đánh dấu xong
 	StatusFailed    = "failed"    // lần chạy gần nhất lỗi hoặc bị dừng vì chạm trần
-	StatusCanceled  = "canceled"  // bạn hủy
+	StatusCanceled  = "canceled"  // bạn rút task khỏi hàng chờ trước khi nó chạy
 	StatusDiscarded = "discarded" // bạn bỏ kết quả
 )
 
@@ -903,6 +903,19 @@ func (s *Store) ReopenTask(ctx context.Context, id int64) (bool, error) {
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE tasks SET status = ?, waiting_for = '', error = '', reopened_from = MAX(status_at, 1), updated_at = ? WHERE id = ? AND status = ?`,
 		StatusReview, nowMs(), id, StatusDone)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
+// ReopenDiscarded đưa task đã bỏ về chờ duyệt. Không ghi dấu để hoàn tác: đổi ý thì bỏ task lần nữa. Trả về false nếu
+// task không còn ở trạng thái đã bỏ.
+func (s *Store) ReopenDiscarded(ctx context.Context, id int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx,
+		`UPDATE tasks SET status = ?, waiting_for = '', error = '', updated_at = ? WHERE id = ? AND status = ?`,
+		StatusReview, nowMs(), id, StatusDiscarded)
 	if err != nil {
 		return false, err
 	}

@@ -30,7 +30,7 @@ Task có thứ tự với task khác (ví dụ các bước của một [chuỗi
 | `/lich` | Các lịch định kỳ kèm giờ chạy kế tiếp; bấm một lịch để xem rồi **Chạy ngay** (tạo một task mới và cho chạy, không đổi giờ chạy kế tiếp). Tạo, sửa, bật tắt lịch thì làm trên web |
 | `/homnay` | Tóm tắt hôm nay: task xong, task chờ bạn, task lỗi, số lần agent chạy, token và chi phí |
 | `/report` | Báo cáo rút gọn của tuần này, đặt cạnh kỳ trước; `/report thang`, `/report nam` để đổi kỳ. Các nút dưới tin nhắn đổi loại kỳ, lùi về kỳ trước, và gửi file Excel đầy đủ như ở trang Báo cáo |
-| `/run 12`, `/stop 12` | Chạy hoặc chạy tiếp; dừng agent hoặc rút khỏi hàng chờ |
+| `/run 12`, `/stop 12` | Chạy hoặc chạy tiếp; dừng agent hoặc rút khỏi hàng chờ. Dừng agent đang chạy thì task về **Chờ duyệt**, phần đã làm được giữ lại: reply tin nhắn của task để nói tiếp với agent, hoặc `/run 12` để agent làm nốt (xem [Dừng agent đang chạy](su-dung.md#dừng-agent-đang-chạy)) |
 | `/approve 12` | Duyệt plan |
 | `/accept 12`, `/discard 12` | Nhận kết quả hoặc bỏ task; cả hai đều hỏi lại |
 | `/diff 12` | Tóm tắt thay đổi và file diff (thư mục dự án phải dùng git) |

@@ -384,7 +384,7 @@ func (s *session) taskAction(ctx context.Context, act string, id, bind int64) re
 			return fail(err)
 		}
 		if t.Status == store.StatusRunning {
-			return done("Đang dừng agent", "dừng agent", "Đã yêu cầu dừng agent. Phần đã làm được giữ lại.")
+			return done("Đang dừng agent", "dừng agent", "Đã yêu cầu dừng agent. Phần đã làm được giữ lại, task về Chờ duyệt. Reply tin nhắn của task để nói tiếp với agent.")
 		}
 		return done("Đã rút khỏi hàng chờ", "hủy task trước khi chạy", "Đã rút task khỏi hàng chờ.")
 

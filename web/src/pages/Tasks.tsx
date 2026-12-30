@@ -25,9 +25,9 @@ import {
 type ColumnKey = "todo" | "doing" | "review" | "done";
 
 const COLUMNS: { key: ColumnKey; title: string; hint: string; statuses: TaskStatus[] }[] = [
-  { key: "todo", title: "Cần làm", hint: "Chưa ai bắt đầu (agent chưa chạy), hoặc agent chạy lỗi, bị hủy.", statuses: ["todo", "failed", "canceled"] },
+  { key: "todo", title: "Cần làm", hint: "Chưa ai bắt đầu (agent chưa chạy), agent chạy lỗi, hoặc task bị rút khỏi hàng chờ.", statuses: ["todo", "failed", "canceled"] },
   { key: "doing", title: "Đang làm", hint: "Bạn đang làm, hoặc agent đang chờ lượt, đang chạy.", statuses: ["doing", "queued", "running"] },
-  { key: "review", title: "Chờ duyệt", hint: "Việc đang chờ bạn: duyệt kết quả, duyệt plan, hoặc trả lời agent.", statuses: ["review", "waiting"] },
+  { key: "review", title: "Chờ duyệt", hint: "Việc đang chờ bạn: duyệt kết quả, duyệt plan, trả lời agent, hoặc agent vừa bị bạn dừng.", statuses: ["review", "waiting"] },
   { key: "done", title: "Xong", hint: "", statuses: ["done", "discarded"] },
 ];
 
@@ -55,7 +55,10 @@ function dropAction(task: Task, column: ColumnKey): Drop {
   const deny = (reason: string): Drop => ({ kind: "deny", reason });
 
   if (automated(task)) {
-    if (task.status === "discarded") return deny("Task đã bỏ thì không mở lại được.");
+    // Task đã bỏ cũng chỉ đi được một đường: về Chờ duyệt, cho lúc bỏ nhầm hoặc đổi ý.
+    if (task.status === "discarded") {
+      return column === "review" ? { kind: "reopen" } : deny("Task đã bỏ. Kéo về “Chờ duyệt” nếu muốn mở lại.");
+    }
     if (task.status === "done") {
       // Task đã xong chỉ đi được một đường: về Chờ duyệt, để xem lại hoặc nhờ agent sửa thêm rồi nhận kết quả lần nữa.
       return column === "review" ? { kind: "reopen" } : deny("Task đã xong. Kéo về “Chờ duyệt” nếu muốn mở lại.");
@@ -209,7 +212,9 @@ export default function TasksPage() {
           await api.reopenTask(task.id);
           await tasks.reload();
           setNotice(
-            `#${task.id}: Đã mở lại. Agent chưa chạy gì: mở task, viết bình luận rồi bấm “Gửi và chạy tiếp” nếu muốn agent sửa thêm. Lỡ tay thì kéo thẻ về lại “Xong”.`,
+            task.status === "discarded"
+              ? `#${task.id}: Đã mở lại task đã bỏ, task về “Chờ duyệt”. Agent chưa chạy gì.`
+              : `#${task.id}: Đã mở lại. Agent chưa chạy gì: mở task, viết bình luận rồi bấm “Gửi và chạy tiếp” nếu muốn agent sửa thêm. Lỡ tay thì kéo thẻ về lại “Xong”.`,
           );
           return;
         case "undo-reopen":

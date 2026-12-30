@@ -31,8 +31,11 @@ const RUN_STATUS: Record<Run["status"], string> = {
   running: "đang chạy",
   succeeded: "xong",
   failed: "lỗi",
-  canceled: "bị hủy",
+  canceled: "bạn dừng",
 };
+
+/** Lời workbench ghi vào cuộc trao đổi ở chỗ bạn dừng agent; phải trùng với store.StopNote ở internal/store/records.go. */
+const STOP_NOTE = "Bạn đã dừng agent ở đây.";
 
 const CAUSE: Record<string, string> = {
   manual: "bạn bấm chạy",
@@ -130,6 +133,9 @@ export default function TaskDetailPage(props: {
   const { task, comments, runs } = detail.data;
   const fromBacklog = detail.data.backlog ?? [];
   const latestRun = runs.length > 0 ? runs[runs.length - 1] : null;
+  // Task đang ở chờ duyệt mà chưa có kết quả trọn vẹn để duyệt: lần chạy gần nhất là lần bạn dừng agent, hoặc task chưa
+  // chạy lần nào (task đã bỏ từ trước khi chạy, vừa được mở lại). Khi đó có nút cho agent chạy mà không cần viết bình luận.
+  const resume = task.status !== "review" ? "" : latestRun === null ? "Chạy" : latestRun.status === "canceled" ? "Chạy tiếp" : "";
   const shownRun = runs.find((r) => r.id === openRun) ?? null;
   const act = (fn: () => Promise<TaskDetail>) => action.run(async () => detail.setData(await fn()));
   const byAgent = automated(task);
@@ -254,13 +260,12 @@ export default function TaskDetailPage(props: {
       )}
       {task.status === "waiting" && task.waitingFor === "plan" && (
         <p className="banner banner-info">
-          Agent đã lập plan và đang chờ bạn, chưa sửa gì. Plan nằm ở tin nhắn cuối của phần Trao đổi. Bấm “Duyệt plan” để agent bắt đầu làm,
-          hoặc viết bình luận rồi “Gửi và chạy tiếp” để agent sửa plan.
+          Agent đã lập plan và đang chờ bạn duyệt, chưa sửa gì.
         </p>
       )}
       {task.status === "waiting" && task.waitingFor === "question" && (
         <p className="banner banner-info">
-          Agent dừng lại vì cần bạn trả lời (xem tin nhắn cuối của phần Trao đổi). Viết câu trả lời ở ô bình luận rồi bấm “Gửi và chạy tiếp”.
+          Agent dừng lại vì cần bạn trả lời.
         </p>
       )}
 
@@ -268,7 +273,11 @@ export default function TaskDetailPage(props: {
           model, effort, MCP server, skill mà không phải kéo ngược lên. */}
       <div className="task-bar">
         <div className="actions">
-          {byAgent ? <AgentActions task={task} busy={action.busy} act={act} /> : <OwnActions task={task} busy={action.busy} act={act} />}
+          {byAgent ? (
+            <AgentActions task={task} resume={resume} busy={action.busy} act={act} />
+          ) : (
+            <OwnActions task={task} busy={action.busy} act={act} />
+          )}
           <button type="button" className="ghost" disabled={action.busy || busyWithAgent} onClick={() => setEditing(true)}>
             Sửa
           </button>
@@ -302,9 +311,6 @@ export default function TaskDetailPage(props: {
         )}
         <ErrorText>{action.error}</ErrorText>
       </div>
-      {task.status === "review" && (
-        <p className="muted small">Muốn agent sửa thêm thì viết bình luận rồi bấm “Gửi và chạy tiếp”.</p>
-      )}
       {templating === "saved" && (
         <p className="banner banner-info" role="status">
           Đã lưu thành mẫu. Xem và dùng ở trang <a href="#/templates">Mẫu task</a>.
@@ -387,6 +393,8 @@ export default function TaskDetailPage(props: {
                 {/* Lời của agent thường viết bằng Markdown: hiện dạng đã dựng. Lời của bạn giữ nguyên như đã gõ. */}
                 {c.author === "agent" ? (
                   <Markdown text={c.body} />
+                ) : c.author === "system" && c.body === STOP_NOTE ? (
+                  <div className="msg-stop">{c.body}</div>
                 ) : c.author === "system" ? (
                   // Bản tóm tắt có thể dài: để gọn một dòng, bấm mới bung ra.
                   <details>
@@ -611,8 +619,9 @@ function OwnActions(props: { task: Task; busy: boolean; act: (fn: () => Promise<
   }
 }
 
-function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promise<TaskDetail>) => void }) {
-  const { task, busy, act } = props;
+/** resume: tên nút cho agent chạy khi task đang ở chờ duyệt mà việc còn dở ("Chạy tiếp") hoặc chưa chạy lần nào ("Chạy"); rỗng là không có nút. */
+function AgentActions(props: { task: Task; resume: string; busy: boolean; act: (fn: () => Promise<TaskDetail>) => void }) {
+  const { task, resume, busy, act } = props;
   const id = task.id;
   const run = (label: string) => (
     <button type="button" disabled={busy} onClick={() => act(() => api.runTask(id))}>
@@ -659,6 +668,18 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
             onConfirm={() => act(() => api.acceptTask(id))}
           />
           {discard(task.worktree ? "Bỏ kết quả" : "Bỏ task")}
+          {/* Bạn vừa dừng agent, hoặc task chưa chạy lần nào: cho agent chạy mà không cần viết bình luận. */}
+          {resume && (
+            <button
+              type="button"
+              className="ghost"
+              disabled={busy}
+              title="Cho agent chạy mà không dặn gì thêm. Muốn dặn thêm thì viết bình luận rồi bấm Gửi và chạy tiếp."
+              onClick={() => act(() => api.runTask(id))}
+            >
+              {resume}
+            </button>
+          )}
           {task.reopened && (
             <button
               type="button"
@@ -699,6 +720,19 @@ function AgentActions(props: { task: Task; busy: boolean; act: (fn: () => Promis
           className="ghost"
           disabled={busy}
           title="Đưa task về Chờ duyệt để xem lại hoặc nhờ agent sửa thêm. Agent chưa chạy gì cho tới khi bạn bảo."
+          onClick={() => act(() => api.reopenTask(id))}
+        >
+          Mở lại
+        </button>
+      );
+    case "discarded":
+      // Bỏ nhầm hoặc đổi ý: task về chờ duyệt với cuộc trao đổi như lúc bỏ, agent chưa chạy gì.
+      return (
+        <button
+          type="button"
+          className="ghost"
+          disabled={busy}
+          title="Đưa task đã bỏ về Chờ duyệt để làm tiếp. Agent chưa chạy gì cho tới khi bạn bảo."
           onClick={() => act(() => api.reopenTask(id))}
         >
           Mở lại
@@ -875,12 +909,30 @@ function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; 
       {problem && <p className="error small">{problem}</p>}
       <ErrorText>{action.error}</ErrorText>
       <div className="actions">
+        {/* Agent đang chạy: nút dừng nằm ngay chỗ đang gõ, như nút dừng của một khung chat. Dừng xong thì gửi tiếp được. */}
+        {byAgent && task.status === "running" && (
+          <button
+            type="button"
+            className="danger"
+            disabled={action.busy}
+            title="Ngắt agent đang chạy. Phần đã làm được giữ lại, task về Chờ duyệt; viết bình luận rồi gửi là agent làm tiếp."
+            onClick={() => action.run(async () => onDone(await api.cancelTask(task.id)))}
+          >
+            Dừng agent
+          </button>
+        )}
         {byAgent && (
           <button type="button" disabled={empty || action.busy || !canRun} onClick={() => void send(true)}>
             Gửi và chạy tiếp
           </button>
         )}
-        <button type="button" className={byAgent ? "ghost" : undefined} disabled={empty || action.busy} onClick={() => void send(false)}>
+        <button
+          type="button"
+          className={byAgent ? "ghost" : undefined}
+          disabled={empty || action.busy}
+          title={byAgent ? "Lưu bình luận, chưa cho agent chạy. Agent đọc bình luận ở lần chạy sau." : undefined}
+          onClick={() => void send(false)}
+        >
           {byAgent ? "Chỉ gửi" : "Lưu ghi chú"}
         </button>
         <input
@@ -907,8 +959,6 @@ function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; 
           <Icon name="clip" size={16} />
           Đính kèm hình
         </button>
-        {byAgent && !canRun && <span className="muted small">Agent sẽ đọc bình luận ở lần chạy sau.</span>}
-        {!byAgent && <span className="muted small">Nếu sau này giao task cho agent, agent sẽ đọc cả các ghi chú này.</span>}
       </div>
       {byAgent && images.length > 0 && (
         <p className="muted small">Hình được gửi tới agent của task: đừng đính kèm hình có mật khẩu, khóa API hay dữ liệu cá nhân của người khác.</p>

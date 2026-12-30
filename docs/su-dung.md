@@ -58,12 +58,12 @@ Mỗi thẻ hiện người nhận, project, độ ưu tiên, hạn chót và s�
 | Chờ duyệt | `Chờ duyệt` | `Chờ duyệt`, hoặc agent đang chờ bạn duyệt plan hay trả lời câu hỏi |
 | Xong | `Xong` | `Xong` (đã nhận kết quả), `Đã bỏ` (ẩn, trừ khi tích “Hiện task đã bỏ”) |
 
-**Vòng đời của task giao cho agent.** `Cần làm` → `Trong hàng chờ` → `Agent đang chạy` → `Chờ duyệt` → `Xong` hoặc `Đã bỏ`. Lần chạy lỗi hoặc bị dừng đưa task về `Lỗi` hoặc `Đã hủy`; từ đó chạy tiếp được, phần đã làm vẫn còn. Task đã `Xong` mở lại được về `Chờ duyệt`, xem [Mở lại task đã xong](#mở-lại-task-đã-xong). Hàng chờ chạy task ưu tiên cao trước; cùng độ ưu tiên thì task vào hàng trước chạy trước.
+**Vòng đời của task giao cho agent.** `Cần làm` → `Trong hàng chờ` → `Agent đang chạy` → `Chờ duyệt` → `Xong` hoặc `Đã bỏ`. Lần chạy lỗi đưa task về `Lỗi`, task bị rút khỏi hàng chờ trước khi chạy thì về `Đã hủy`; từ đó chạy tiếp được, phần đã làm vẫn còn. Bạn dừng agent đang chạy thì task về `Chờ duyệt`, xem [Dừng agent đang chạy](#dừng-agent-đang-chạy). Task đã `Xong` mở lại được về `Chờ duyệt`, xem [Mở lại task đã xong](#mở-lại-task-đã-xong). Hàng chờ chạy task ưu tiên cao trước; cùng độ ưu tiên thì task vào hàng trước chạy trước.
 
 **Kéo thẻ giữa các cột.**
 
 - Task bạn tự làm: thả vào cột nào thì nhận trạng thái của cột đó. Thả một task chưa gán vào “Đang làm” thì workbench hỏi ai làm.
-- Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ; thả một task đã xong về “Chờ duyệt” là mở lại nó, và thả task vừa mở lại về “Xong” là hoàn tác.
+- Task của agent: thả vào “Đang làm” là cho agent chạy hoặc chạy tiếp; thả một task đang chờ lượt về “Cần làm” là rút nó khỏi hàng chờ; thả một task đã xong hoặc đã bỏ về “Chờ duyệt” là mở lại nó, và thả task đã xong vừa mở lại về “Xong” là hoàn tác.
 - Dừng agent đang chạy, nhận kết quả, bỏ task, duyệt plan và trả lời câu hỏi của agent thì làm trong trang của task.
 
 ### Mở lại task đã xong
@@ -76,7 +76,8 @@ Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần t�
 - **Báo cáo.** Task mở lại không còn tính là xong; lần nhận kết quả sau mới tính, vào kỳ của lần đó.
 - **Phần “Thay đổi”** vẫn tính từ lần chạy đầu của task, nên với task xong đã lâu nó gồm cả những gì bạn hoặc task khác sửa từ đó tới giờ.
 - **Tự nhận kết quả.** Task có bật tùy chọn này thì lần chạy sau khi mở lại cũng tự chuyển sang `Xong`.
-- Task **Đã bỏ** không mở lại được. Task bạn tự làm thì chuyển trạng thái như cũ.
+- **Task đã bỏ cũng mở lại được**, cho lúc bỏ nhầm hoặc đổi ý: tick “Hiện task đã bỏ” rồi kéo thẻ về **Chờ duyệt**, hoặc mở task rồi bấm **Mở lại**. Task về **Chờ duyệt** với cuộc trao đổi như lúc bỏ; agent chưa chạy gì. Viết bình luận rồi **Gửi và chạy tiếp** thì agent làm tiếp trong phiên cũ nếu phiên còn. Task chưa chạy lần nào thì có nút **Chạy** trên thanh thao tác. Lần mở lại này không có hoàn tác: đổi ý thì bấm **Bỏ task** lần nữa. Task cũ từng có worktree riêng thì worktree và nhánh đã bị xóa lúc bỏ, nên agent bắt đầu lại trong thư mục dự án bằng phiên mới.
+- Task bạn tự làm thì chuyển trạng thái như cũ.
 - Chỉ bạn mở lại được task, trên giao diện. Agent nối qua cổng MCP và bot Telegram không có lệnh này. Mỗi lần mở lại và mỗi lần hoàn tác có một dòng trong Nhật ký.
 
 **Cột Backlog** đứng trước cột Cần làm, viền nét đứt. Đó là nơi ghi ý tưởng chưa thành task, xem mục [Backlog](#backlog) bên dưới.
@@ -379,6 +380,19 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 - Phiên chat không gắn project chạy trong một thư mục riêng của workbench, nên cửa sổ lệnh mở ở thư mục đó chứ không phải một dự án của bạn.
 - Phiên do workbench chạy không mở được trong tiện ích Claude Code của VS Code (tiện ích chỉ mở phiên do chính nó hoặc dòng lệnh tạo), nên workbench dùng cửa sổ lệnh.
 - Chỉ có với agent Claude Code. Agent dùng provider chuẩn OpenAI và cụm agent không có phiên kiểu này. Nút chỉ có trên giao diện, không có qua Telegram hay cổng MCP.
+
+### Dừng agent đang chạy
+
+Bấm **Dừng agent** để ngắt agent giữa chừng, giống nút dừng trong một khung chat. Nút có ở hai chỗ trên trang task: thanh thao tác ở đầu trang, và ngay dưới ô bình luận.
+
+- **Dừng chỉ là dừng.** Task về **Chờ duyệt** và không bị coi là lỗi. Viết bình luận rồi bấm **Gửi và chạy tiếp** thì agent làm tiếp trong phiên cũ, vẫn nhớ việc đang làm. Không cần dặn gì thêm thì bấm **Chạy tiếp** trên thanh thao tác.
+- **Lời agent đã nói tới lúc bị dừng được giữ lại** trong phần Trao đổi, theo sau là dòng “Bạn đã dừng agent ở đây”. Từng bước agent đã làm xem ở log của lần chạy; lần chạy đó ghi là “bạn dừng”.
+- **File agent đã sửa vẫn nằm trong thư mục dự án**, có thể còn dở dang. Workbench không hoàn tác; nên xem phần **Thay đổi** trước khi cho chạy tiếp.
+- **Token đã dùng vẫn được tính.**
+- **Nhận kết quả sau khi dừng** nghĩa là bạn chấp nhận phần đã làm tới đó là đủ: task sang `Xong` và các task đang chờ nó chạy ngay, trên phần việc còn dở. Chỉ nên bấm khi phần còn lại không cần nữa.
+- **Task bật tự nhận kết quả** mà bị dừng thì không tự xong, và task chờ nó vẫn chờ, cho tới khi bạn cho chạy tiếp tới xong hoặc tự bấm **Nhận kết quả**.
+- **Task còn trong hàng chờ, chưa chạy** thì nút là **Rút khỏi hàng chờ**: task về `Đã hủy` ở cột Cần làm, bấm **Chạy tiếp** để xếp hàng lại.
+- Dừng qua [Telegram](telegram.md) (`/stop`, nút **Dừng agent**) và qua cổng MCP (`stop_task`) cũng như vậy.
 
 ## Theo dõi agent đang chạy
 

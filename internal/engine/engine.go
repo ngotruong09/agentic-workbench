@@ -30,7 +30,7 @@ func (e Error) Error() string { return string(e) }
 func errorf(format string, args ...any) error { return Error(fmt.Sprintf(format, args...)) }
 
 var (
-	errUserCancel = errors.New("Bạn đã hủy lần chạy.")
+	errUserCancel = errors.New("Bạn đã dừng agent.")
 	errTaskCap    = errors.New("Đã chạm trần token của task nên lần chạy bị dừng.")
 	errDailyCap   = errors.New("Đã chạm trần token trong ngày nên lần chạy bị dừng.")
 )
@@ -480,6 +480,47 @@ type job struct {
 	lastPart    int
 	delegations int      // số lần đã giao việc sang cụm khác trong lần chạy này
 	prog        progress // tiến độ của lần chạy, xem progress.go
+	said        []string // các lời agent đã nói trong lượt chính của lần chạy, để giữ lại khi bạn dừng agent giữa chừng
+	saidBytes   int
+	saidCut     bool // đã bỏ bớt các lời đầu vì quá dài
+}
+
+// saidMaxBytes là độ dài tối đa của phần lời agent được giữ lại khi bạn dừng agent; dài hơn thì bỏ bớt các lời đầu.
+const saidMaxBytes = 20000
+
+// remember ghi lại một lời agent vừa nói trong lần chạy.
+func (j *job) remember(text string) {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	j.said = append(j.said, text)
+	j.saidBytes += len(text)
+	for j.saidBytes > saidMaxBytes && len(j.said) > 1 {
+		j.saidBytes -= len(j.said[0])
+		j.said, j.saidCut = j.said[1:], true
+	}
+}
+
+// forgetSaid bỏ các lời đã ghi: gọi trước lượt chính, để lời của lượt tóm tắt hay tóm gọn trước đó không bị coi là
+// lời agent trả lời bạn.
+func (j *job) forgetSaid() {
+	j.mu.Lock()
+	j.said, j.saidBytes, j.saidCut = nil, 0, false
+	j.mu.Unlock()
+}
+
+// saidSoFar là những gì agent đã nói trong lần chạy tới lúc này, theo thứ tự.
+func (j *job) saidSoFar() string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	text := strings.Join(j.said, "\n\n")
+	if j.saidCut && text != "" {
+		text = "(… phần đầu được lược bớt vì dài, xem đủ trong log của lần chạy …)\n\n" + text
+	}
+	return text
 }
 
 // newPart cấp khóa cho một phần mức dùng mới của lần chạy.
@@ -493,6 +534,9 @@ func (j *job) newPart() int {
 func (j *job) Event(kind, content string) {
 	if err := j.e.st.AddRunEvent(j.bg, j.run.ID, kind, content); err != nil {
 		log.Printf("ghi log lần chạy #%d: %v", j.run.ID, err)
+	}
+	if kind == runner.EventText {
+		j.remember(content)
 	}
 	level := applog.Debug
 	if kind == runner.EventError {
@@ -557,7 +601,8 @@ func (j *job) execute(ctx context.Context, p prompts) {
 	res, err := j.work(ctx, p)
 
 	status, taskStatus, msg := store.RunSucceeded, store.StatusReview, ""
-	waiting := "" // agent chạy xong nhưng dừng lại chờ bạn: duyệt plan hoặc trả lời câu hỏi
+	waiting := ""    // agent chạy xong nhưng dừng lại chờ bạn: duyệt plan hoặc trả lời câu hỏi
+	stopped := false // bạn bấm dừng agent giữa chừng
 	cause := context.Cause(ctx)
 	switch {
 	case err == nil && j.planning:
@@ -566,7 +611,9 @@ func (j *job) execute(ctx context.Context, p prompts) {
 		waiting = store.WaitQuestion
 	case err == nil:
 	case errors.Is(cause, errUserCancel):
-		status, taskStatus, msg = store.RunCanceled, store.StatusCanceled, errUserCancel.Error()
+		// Bạn bấm dừng: chỉ là ngắt lời agent, không phải lỗi. Task về chờ duyệt như sau một lượt trả lời; bạn bình luận
+		// tiếp thì agent làm tiếp trong phiên cũ.
+		status, taskStatus, stopped = store.RunCanceled, store.StatusReview, true
 	case errors.Is(cause, errTaskCap), errors.Is(cause, errDailyCap):
 		status, taskStatus, msg = store.RunFailed, store.StatusFailed, cause.Error()
 	case ctx.Err() != nil:
@@ -574,13 +621,25 @@ func (j *job) execute(ctx context.Context, p prompts) {
 	default:
 		status, taskStatus, msg = store.RunFailed, store.StatusFailed, err.Error()
 	}
-	if msg != "" {
+	runNote := msg // ghi chú của lần chạy; với lần bạn dừng thì task không mang lỗi nhưng lần chạy vẫn ghi lý do
+	switch {
+	case stopped:
+		runNote = errUserCancel.Error()
+		j.Event(runner.EventSystem, runNote)
+	case msg != "":
 		j.Event(runner.EventError, msg)
 	}
 	if err == nil && strings.TrimSpace(res.Text) != "" {
 		st.AddComment(j.bg, j.task.ID, store.AuthorAgent, res.Text, &j.run.ID)
 	}
-	if err := st.FinishRun(j.bg, j.run.ID, status, msg); err != nil {
+	if stopped {
+		// Giữ lại những gì agent đã nói tới lúc bị dừng, rồi đánh dấu chỗ dừng trong cuộc trao đổi.
+		if said := j.saidSoFar(); said != "" {
+			st.AddComment(j.bg, j.task.ID, store.AuthorAgent, said, &j.run.ID)
+		}
+		st.AddComment(j.bg, j.task.ID, store.AuthorSystem, store.StopNote, &j.run.ID)
+	}
+	if err := st.FinishRun(j.bg, j.run.ID, status, runNote); err != nil {
 		log.Printf("kết thúc lần chạy #%d: %v", j.run.ID, err)
 	}
 	applog.Infof("lần chạy", "task #%d lần chạy #%d kết thúc: %s sau %s · %d lượt · %d token vào (%d từ cache) · %d token ra",
@@ -613,7 +672,7 @@ func (j *job) execute(ctx context.Context, p prompts) {
 	case status == store.RunSucceeded:
 		e.log(j.bg, "run.succeeded", &j.task.ID, fmt.Sprintf("Lần chạy #%d xong (%s), chờ bạn duyệt.", j.run.ID, used))
 	case status == store.RunCanceled:
-		e.log(j.bg, "run.canceled", &j.task.ID, fmt.Sprintf("Lần chạy #%d bị hủy (%s).", j.run.ID, used))
+		e.log(j.bg, "run.canceled", &j.task.ID, fmt.Sprintf("Bạn đã dừng agent ở lần chạy #%d (%s). Task về chờ duyệt.", j.run.ID, used))
 	default:
 		e.log(j.bg, "run.failed", &j.task.ID, fmt.Sprintf("Lần chạy #%d lỗi (%s): %s", j.run.ID, used, msg))
 	}
@@ -701,12 +760,14 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		}
 	}
 	removeSkills := j.installSkills(workdir)
+	j.forgetSaid()
 	res, err := j.runner.Run(ctx, req, j)
 	if inherited && err != nil && res.Usage.Turns == 0 && res.SessionID == "" && res.SessionData == "" && ctx.Err() == nil {
 		// Không mở được bản sao phiên của task kia (thường là phiên đã bị xóa): chạy lại ngay bằng phiên mới từ đề bài,
 		// để task không hỏng chỉ vì thiếu trí nhớ của task trước.
 		j.sessionNote(fmt.Sprintf("Không nối tiếp được phiên của task #%d (phiên đó có thể đã bị xóa): %v. Task chạy bằng phiên mới.", inheritedFrom, err))
 		req.SessionID, req.SessionData, req.ForkSession, req.Prompt = "", "", false, p.fresh
+		j.forgetSaid()
 		res, err = j.runner.Run(ctx, req, j)
 	}
 	removeSkills() // ngay khi chạy xong, để skill không nằm lại trong dự án hay lọt vào kết quả của task
@@ -832,7 +893,8 @@ func (e *Engine) Enqueue(ctx context.Context, taskID int64, cause string) error 
 	return nil
 }
 
-// Cancel dừng lần chạy đang diễn ra, hoặc rút task khỏi hàng chờ.
+// Cancel dừng lần chạy đang diễn ra, hoặc rút task khỏi hàng chờ. Dừng agent đang chạy chỉ là ngắt lời agent: task về
+// chờ duyệt (xem execute). Rút task chưa chạy khỏi hàng chờ thì task về trạng thái đã hủy.
 func (e *Engine) Cancel(ctx context.Context, taskID int64) error {
 	e.mu.Lock()
 	cancel, running := e.active[taskID]
@@ -1057,6 +1119,9 @@ func (e *Engine) Accept(ctx context.Context, taskID int64) error {
 // Reopen mở lại một task của agent hoặc cụm agent đã xong: đưa task từ Xong về Chờ duyệt để bạn xem lại, viết bình luận
 // cho agent sửa thêm, rồi nhận kết quả lần nữa. Mở lại không tự chạy gì và không đụng tới thư mục dự án. Task đang chờ
 // task này mà chưa chạy sẽ chờ lại cho tới khi bạn nhận kết quả; task đã chạy rồi thì không bị ảnh hưởng.
+//
+// Task đã bỏ cũng mở lại được, cho lúc bạn bỏ nhầm hoặc đổi ý: task về Chờ duyệt với cuộc trao đổi và phiên của agent
+// như lúc bỏ. Lần mở lại này không có hoàn tác: đổi ý thì bỏ task lần nữa.
 func (e *Engine) Reopen(ctx context.Context, taskID int64) error {
 	t, err := e.st.GetTask(ctx, taskID)
 	if err != nil {
@@ -1068,14 +1133,20 @@ func (e *Engine) Reopen(ctx context.Context, taskID int64) error {
 	switch t.Status {
 	case store.StatusDone:
 	case store.StatusDiscarded:
-		return Error("Task đã bỏ thì không mở lại được. Hãy tạo task mới.")
+		if ok, err := e.st.ReopenDiscarded(ctx, taskID); err != nil {
+			return err
+		} else if !ok {
+			return Error("Chỉ mở lại được task đã xong hoặc đã bỏ.")
+		}
+		e.log(ctx, "task.reopened", &taskID, "Mở lại task đã bỏ: đưa về Chờ duyệt.")
+		return nil
 	default:
-		return Error("Chỉ mở lại được task đã xong.")
+		return Error("Chỉ mở lại được task đã xong hoặc đã bỏ.")
 	}
 	if ok, err := e.st.ReopenTask(ctx, taskID); err != nil {
 		return err
 	} else if !ok {
-		return Error("Chỉ mở lại được task đã xong.")
+		return Error("Chỉ mở lại được task đã xong hoặc đã bỏ.")
 	}
 	e.log(ctx, "task.reopened", &taskID, "Mở lại task: đưa từ Xong về Chờ duyệt.")
 	return nil

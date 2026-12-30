@@ -901,7 +901,7 @@ func (s *server) acceptTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Accept)
 }
 
-// reopenTask đưa task của agent đã xong về lại chờ duyệt. Chỉ có ở giao diện: cổng MCP và bot Telegram không mở lại task.
+// reopenTask đưa task của agent đã xong hoặc đã bỏ về lại chờ duyệt. Chỉ có ở giao diện: cổng MCP và bot Telegram không mở lại task.
 func (s *server) reopenTask(r *http.Request) (any, error) {
 	return s.taskAction(r, s.engine.Reopen)
 }

@@ -414,13 +414,14 @@ func TestCancelRunningAndQueued(t *testing.T) {
 	if err := f.e.Cancel(f.ctx, running.ID); err != nil {
 		t.Fatal(err)
 	}
-	canceled := f.waitFor(running.ID, store.StatusCanceled)
+	// Dừng agent đang chạy: task về chờ duyệt, không mang lỗi; lần chạy ghi là bị dừng.
+	stopped := f.waitFor(running.ID, store.StatusReview)
 	runs, _ := f.st.ListRuns(f.ctx, running.ID)
-	if runs[0].Status != store.RunCanceled || canceled.Error != errUserCancel.Error() {
-		t.Fatalf("sau khi hủy: %+v %+v", canceled, runs)
+	if runs[0].Status != store.RunCanceled || runs[0].Error != errUserCancel.Error() || stopped.Error != "" {
+		t.Fatalf("sau khi dừng: %+v %+v", stopped, runs)
 	}
 	if err := f.e.Cancel(f.ctx, running.ID); err == nil {
-		t.Fatal("hủy task đã hủy phải bị từ chối")
+		t.Fatal("dừng task đã dừng phải bị từ chối")
 	}
 }
 
@@ -438,7 +439,8 @@ func TestRerunRightAfterFinishCanStillBeCanceled(t *testing.T) {
 		if err := f.e.Cancel(f.ctx, task.ID); err != nil {
 			t.Fatalf("vòng %d: Cancel: %v", i, err)
 		}
-		f.waitFor(task.ID, store.StatusCanceled)
+		// Trước khi bấm dừng task đang ở trạng thái đang chạy, nên chờ về chờ duyệt là chờ đúng lần dừng này.
+		f.waitFor(task.ID, store.StatusReview)
 		if n := f.e.activeCount(); n != 0 {
 			t.Fatalf("vòng %d: còn %d lần chạy trong danh sách đang chạy", i, n)
 		}
@@ -648,8 +650,8 @@ func TestReopenedTaskHoldsBackTasksWaitingOnIt(t *testing.T) {
 	f.waitFor(b.ID, store.StatusReview)
 }
 
-// Chỉ task của agent đã xong mới mở lại được: task bạn tự làm thì tự chuyển trạng thái, task đã bỏ thì đóng hẳn.
-func TestReopenRefusesOwnAndDiscardedTasks(t *testing.T) {
+// Chỉ task của agent đã xong hoặc đã bỏ mới mở lại được: task bạn tự làm thì tự chuyển trạng thái.
+func TestReopenRefusesOwnAndOpenTasks(t *testing.T) {
 	f := setup(t)
 	mine := f.own("Gọi cho khách", store.AssigneeMe)
 	if err := f.e.Move(f.ctx, mine.ID, store.StatusDone); err != nil {
@@ -658,16 +660,56 @@ func TestReopenRefusesOwnAndDiscardedTasks(t *testing.T) {
 	refused(t, f.e.Reopen(f.ctx, mine.ID), "chỉ dành cho task giao cho agent")
 
 	fresh := f.task("Chưa chạy")
-	refused(t, f.e.Reopen(f.ctx, fresh.ID), "Chỉ mở lại được task đã xong")
+	refused(t, f.e.Reopen(f.ctx, fresh.ID), "Chỉ mở lại được task đã xong hoặc đã bỏ")
+}
 
-	dropped := f.task("Bỏ đi")
-	if err := f.e.Discard(f.ctx, dropped.ID); err != nil {
+// Task đã bỏ mở lại được: về chờ duyệt, không tự chạy gì, cuộc trao đổi và phiên của agent còn nguyên nên bình luận tiếp
+// là agent làm tiếp. Lần mở lại này không có hoàn tác; đổi ý thì bỏ lần nữa.
+func TestReopenDiscardedTaskBringsItBackToReview(t *testing.T) {
+	f := setup(t)
+	task := f.task("Bỏ nhầm")
+	f.runToReview(task.ID)
+	waiting := f.task("Chờ task kia", task.ID)
+	f.enqueue(waiting.ID)
+	if err := f.e.Discard(f.ctx, task.ID); err != nil {
 		t.Fatal(err)
 	}
-	refused(t, f.e.Reopen(f.ctx, dropped.ID), "Task đã bỏ thì không mở lại được")
-	if f.status(dropped.ID) != store.StatusDiscarded || f.kinds(dropped.ID)["task.reopened"] != 0 {
-		t.Fatalf("task đã bỏ phải giữ nguyên: %s", f.status(dropped.ID))
+
+	if err := f.e.Reopen(f.ctx, task.ID); err != nil {
+		t.Fatalf("Reopen: %v", err)
 	}
+	back := mustTask(f, task.ID)
+	if back.Status != store.StatusReview || back.Reopened || back.Error != "" || f.kinds(task.ID)["task.reopened"] != 1 {
+		t.Fatalf("task đã bỏ sau khi mở lại: %+v", back)
+	}
+	refused(t, f.e.UndoReopen(f.ctx, task.ID), "Chỉ hoàn tác được khi task vừa mở lại")
+	f.e.Tick(f.ctx)
+	if f.fake.count() != 1 || f.status(waiting.ID) != store.StatusQueued {
+		t.Fatalf("mở lại không được tự chạy gì: %d lần gọi agent, task chờ nó %s", f.fake.count(), f.status(waiting.ID))
+	}
+
+	f.say(task.ID, "làm tiếp phần B")
+	f.runToReview(task.ID)
+	if again := f.fake.request(1); again.SessionID != "phiên-1" || again.Prompt != "làm tiếp phần B" {
+		t.Fatalf("lần chạy sau khi mở lại task đã bỏ: %+v", again)
+	}
+	// Đổi ý thì bỏ lần nữa, rồi vẫn mở lại được.
+	if err := f.e.Discard(f.ctx, task.ID); err != nil || f.status(task.ID) != store.StatusDiscarded {
+		t.Fatalf("bỏ lần nữa: %v, %s", err, f.status(task.ID))
+	}
+	if err := f.e.Reopen(f.ctx, task.ID); err != nil || f.status(task.ID) != store.StatusReview {
+		t.Fatalf("mở lại lần nữa: %v, %s", err, f.status(task.ID))
+	}
+
+	// Task chưa chạy lần nào mà bị bỏ cũng về chờ duyệt, và cho chạy được từ đó.
+	never := f.task("Chưa chạy đã bỏ")
+	if err := f.e.Discard(f.ctx, never.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.e.Reopen(f.ctx, never.ID); err != nil || f.status(never.ID) != store.StatusReview {
+		t.Fatalf("mở lại task chưa chạy: %v, %s", err, f.status(never.ID))
+	}
+	f.runToReview(never.ID)
 }
 
 // Agent sửa ngay trong thư mục dự án nên mỗi dự án chỉ chạy một task một lúc; dự án khác vẫn chạy song song.
@@ -705,7 +747,7 @@ func TestOneTaskPerProjectAtATime(t *testing.T) {
 	if err := f.e.Cancel(f.ctx, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	f.waitFor(first.ID, store.StatusCanceled)
+	f.waitFor(first.ID, store.StatusReview)
 	f.e.Tick(f.ctx)
 	f.waitFor(second.ID, store.StatusRunning)
 }

@@ -459,7 +459,7 @@ var mcpTools = []mcpTool{
 	},
 	{
 		name: "stop_task", group: store.MCPGroupTask, title: "Dừng task",
-		desc:     "Dừng agent đang chạy một task, hoặc rút task khỏi hàng chờ. Phần agent đã sửa trong project được giữ nguyên.",
+		desc:     "Dừng agent đang chạy một task, hoặc rút task khỏi hàng chờ. Dừng agent đang chạy thì task về chờ duyệt (review), phiên của agent và phần agent đã sửa trong project được giữ nguyên: bình luận rồi cho chạy tiếp là agent làm tiếp. Rút task chưa chạy khỏi hàng chờ thì task về đã hủy (canceled).",
 		props:    map[string]any{"id": pInt("Số của task.")},
 		required: []string{"id"},
 		verb:     "dừng",

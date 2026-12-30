@@ -184,7 +184,6 @@ export function TaskTools(props: { task: Task; providers: Provider[]; crews: Cre
             <p className="muted small">Tick là lưu ngay. Agent dùng lựa chọn mới từ lần chạy sau.</p>
           </div>
         </details>
-        <span className="muted small">{waiting ? "Chờ agent dừng rồi mới đổi được." : "Dùng từ lần chạy sau."}</span>
       </div>
       {/* Nằm ngoài phần mở ra, để lỗi khi lưu vẫn thấy được lúc phần đó đang đóng. */}
       <ErrorText>{action.error}</ErrorText>

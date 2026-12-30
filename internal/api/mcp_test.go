@@ -430,7 +430,8 @@ func TestMCPStopsRunningTask(t *testing.T) {
 	if text, failed := c.tool("stop_task", map[string]any{"id": made.Task.ID}, nil); failed {
 		t.Fatalf("stop_task: %s", text)
 	}
-	e.waitStatus(made.Task.ID, store.StatusCanceled)
+	// Dừng agent đưa task về chờ duyệt, không phải đã hủy.
+	e.waitStatus(made.Task.ID, store.StatusReview)
 }
 
 // Cầu nối stdio chuyển từng dòng JSON-RPC tới MCP server và giữ id phiên giữa các lần gọi.

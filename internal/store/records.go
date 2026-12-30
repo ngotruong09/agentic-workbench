@@ -19,6 +19,10 @@ const (
 	AuthorAgent = "agent"
 	// AuthorSystem: lời do workbench ghi vào cuộc trao đổi, ví dụ bản tóm tắt gửi cho agent khi phiên cũ không còn.
 	AuthorSystem = "system"
+
+	// StopNote là lời workbench ghi vào cuộc trao đổi ở chỗ bạn dừng agent giữa chừng. Giao diện nhận ra lời này để
+	// hiện thành một dòng đánh dấu (web/src/pages/TaskDetail.tsx, STOP_NOTE): đổi câu ở đây thì đổi cả ở đó.
+	StopNote = "Bạn đã dừng agent ở đây."
 )
 
 type Comment struct {
