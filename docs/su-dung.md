@@ -352,6 +352,25 @@ Trần tính trên **token mới**: token vào không lấy từ cache cộng to
 
 Trong lúc Claude Code đang chạy, số token ra của tin nhắn đang sinh được ước lượng từ độ dài nội dung; con số chính xác được ghi lại khi lần chạy kết thúc bình thường.
 
+### So với hỏi đáp bằng Claude trong VS Code
+
+Cùng một thư mục dự án, cùng một câu hỏi thì mỗi lượt trong VS Code tốn nhiều token hơn một lượt của task trong workbench. Việc lớn giao cho task thì tổng token thường cao hơn, vì agent tự chạy nhiều lượt.
+
+| | VS Code + Claude | Task trong workbench |
+|---|---|---|
+| Phần nạp sẵn mỗi lượt, trước khi hỏi gì | khoảng 47.000–60.000 token | khoảng 32.000–45.000 token |
+| Cùng model Haiku, cùng thư mục | khoảng 51.600 | khoảng 37.500 |
+| Vì sao chênh | nạp thêm công cụ của VS Code, file đang mở, đoạn đang chọn | chỉ nạp phần gốc của Claude Code và lời giao việc |
+| Khi phiên dài ra | một phiên hỏi mãi, lượt sau mang theo cả lịch sử | mỗi task một phiên mới, bắt đầu lại từ phần nạp sẵn |
+| Số lượt cho một việc | ít: hỏi câu nào tính câu đó | nhiều: agent tự đọc file, sửa, chạy thử |
+
+- **Hỏi đáp ngắn:** task trong workbench nhẹ hơn mỗi lượt; VS Code nặng hơn khoảng 40%.
+- **Việc lớn:** task thường tốn hơn về tổng, do số lượt agent tự chạy chứ không do mỗi lượt nặng hơn.
+- **Hỏi lâu trong một phiên VS Code** là kiểu tốn nhất. Đổi chủ đề thì mở phiên mới.
+- Từ lượt thứ hai, phần lớn token là đọc lại từ cache, rẻ hơn nhiều so với lượt đầu và không tính vào trần của workbench.
+
+Các con số trên là ước lượng, đo từ nhật ký phiên của Claude Code trên một máy với một dự án (8 phiên VS Code, 12 phiên chạy theo cách của workbench). Máy của bạn sẽ khác tùy số plugin, skill, MCP server và độ dài file `CLAUDE.md` đang dùng.
+
 ## Báo cáo
 
 Trang **Báo cáo** tổng hợp kết quả của một kỳ để bạn xem lại hoặc mang đi báo cáo. Chọn **Tuần**, **Tháng** hoặc **Năm**, bấm mũi tên để lùi về kỳ trước hay tới kỳ sau, và lọc theo project nếu cần. Tuần tính từ thứ hai tới chủ nhật, theo giờ của máy.
