@@ -87,7 +87,7 @@ Nhận kết quả rồi mới thấy còn chỗ chưa ổn thì không cần t�
   - File phải là `.xlsx` không mã hóa. Nếu Excel của bạn tự mã hóa file khi lưu (đặt mật khẩu, hoặc nhãn bảo mật của công ty), workbench báo lỗi và không đọc được file đó.
 - Bộ lọc được giữ khi bạn mở một task rồi quay lại, cho tới khi đóng tab.
 
-Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Sơ đồ, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
+Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết, và nút **Quay về** nằm cuối hàng nút của task, đưa về đúng trang đó (Bảng task, Danh sách, Gantt, Sơ đồ, Mức dùng hay Nhật ký), và địa chỉ cũng theo trang đó, ví dụ `#/list/12`.
 
 **Sửa và xóa.**
 

@@ -223,6 +223,18 @@ export default function TaskDetailPage({ id, from, fromTitle }: { id: number; fr
         {runs.length === 0 && !busyWithAgent && (
           <ConfirmButton className="ghost" label="Xóa" confirmLabel="Xóa hẳn task này" disabled={action.busy} onConfirm={() => void remove()} />
         )}
+        {/* Cùng việc với liên kết quay về ở đầu trang, đặt cạnh các nút để xong việc là quay về ngay. */}
+        <button
+          type="button"
+          className="ghost"
+          title={`Quay về trang ${fromTitle}`}
+          onClick={() => {
+            window.location.hash = `#${from}`;
+          }}
+        >
+          <Icon name="back" size={15} />
+          Quay về
+        </button>
       </div>
       {task.status === "review" && (
         <p className="muted small">Muốn agent sửa thêm thì viết bình luận rồi bấm “Gửi và chạy tiếp”.</p>
