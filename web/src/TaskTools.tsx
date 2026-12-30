@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Crew, type McpServer, type Provider, type Skill, type Task, type TaskDetail } from "./api";
 import { ToolChooser, setPick } from "./McpTools";
 import { ErrorText, toggle, useAction } from "./ui";
@@ -6,9 +6,11 @@ import { ErrorText, toggle, useAction } from "./ui";
 type Patch = Parameters<typeof api.updateTask>[1];
 
 /**
- * Model, mức effort, MCP server và skill của một task giao cho agent, đổi ngay trên trang task mà không phải mở hộp thoại
- * Sửa. Chọn là lưu luôn; agent dùng lựa chọn mới từ lần chạy sau. Agent đang chạy hoặc task đang trong hàng chờ thì khóa
- * lại. Model và effort chỉ có với task giao cho một agent: cụm agent giữ model trong định nghĩa của cụm.
+ * Model, mức effort, MCP server và skill của một task giao cho agent, đổi ngay trên thanh thao tác của trang task mà không
+ * phải mở hộp thoại Sửa. Chọn là lưu luôn; agent dùng lựa chọn mới từ lần chạy sau. Agent đang chạy hoặc task đang trong
+ * hàng chờ thì khóa lại. Model và effort chỉ có với task giao cho một agent: cụm agent giữ model trong định nghĩa của cụm.
+ *
+ * Danh sách MCP server và skill xổ xuống đè lên trang, không đẩy nội dung bên dưới; bấm ra ngoài hoặc nhấn Esc thì đóng.
  */
 export function TaskTools(props: { task: Task; providers: Provider[]; crews: Crew[]; onDone: (d: TaskDetail) => void }) {
   const { task } = props;
@@ -19,6 +21,20 @@ export function TaskTools(props: { task: Task; providers: Provider[]; crews: Cre
     // Không tải được thì chỉ thiếu danh sách để tick; phần còn lại của trang vẫn dùng được.
     api.mcpServers().then(setServers, () => setServers([]));
     api.skills().then(setLibrary, () => setLibrary([]));
+  }, []);
+  const picker = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const shut = (e: Event) => {
+      const el = picker.current;
+      if (!el?.open) return;
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !el.contains(e.target as Node)) el.open = false;
+    };
+    document.addEventListener("mousedown", shut);
+    document.addEventListener("keydown", shut);
+    return () => {
+      document.removeEventListener("mousedown", shut);
+      document.removeEventListener("keydown", shut);
+    };
   }, []);
 
   /** MCP server là tính năng của Claude Code: agent đơn chạy bằng Claude Code, hoặc cụm có agent chạy bằng Claude Code. */
@@ -41,11 +57,12 @@ export function TaskTools(props: { task: Task; providers: Provider[]; crews: Cre
     ...task.skills.map((s) => `skill ${s}`),
   ];
   const what = byClaude ? "MCP server và skill" : "Skill";
+  const picked = names.length === 0 ? "chưa chọn" : names.join(", ");
 
   return (
     <>
-      {models.length > 0 && (
-        <div className="task-run-with">
+      <div className="task-run-with">
+        {models.length > 0 && (
           <label className="inline">
             Model
             <select
@@ -61,114 +78,114 @@ export function TaskTools(props: { task: Task; providers: Provider[]; crews: Cre
               ))}
             </select>
           </label>
-          {efforts.length > 0 && (
-            <label className="inline">
-              Effort
-              <select
-                value={task.effort}
-                disabled={locked}
-                title="Mức suy nghĩ của agent cho lần chạy sau: mức cao làm kỹ hơn nhưng chậm và tốn token hơn."
-                onChange={(e) => void save({ effort: e.target.value })}
-              >
-                {efforts.map((m) => (
-                  <option key={m} value={m}>
-                    {m}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <span className="muted small">{waiting ? "Chờ agent dừng rồi mới đổi được." : "Dùng từ lần chạy sau."}</span>
-        </div>
-      )}
-      <details className="task-tools">
-        <summary title={`${what} mà agent được dùng ở lần chạy sau. Bấm để chọn.`}>
-          {what}: {names.length === 0 ? "chưa chọn" : names.join(", ")}
-        </summary>
-        <div className="task-tools-body">
-          {waiting && <p className="muted small">Agent đang chạy hoặc task đang trong hàng chờ nên chưa đổi được. Chờ agent dừng rồi chọn lại.</p>}
-          {byClaude && (
+        )}
+        {efforts.length > 0 && (
+          <label className="inline">
+            Effort
+            <select
+              value={task.effort}
+              disabled={locked}
+              title="Mức suy nghĩ của agent cho lần chạy sau: mức cao làm kỹ hơn nhưng chậm và tốn token hơn."
+              onChange={(e) => void save({ effort: e.target.value })}
+            >
+              {efforts.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <details className="task-tools" ref={picker}>
+          <summary title={`${what} mà agent được dùng ở lần chạy sau: ${picked}. Bấm để chọn.`}>
+            {what}: {picked}
+          </summary>
+          <div className="task-tools-body">
+            {waiting && <p className="muted small">Agent đang chạy hoặc task đang trong hàng chờ nên chưa đổi được. Chờ agent dừng rồi chọn lại.</p>}
+            {byClaude && (
+              <fieldset className="pick">
+                <legend>MCP server được dùng</legend>
+                {servers === null ? (
+                  <p className="muted small">Đang tải…</p>
+                ) : servers.length === 0 ? (
+                  <p className="muted small">
+                    Chưa khai báo MCP server nào. Thêm ở <a href="#/settings">Cài đặt</a>.
+                  </p>
+                ) : (
+                  <div className="checks">
+                    {servers.map((m) => (
+                      <div key={m.id} className="mcp-row">
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            checked={task.mcpIds.includes(m.id)}
+                            disabled={locked}
+                            onChange={(e) => void save({ mcpIds: toggle(task.mcpIds, m.id, e.target.checked) })}
+                          />
+                          <span>
+                            {m.name}
+                            <span className="small path">{m.kind === "stdio" ? [m.command, ...m.args].join(" ") : m.url}</span>
+                          </span>
+                        </label>
+                        {task.mcpIds.includes(m.id) && (
+                          <ToolChooser
+                            server={m}
+                            chosen={task.mcpTools[m.id]}
+                            disabled={locked}
+                            apply
+                            onChange={(picked) => void save({ mcpTools: setPick(task.mcpTools, m.id, picked) })}
+                            onLoaded={(fresh) => setServers((prev) => (prev ?? []).map((x) => (x.id === fresh.id ? fresh : x)))}
+                          />
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </fieldset>
+            )}
             <fieldset className="pick">
-              <legend>MCP server được dùng</legend>
-              {servers === null ? (
+              <legend>Skill được dùng</legend>
+              {library === null ? (
                 <p className="muted small">Đang tải…</p>
-              ) : servers.length === 0 ? (
+              ) : library.length === 0 ? (
                 <p className="muted small">
-                  Chưa khai báo MCP server nào. Thêm ở <a href="#/settings">Cài đặt</a>.
+                  Thư viện skill đang trống. Thêm hoặc nhập skill ở trang <a href="#/skills">Skill</a>.
                 </p>
               ) : (
-                <div className="checks">
-                  {servers.map((m) => (
-                    <div key={m.id} className="mcp-row">
-                      <label className="check">
+                <>
+                  <div className="checks">
+                    {library.map((s) => (
+                      <label key={s.name} className="check">
                         <input
                           type="checkbox"
-                          checked={task.mcpIds.includes(m.id)}
+                          checked={task.skills.includes(s.name)}
                           disabled={locked}
-                          onChange={(e) => void save({ mcpIds: toggle(task.mcpIds, m.id, e.target.checked) })}
+                          onChange={(e) => void save({ skills: toggle(task.skills, s.name, e.target.checked) })}
                         />
                         <span>
-                          {m.name}
-                          <span className="small path">{m.kind === "stdio" ? [m.command, ...m.args].join(" ") : m.url}</span>
+                          {s.name}
+                          <span className="small">{s.description}</span>
                         </span>
                       </label>
-                      {task.mcpIds.includes(m.id) && (
-                        <ToolChooser
-                          server={m}
-                          chosen={task.mcpTools[m.id]}
-                          disabled={locked}
-                          apply
-                          onChange={(picked) => void save({ mcpTools: setPick(task.mcpTools, m.id, picked) })}
-                          onLoaded={(fresh) => setServers((prev) => (prev ?? []).map((x) => (x.id === fresh.id ? fresh : x)))}
-                        />
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </fieldset>
-          )}
-          <fieldset className="pick">
-            <legend>Skill được dùng</legend>
-            {library === null ? (
-              <p className="muted small">Đang tải…</p>
-            ) : library.length === 0 ? (
-              <p className="muted small">
-                Thư viện skill đang trống. Thêm hoặc nhập skill ở trang <a href="#/skills">Skill</a>.
-              </p>
-            ) : (
-              <>
-                <div className="checks">
-                  {library.map((s) => (
-                    <label key={s.name} className="check">
-                      <input
-                        type="checkbox"
-                        checked={task.skills.includes(s.name)}
-                        disabled={locked}
-                        onChange={(e) => void save({ skills: toggle(task.skills, s.name, e.target.checked) })}
-                      />
+                    ))}
+                  </div>
+                  {task.skills.length > 0 && (
+                    <label className="check">
+                      <input type="checkbox" checked={task.skillsRequired} disabled={locked} onChange={(e) => void save({ skillsRequired: e.target.checked })} />
                       <span>
-                        {s.name}
-                        <span className="small">{s.description}</span>
+                        Bắt buộc dùng {task.skills.length > 1 ? "các skill đã chọn" : "skill đã chọn"}
+                        <span className="small">Không tick thì agent tự chọn skill phù hợp trong các skill trên.</span>
                       </span>
                     </label>
-                  ))}
-                </div>
-                {task.skills.length > 0 && (
-                  <label className="check">
-                    <input type="checkbox" checked={task.skillsRequired} disabled={locked} onChange={(e) => void save({ skillsRequired: e.target.checked })} />
-                    <span>
-                      Bắt buộc dùng {task.skills.length > 1 ? "các skill đã chọn" : "skill đã chọn"}
-                      <span className="small">Không tick thì agent tự chọn skill phù hợp trong các skill trên.</span>
-                    </span>
-                  </label>
-                )}
-              </>
-            )}
-          </fieldset>
-          <p className="muted small">Tick là lưu ngay. Agent dùng lựa chọn mới từ lần chạy sau.</p>
-        </div>
-      </details>
+                  )}
+                </>
+              )}
+            </fieldset>
+            <p className="muted small">Tick là lưu ngay. Agent dùng lựa chọn mới từ lần chạy sau.</p>
+          </div>
+        </details>
+        <span className="muted small">{waiting ? "Chờ agent dừng rồi mới đổi được." : "Dùng từ lần chạy sau."}</span>
+      </div>
       {/* Nằm ngoài phần mở ra, để lỗi khi lưu vẫn thấy được lúc phần đó đang đóng. */}
       <ErrorText>{action.error}</ErrorText>
     </>

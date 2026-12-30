@@ -1830,21 +1830,268 @@ button.open-session-small {
   font-size: 0.88rem;
 }
 
-/* Model và effort cho lần chạy sau, nằm ngay trên ô bình luận. */
-.task-run-with {
+/* Lần chạy đang diễn ra, nằm cuối phần Trao đổi: một dòng gọn tự cập nhật, bấm vào mới bung ra các bước agent đã làm.
+   Bề ngang cố định để khung không giật khi dòng "Đang: …" đổi độ dài. */
+.thread-chat .msg-live {
+  width: min(100%, 860px);
+  padding: 8px 14px;
+  border-style: dashed;
+}
+
+.live-line,
+.msg-live summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  color: var(--text);
+  font-size: 0.9rem;
+}
+
+.msg-live summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.msg-live summary::-webkit-details-marker {
+  display: none;
+}
+
+.live-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--info);
+  animation: pulse 1.8s ease-in-out infinite;
+}
+
+.live-dot-wait {
+  background: var(--border-strong);
+  animation: none;
+}
+
+.live-what {
+  flex: 0 0 auto;
+  max-width: 70%;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-doing {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-warn {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+/* Mũi tên chỉ sang phải khi thu gọn và chỉ xuống khi mở. */
+.msg-live summary .icon {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  rotate: 180deg;
+  transition: rotate 0.15s;
+}
+
+.msg-live details[open] summary .icon {
+  rotate: -90deg;
+}
+
+.live-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.live-body > p {
+  margin: 0;
+}
+
+/* Danh sách bước cao có hạn và tự cuộn bên trong, để ô bình luận không bị đẩy đi xa. */
+.live-steps {
+  max-height: 260px;
+  margin: 0;
+  padding: 6px 0;
+  overflow: auto;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.live-step {
+  display: grid;
+  grid-template-columns: 4.4rem 4.2rem minmax(0, 1fr);
+  gap: 0 10px;
+  align-items: baseline;
+  padding: 3px 12px;
+  font-size: 0.86rem;
+}
+
+.live-step-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-step-tool .live-step-text {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+}
+
+.live-step-error .live-step-text {
+  color: var(--error);
+}
+
+.live-step-step {
+  background: var(--info-soft);
+}
+
+.live-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: 4px 12px;
 }
 
-/* MCP server và skill của task, đổi ngay trên ô bình luận: một dòng gọn, bấm thì mở danh sách để tick. */
+/* Hàng tiêu đề của ô bình luận: tên ô, bên cạnh là các câu nhắc nhanh dạng nhãn nhỏ. */
+.comment-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+/* Tiêu đề của một phần thu gọn được (phần Thay đổi của trang task): bấm tiêu đề để thu gọn hoặc mở lại. Mũi tên chỉ
+   xuống khi mở và chỉ sang phải khi thu gọn, như thẻ ở trang Cài đặt. */
+button.fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: none;
+  box-shadow: none;
+  font: inherit;
+}
+
+button.fold:hover:not(:disabled) {
+  color: inherit;
+  background: none;
+}
+
+button.fold .icon {
+  flex: none;
+  color: var(--muted);
+  rotate: -90deg;
+  transition: rotate 0.15s;
+}
+
+button.fold[aria-expanded="false"] .icon {
+  rotate: 180deg;
+}
+
+/* Phần thân giữ cách xếp của một mục trên trang task. */
+.fold-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.fold-body[hidden] {
+  display: none;
+}
+
+/* Thanh thao tác của trang task: các nút và phần chọn model, effort, MCP server, skill. Dính ngay dưới dải tab khi cuộn,
+   để đang đọc cuối một cuộc trao đổi dài vẫn bấm được. Nền đặc và rộng hơn nội dung một chút để chữ cuộn qua không lộ ra. */
+.task-bar {
+  position: sticky;
+  top: var(--task-tabs-h, 0px);
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: -6px -10px;
+  padding: 8px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.task-bar > p {
+  margin: 0;
+}
+
+/* Model, effort và dòng MCP server, skill cho lần chạy sau: một hàng ngay dưới các nút. */
+.task-run-with {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.task-run-with select {
+  width: auto;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* MCP server và skill của task: một dòng gọn (tên dài thì cắt bớt), bấm thì danh sách để tick xổ xuống. */
+.task-tools {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+}
+
 .task-tools > summary {
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Danh sách xổ xuống đè lên trang, bám mép trái của hàng để không tràn ra ngoài màn hình; dài quá thì tự cuộn. */
+.task-tools-body {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 1;
+  width: min(600px, 100%);
+  max-height: min(70vh, 620px);
+  overflow-y: auto;
+  padding: 4px 14px 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
 }
 
 .task-tools-body > p {
   margin: 8px 0 0;
+}
+
+/* Màn hình hẹp: thanh xuống nhiều dòng, dính lại sẽ che gần hết trang nên để nó trôi như cũ. */
+@media (max-width: 640px) {
+  .task-bar {
+    position: static;
+  }
 }
 
 .task-tools-body .checks {
@@ -2087,6 +2334,8 @@ pre {
 
 /* Khung log chỉ hiện khi bấm "Xem log" ở một lần chạy. */
 .log-panel {
+  /* Cuộn tới log thì chừa chỗ cho dải tab và thanh thao tác đang dính ở đầu trang. */
+  scroll-margin-top: 170px;
   margin-top: 12px;
   overflow: hidden;
   background: var(--surface);

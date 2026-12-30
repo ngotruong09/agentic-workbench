@@ -20,13 +20,19 @@
 
    Phần **Trao đổi** của task nằm trong một khung và xếp như một cuộc trò chuyện, ô viết bình luận ở đáy khung: lời của bạn (lời giao việc, bình luận) nằm bên phải, lời của agent nằm bên trái. Lời của agent thường viết bằng Markdown nên được hiện dạng đã dựng: tiêu đề, danh sách, bảng, khối mã, chữ đậm, liên kết. Lời của bạn hiện đúng như đã gõ. Task bạn tự làm thì phần này vẫn là danh sách ghi chú.
 
-   **Đổi model, effort, MCP server và skill khi đang trao đổi.** Ngay trên ô bình luận có hai ô chọn **Model** và **Effort**, và dòng **MCP server và skill: …**. Bấm vào dòng đó để tick thêm hoặc bỏ MCP server (kèm **Chọn tool** cho từng server) và skill. Không phải mở hộp thoại **Sửa**: chọn là lưu ngay, agent dùng lựa chọn mới từ lần chạy sau, ví dụ khi bạn bấm **Gửi và chạy tiếp**.
+   **Thanh thao tác luôn ở đầu trang.** Hàng nút của task (**Chạy**, **Dừng**, **Nhận kết quả**, **Sửa**, **Quay về**…) và phần chọn model, effort, MCP server, skill nằm chung một thanh. Khi bạn kéo xuống đọc một cuộc trao đổi dài, thanh này dính lại ngay dưới dải tab, nên lúc nào cũng bấm được mà không phải kéo ngược lên. Trên màn hình hẹp (điện thoại) thanh trôi theo trang như bình thường.
+
+   **Đổi model, effort, MCP server và skill khi đang trao đổi.** Trên thanh thao tác, ngay dưới hàng nút, có hai ô chọn **Model** và **Effort**, và dòng **MCP server và skill: …**. Bấm vào dòng đó thì danh sách xổ xuống để tick thêm hoặc bỏ MCP server (kèm **Chọn tool** cho từng server) và skill; bấm ra ngoài hoặc nhấn Esc để đóng. Không phải mở hộp thoại **Sửa**: chọn là lưu ngay, agent dùng lựa chọn mới từ lần chạy sau, ví dụ khi bạn bấm **Gửi và chạy tiếp**.
 
    - Đổi model thì agent vẫn nối tiếp phiên làm việc cũ, chỉ chạy bằng model mới; ví dụ việc khó thì đổi `sonnet` sang `opus`, xong lại đổi về. Chỉ chọn được trong các model của cùng agent. Ô **Effort** chỉ có với Claude Code. Task giao cho cụm agent không có hai ô này vì model nằm trong định nghĩa của cụm.
 
    - Skill vừa thêm, vừa bỏ hoặc vừa đổi sang bắt buộc được báo cho agent một lần ở lần chạy sau, vì lần đó agent không đọc lại đề bài.
-   - Agent đang chạy hoặc task đang trong hàng chờ thì chưa đổi được. Task đã xong hoặc đã bỏ không có ô bình luận nên không có dòng này.
+   - Agent đang chạy hoặc task đang trong hàng chờ thì chưa đổi được. Task đã xong hoặc đã bỏ thì không có phần chọn này.
    - Phần MCP server chỉ hiện khi task chạy bằng Claude Code.
+
+   **Câu nhắc nhanh.** Cạnh chữ **Bình luận cho agent** có ba nhãn nhỏ: **Trả lời ngắn nhất có thể**, **Tóm tắt nội dung**, **Giải thích chi tiết**. Bấm một nhãn để thêm câu đó thành một dòng trong ô bình luận, bấm lần nữa để bỏ. Câu chỉ được gửi khi bạn bấm **Gửi và chạy tiếp** hoặc **Chỉ gửi**.
+
+   **Thu gọn phần Thay đổi và phần Lần chạy.** Hai phần này có thể rất dài: bấm vào tiêu đề của từng phần để thu gọn hoặc mở lại. Lựa chọn được nhớ trên trình duyệt này và áp dụng cho mọi task. Phần **Lần chạy** đang thu gọn mà bạn bấm **Xem log đầy đủ** hoặc **log lần chạy #…** ở phần Trao đổi thì nó tự mở ra.
 
    **Đính kèm hình khi trao đổi.** Bấm **Đính kèm hình**, kéo thả hình vào ô bình luận, hoặc dán hình vừa chụp màn hình. Hình hiện ngay dưới lời của bạn, bấm vào để xem lớn. Gửi hình không kèm chữ cũng được.
 
@@ -356,7 +362,17 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 ## Theo dõi agent đang chạy
 
-Một lần chạy lâu có thể là agent đang làm thật, cũng có thể là đang kẹt. Trong lúc task chạy, thẻ của task trên bảng và trang của task hiện một dòng tình trạng, tự cập nhật:
+Một lần chạy lâu có thể là agent đang làm thật, cũng có thể là đang kẹt.
+
+**Ngay trong phần Trao đổi.** Trong lúc task chạy, cuối phần **Trao đổi** của trang task (ngay trên ô bình luận) có một dòng viền đứt, tự cập nhật:
+
+> ● Agent đang chạy · 4 phút · 12 lượt · Đang: gọi Bash {"command":"go test ./..."}
+
+- Bấm vào dòng đó để bung ra **các bước agent đã làm trong lần chạy này** (lời agent nói giữa chừng, tool nó gọi, bước của cụm, lỗi), mỗi bước một dòng; bấm lần nữa để thu lại. Danh sách tự cuộn bên trong nên không đẩy ô bình luận đi xa.
+- **Xem log đầy đủ** trong khung đó mở log của lần chạy ở phần **Lần chạy**, có cả kết quả của từng tool.
+- Task còn trong hàng chờ thì dòng ghi “Đang trong hàng chờ…”, hoặc đang chờ task nào xong. Agent chạy xong thì dòng biến mất và câu trả lời của agent hiện vào chỗ đó.
+
+**Dòng tình trạng.** Thẻ của task trên bảng hiện một dòng tình trạng, tự cập nhật; trang của task hiện dòng này ở đầu trang **khi có cảnh báo**:
 
 > Bước 2/3 · Người review · Chạy 4 phút · động tĩnh cuối 20 giây trước · 12 lượt · 35.000 token · Đang: gọi Bash {"command":"go test ./..."}
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Task, TaskStatus } from "./api";
 import { Icon, statusLabel } from "./ui";
 
@@ -74,9 +74,25 @@ export function TaskTabs(props: { tabs: TaskTab[]; active: number | null; onClos
   useEffect(() => {
     current.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }, [props.active]);
-  if (props.tabs.length === 0) return null;
+  // Thanh nút của trang task dính ngay dưới dải tab, nên cần biết dải cao bao nhiêu (dải cao thêm khi có thanh cuộn ngang).
+  const strip = useRef<HTMLElement>(null);
+  const some = props.tabs.length > 0;
+  useLayoutEffect(() => {
+    const el = strip.current;
+    const root = document.documentElement;
+    if (!el) return;
+    const set = () => root.style.setProperty("--task-tabs-h", `${el.offsetHeight}px`);
+    set();
+    const watch = new ResizeObserver(set);
+    watch.observe(el);
+    return () => {
+      watch.disconnect();
+      root.style.removeProperty("--task-tabs-h");
+    };
+  }, [some]);
+  if (!some) return null;
   return (
-    <nav className="task-tabs" aria-label="Task đang mở">
+    <nav className="task-tabs" aria-label="Task đang mở" ref={strip}>
       <ul>
         {props.tabs.map((t) => {
           const on = t.id === props.active;

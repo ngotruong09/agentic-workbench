@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, type TaskDetail } from "../api";
 import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { Markdown } from "../Markdown";
@@ -19,8 +19,11 @@ import {
   money,
   num,
   RunProgress,
+  span,
   useAction,
+  useNow,
   usePoll,
+  useSavedFlag,
   when,
 } from "../ui";
 
@@ -40,6 +43,9 @@ const CAUSE: Record<string, string> = {
 };
 
 const OPEN_STATUSES = ["todo", "doing", "queued", "running", "review", "waiting"];
+
+/** Câu nhắc hay dùng khi bình luận cho agent: bấm nhãn để thêm vào ô bình luận, bấm lần nữa để bỏ. */
+const QUICK_PROMPTS = ["Trả lời ngắn nhất có thể", "Tóm tắt nội dung", "Giải thích chi tiết"];
 
 /** Điều dải tab cần biết về task của một tab; status rỗng khi task không mở được. */
 export type TaskInfo = { title: string; status: Task["status"] | ""; waitingFor: Task["waitingFor"] };
@@ -89,6 +95,13 @@ export default function TaskDetailPage(props: {
   const action = useAction();
   // Log chỉ mở khi bạn bấm vào một lần chạy; mặc định không lần nào mở.
   const [openRun, setOpenRun] = useState<number | null>(null);
+  // Phần Lần chạy thu gọn được như phần Thay đổi; lựa chọn được nhớ cho mọi task.
+  const [runsShut, flipRuns] = useSavedFlag("workbench.runsClosed");
+  /** Mở log của một lần chạy từ chỗ khác trên trang (một tin nhắn, khung đang chạy): phần Lần chạy đang thu gọn thì mở ra. */
+  const showLog = (runId: number | null) => {
+    if (runId !== null && runsShut) flipRuns();
+    setOpenRun(runId);
+  };
   const [editing, setEditing] = useState(false);
   /** Hộp thoại lưu task này thành mẫu: đang mở, hoặc vừa lưu xong. */
   const [templating, setTemplating] = useState<"open" | "saved" | null>(null);
@@ -124,6 +137,7 @@ export default function TaskDetailPage(props: {
   const talk = byAgent || comments.some((c) => c.author === "agent");
   const agentName = task.assignee === "crew" ? "Cụm agent" : "Agent";
   const busyWithAgent = task.status === "queued" || task.status === "running";
+  const closed = task.status === "done" || task.status === "discarded";
   const due = dueInfo(task);
   const extras = [
     task.planFirst && (task.planApproved ? "plan đã duyệt" : "duyệt plan trước khi làm"),
@@ -227,16 +241,15 @@ export default function TaskDetailPage(props: {
         </p>
       )}
       {task.error && <p className="banner banner-error">{task.error}</p>}
-      {task.progress && (
-        <p className={`banner ${task.progress.stalled || task.progress.looping ? "banner-warn" : "banner-info"}`}>
+      {/* Tiến độ thường của lần chạy nằm ở cuối phần Trao đổi (LiveRun); ở đây chỉ còn cảnh báo, vì cần thấy ngay. */}
+      {task.progress && (task.progress.stalled || task.progress.looping) && (
+        <p className="banner banner-warn">
           <RunProgress progress={task.progress} />
-          {(task.progress.stalled || task.progress.looping) && (
-            <span className="small run-progress-hint">
-              {task.progress.stalled
-                ? "Workbench không tự dừng agent: một lệnh dài như build hay test cũng im lặng như vậy. Xem log bên dưới rồi bấm Dừng nếu cần."
-                : "Workbench không tự dừng agent. Xem log bên dưới rồi bấm Dừng nếu cần."}
-            </span>
-          )}
+          <span className="small run-progress-hint">
+            {task.progress.stalled
+              ? "Workbench không tự dừng agent: một lệnh dài như build hay test cũng im lặng như vậy. Xem log bên dưới rồi bấm Dừng nếu cần."
+              : "Workbench không tự dừng agent. Xem log bên dưới rồi bấm Dừng nếu cần."}
+          </span>
         </p>
       )}
       {task.status === "waiting" && task.waitingFor === "plan" && (
@@ -251,40 +264,47 @@ export default function TaskDetailPage(props: {
         </p>
       )}
 
-      <div className="actions">
-        {byAgent ? <AgentActions task={task} busy={action.busy} act={act} /> : <OwnActions task={task} busy={action.busy} act={act} />}
-        <button type="button" className="ghost" disabled={action.busy || busyWithAgent} onClick={() => setEditing(true)}>
-          Sửa
-        </button>
-        <button
-          type="button"
-          className="ghost"
-          disabled={action.busy}
-          onClick={() => setTemplating("open")}
-          title="Lưu đề bài và cách giao việc của task này thành một mẫu, để lần sau tạo task giống vậy bằng một lần bấm."
-        >
-          Lưu thành mẫu
-        </button>
-        {runs.length === 0 && !busyWithAgent && (
-          <ConfirmButton className="ghost" label="Xóa" confirmLabel="Xóa hẳn task này" disabled={action.busy} onConfirm={() => void remove()} />
+      {/* Thanh thao tác: dính ở đầu trang khi cuộn, để đang đọc cuối một cuộc trao đổi dài vẫn bấm được nút và đổi được
+          model, effort, MCP server, skill mà không phải kéo ngược lên. */}
+      <div className="task-bar">
+        <div className="actions">
+          {byAgent ? <AgentActions task={task} busy={action.busy} act={act} /> : <OwnActions task={task} busy={action.busy} act={act} />}
+          <button type="button" className="ghost" disabled={action.busy || busyWithAgent} onClick={() => setEditing(true)}>
+            Sửa
+          </button>
+          <button
+            type="button"
+            className="ghost"
+            disabled={action.busy}
+            onClick={() => setTemplating("open")}
+            title="Lưu đề bài và cách giao việc của task này thành một mẫu, để lần sau tạo task giống vậy bằng một lần bấm."
+          >
+            Lưu thành mẫu
+          </button>
+          {runs.length === 0 && !busyWithAgent && (
+            <ConfirmButton className="ghost" label="Xóa" confirmLabel="Xóa hẳn task này" disabled={action.busy} onConfirm={() => void remove()} />
+          )}
+          {/* Cùng việc với liên kết quay về ở đầu trang, đặt cạnh các nút để xong việc là quay về ngay. */}
+          <button
+            type="button"
+            className="ghost"
+            title={`Quay về trang ${fromTitle}`}
+            onClick={() => {
+              window.location.hash = `#${from}`;
+            }}
+          >
+            <Icon name="back" size={15} />
+            Quay về
+          </button>
+        </div>
+        {byAgent && !closed && (
+          <TaskTools task={task} providers={providers.data ?? []} crews={crews.data?.crews ?? []} onDone={(d) => detail.setData(d)} />
         )}
-        {/* Cùng việc với liên kết quay về ở đầu trang, đặt cạnh các nút để xong việc là quay về ngay. */}
-        <button
-          type="button"
-          className="ghost"
-          title={`Quay về trang ${fromTitle}`}
-          onClick={() => {
-            window.location.hash = `#${from}`;
-          }}
-        >
-          <Icon name="back" size={15} />
-          Quay về
-        </button>
+        <ErrorText>{action.error}</ErrorText>
       </div>
       {task.status === "review" && (
         <p className="muted small">Muốn agent sửa thêm thì viết bình luận rồi bấm “Gửi và chạy tiếp”.</p>
       )}
-      <ErrorText>{action.error}</ErrorText>
       {templating === "saved" && (
         <p className="banner banner-info" role="status">
           Đã lưu thành mẫu. Xem và dùng ở trang <a href="#/templates">Mẫu task</a>.
@@ -358,7 +378,7 @@ export default function TaskDetailPage(props: {
                   {c.runId != null && runs.some((r) => r.id === c.runId) && (
                     <>
                       {" · "}
-                      <button type="button" className="textlink" onClick={() => setOpenRun(c.runId ?? null)}>
+                      <button type="button" className="textlink" onClick={() => showLog(c.runId ?? null)}>
                         log lần chạy #{c.runId}
                       </button>
                     </>
@@ -379,14 +399,9 @@ export default function TaskDetailPage(props: {
                 )}
               </li>
             ))}
+            {busyWithAgent && <LiveRun key={`live-${task.progress?.runId ?? 0}`} task={task} name={agentName} active={active} onLog={showLog} />}
           </ol>
-          <CommentBox
-            task={task}
-            noImages={detail.data.noImages}
-            onDone={(d) => detail.setData(d)}
-            // Đang trao đổi mà cần thêm MCP server hay skill cho agent thì chọn ngay đây, không phải mở hộp thoại Sửa.
-            tools={byAgent && <TaskTools task={task} providers={providers.data ?? []} crews={crews.data?.crews ?? []} onDone={(d) => detail.setData(d)} />}
-          />
+          <CommentBox task={task} noImages={detail.data.noImages} onDone={(d) => detail.setData(d)} />
         </div>
       </section>
 
@@ -394,57 +409,72 @@ export default function TaskDetailPage(props: {
 
       {(byAgent || runs.length > 0) && (
         <section aria-labelledby={`runs-heading-${task.id}`}>
-          <h3 id={`runs-heading-${task.id}`}>Lần chạy ({runs.length})</h3>
-          {runs.length === 0 && <p className="muted">Agent chưa chạy task này lần nào.</p>}
-          {runs.length > 0 && (
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Lần</th>
-                    <th>Bắt đầu</th>
-                    <th>Kết quả</th>
-                    <th>Model</th>
-                    <th className="n">Lượt</th>
-                    <th className="n">Token vào</th>
-                    <th className="n">Từ cache</th>
-                    <th className="n">Token ra</th>
-                    <th className="n">Chi phí</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {runs.map((r) => (
-                    <tr key={r.id} className={shownRun?.id === r.id ? "selected" : undefined}>
-                      <td>#{r.id}</td>
-                      <td>
-                        {when(r.startedAt)} <span className="muted small">({CAUSE[r.cause] ?? r.cause})</span>
-                      </td>
-                      <td>{RUN_STATUS[r.status] ?? r.status}</td>
-                      <td>{r.model}</td>
-                      <td className="n">{r.turns}</td>
-                      <td className="n">{num(r.inputTokens)}</td>
-                      <td className="n">{num(r.cachedTokens)}</td>
-                      <td className="n">{num(r.outputTokens)}</td>
-                      <td className="n">{money(r.cost)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="ghost"
-                          aria-expanded={shownRun?.id === r.id}
-                          aria-controls={`run-log-${task.id}`}
-                          onClick={() => setOpenRun(shownRun?.id === r.id ? null : r.id)}
-                        >
-                          {shownRun?.id === r.id ? "Ẩn log" : "Xem log"}
-                        </button>
-                      </td>
+          <h3 id={`runs-heading-${task.id}`}>
+            <button
+              type="button"
+              className="fold"
+              aria-expanded={!runsShut}
+              aria-controls={`runs-body-${task.id}`}
+              title={runsShut ? "Mở phần Lần chạy" : "Thu gọn phần Lần chạy"}
+              onClick={flipRuns}
+            >
+              <Icon name="back" size={16} />
+              Lần chạy ({runs.length})
+            </button>
+          </h3>
+          <div id={`runs-body-${task.id}`} className="fold-body" hidden={runsShut}>
+            {runs.length === 0 && <p className="muted">Agent chưa chạy task này lần nào.</p>}
+            {runs.length > 0 && (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Lần</th>
+                      <th>Bắt đầu</th>
+                      <th>Kết quả</th>
+                      <th>Model</th>
+                      <th className="n">Lượt</th>
+                      <th className="n">Token vào</th>
+                      <th className="n">Từ cache</th>
+                      <th className="n">Token ra</th>
+                      <th className="n">Chi phí</th>
+                      <th></th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {shownRun && <RunLog key={shownRun.id} run={shownRun} panelId={`run-log-${task.id}`} onClose={() => setOpenRun(null)} />}
+                  </thead>
+                  <tbody>
+                    {runs.map((r) => (
+                      <tr key={r.id} className={shownRun?.id === r.id ? "selected" : undefined}>
+                        <td>#{r.id}</td>
+                        <td>
+                          {when(r.startedAt)} <span className="muted small">({CAUSE[r.cause] ?? r.cause})</span>
+                        </td>
+                        <td>{RUN_STATUS[r.status] ?? r.status}</td>
+                        <td>{r.model}</td>
+                        <td className="n">{r.turns}</td>
+                        <td className="n">{num(r.inputTokens)}</td>
+                        <td className="n">{num(r.cachedTokens)}</td>
+                        <td className="n">{num(r.outputTokens)}</td>
+                        <td className="n">{money(r.cost)}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="ghost"
+                            aria-expanded={shownRun?.id === r.id}
+                            aria-controls={`run-log-${task.id}`}
+                            onClick={() => setOpenRun(shownRun?.id === r.id ? null : r.id)}
+                          >
+                            {shownRun?.id === r.id ? "Ẩn log" : "Xem log"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {/* Đang thu gọn thì không dựng log, để không giữ kết nối nhận log khi không ai xem. */}
+            {shownRun && !runsShut && <RunLog key={shownRun.id} run={shownRun} panelId={`run-log-${task.id}`} onClose={() => setOpenRun(null)} />}
+          </div>
         </section>
       )}
     </div>
@@ -616,7 +646,7 @@ function OpenFolder({ taskId, worktree, label }: { taskId: number; worktree: boo
   );
 }
 
-function CommentBox({ task, noImages, onDone, tools }: { task: Task; noImages: string; onDone: (d: TaskDetail) => void; tools?: ReactNode }) {
+function CommentBox({ task, noImages, onDone }: { task: Task; noImages: string; onDone: (d: TaskDetail) => void }) {
   const [body, setBody] = useState("");
   const [images, setImageList] = useState<Attachment[]>([]);
   /** Bản mới nhất của danh sách hình, đọc được ngay cả khi màn hình chưa kịp vẽ lại. */
@@ -628,8 +658,18 @@ function CommentBox({ task, noImages, onDone, tools }: { task: Task; noImages: s
   const [problem, setProblem] = useState("");
   const [over, setOver] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const action = useAction();
   const byAgent = automated(task);
+  const hasLine = (text: string, line: string) => text.split("\n").some((l) => l.trim() === line);
+  /** Thêm câu nhắc thành một dòng riêng ở cuối ô bình luận; câu đã có thì bỏ đi. */
+  const quick = (line: string) => {
+    setBody((now) => {
+      if (hasLine(now, line)) return now.split("\n").filter((l) => l.trim() !== line).join("\n");
+      return now.trim() === "" ? line : `${now.trimEnd()}\n${line}`;
+    });
+    input.current?.focus();
+  };
   const canRun = byAgent && ["todo", "review", "waiting", "failed", "canceled"].includes(task.status);
   const closed = task.status === "done" || task.status === "discarded";
   if (closed) return null;
@@ -689,10 +729,29 @@ function CommentBox({ task, noImages, onDone, tools }: { task: Task; noImages: s
         void add([...e.dataTransfer.files]);
       }}
     >
-      {tools}
-      <label>
-        {byAgent ? "Bình luận cho agent" : "Ghi chú"}
+      <div className="field">
+        <div className="comment-head">
+          <label htmlFor={`comment-${task.id}`}>{byAgent ? "Bình luận cho agent" : "Ghi chú"}</label>
+          {byAgent && (
+            <div className="chips" role="group" aria-label="Câu nhắc nhanh">
+              {QUICK_PROMPTS.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className="preset"
+                  aria-pressed={hasLine(body, p)}
+                  title={hasLine(body, p) ? "Bấm để bỏ câu này khỏi bình luận" : "Bấm để thêm câu này vào bình luận"}
+                  onClick={() => quick(p)}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         <textarea
+          id={`comment-${task.id}`}
+          ref={input}
           value={body}
           onChange={(e) => setBody(e.target.value)}
           onPaste={(e) => {
@@ -705,7 +764,7 @@ function CommentBox({ task, noImages, onDone, tools }: { task: Task; noImages: s
           rows={3}
           placeholder={byAgent ? "Yêu cầu sửa thêm, bổ sung thông tin…" : "Ghi lại tiến độ, thông tin cần nhớ…"}
         />
-      </label>
+      </div>
       {images.length > 0 && (
         <ul className="chat-files">
           {images.map((f, i) => (
@@ -769,7 +828,10 @@ function CommentBox({ task, noImages, onDone, tools }: { task: Task; noImages: s
 function DiffSection({ taskId, version }: { taskId: number; version: string }) {
   const [diff, setDiff] = useState<Diff | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Phần này có thể rất dài: thu gọn được, và lựa chọn được nhớ cho mọi task. Đang thu gọn thì không tải diff.
+  const [shut, flip] = useSavedFlag("workbench.diffClosed");
   useEffect(() => {
+    if (shut) return;
     let stale = false;
     api
       .diff(taskId)
@@ -778,47 +840,61 @@ function DiffSection({ taskId, version }: { taskId: number; version: string }) {
     return () => {
       stale = true;
     };
-  }, [taskId, version]);
+  }, [taskId, version, shut]);
 
   return (
     <section aria-labelledby={`diff-heading-${taskId}`}>
-      <h3 id={`diff-heading-${taskId}`}>Thay đổi</h3>
-      <ErrorText>{error}</ErrorText>
-      {diff && diff.noGit && (
-        <p className="muted">
-          Thư mục dự án này không dùng git nên workbench không liệt kê được thay đổi của agent. Hãy đọc tóm tắt của agent ở phần Trao đổi và mở
-          thư mục dự án để kiểm tra.
-        </p>
-      )}
-      {diff && !diff.noGit && (diff.direct || diff.hasWorktree) && (
-        <>
-          {diff.direct ? (
-            <p className="muted small">
-              Mọi thay đổi trong thư mục dự án (nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong>) kể từ lần chạy đầu của task,
-              gồm cả phần chưa commit và phần bạn tự sửa trong lúc đó. Workbench không commit: bạn xem rồi tự commit.
-            </p>
-          ) : (
-            <p className="muted small">
-              Nhánh {diff.branch}; khi nhận kết quả sẽ merge vào nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong> của repo gốc.
-            </p>
-          )}
-          {diff.patch === "" && diff.stat === "" ? (
-            <p className="muted">{diff.direct ? "Chưa có file nào thay đổi." : "Chưa có thay đổi nào được commit."}</p>
-          ) : (
-            <>
-              <pre className="stat">{diff.stat}</pre>
-              <pre className="diff" tabIndex={0} aria-label="Nội dung diff">
-                {diff.patch.split("\n").map((line, i) => (
-                  <span key={i} className={diffClass(line)}>
-                    {line + "\n"}
-                  </span>
-                ))}
-              </pre>
-              {diff.truncated && <p className="muted small">Diff quá dài nên chỉ hiện phần đầu. Xem đầy đủ bằng git trong thư mục của task.</p>}
-            </>
-          )}
-        </>
-      )}
+      <h3 id={`diff-heading-${taskId}`}>
+        <button
+          type="button"
+          className="fold"
+          aria-expanded={!shut}
+          aria-controls={`diff-body-${taskId}`}
+          title={shut ? "Mở phần Thay đổi" : "Thu gọn phần Thay đổi"}
+          onClick={flip}
+        >
+          <Icon name="back" size={16} />
+          Thay đổi
+        </button>
+      </h3>
+      <div id={`diff-body-${taskId}`} className="fold-body" hidden={shut}>
+        <ErrorText>{error}</ErrorText>
+        {diff && diff.noGit && (
+          <p className="muted">
+            Thư mục dự án này không dùng git nên workbench không liệt kê được thay đổi của agent. Hãy đọc tóm tắt của agent ở phần Trao đổi và mở
+            thư mục dự án để kiểm tra.
+          </p>
+        )}
+        {diff && !diff.noGit && (diff.direct || diff.hasWorktree) && (
+          <>
+            {diff.direct ? (
+              <p className="muted small">
+                Mọi thay đổi trong thư mục dự án (nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong>) kể từ lần chạy đầu của task,
+                gồm cả phần chưa commit và phần bạn tự sửa trong lúc đó. Workbench không commit: bạn xem rồi tự commit.
+              </p>
+            ) : (
+              <p className="muted small">
+                Nhánh {diff.branch}; khi nhận kết quả sẽ merge vào nhánh <strong>{diff.targetBranch || "(không xác định)"}</strong> của repo gốc.
+              </p>
+            )}
+            {diff.patch === "" && diff.stat === "" ? (
+              <p className="muted">{diff.direct ? "Chưa có file nào thay đổi." : "Chưa có thay đổi nào được commit."}</p>
+            ) : (
+              <>
+                <pre className="stat">{diff.stat}</pre>
+                <pre className="diff" tabIndex={0} aria-label="Nội dung diff">
+                  {diff.patch.split("\n").map((line, i) => (
+                    <span key={i} className={diffClass(line)}>
+                      {line + "\n"}
+                    </span>
+                  ))}
+                </pre>
+                {diff.truncated && <p className="muted small">Diff quá dài nên chỉ hiện phần đầu. Xem đầy đủ bằng git trong thư mục của task.</p>}
+              </>
+            )}
+          </>
+        )}
+      </div>
     </section>
   );
 }
@@ -882,6 +958,113 @@ function StepHead({ ev }: { ev: RunEvent }) {
         )}
       </div>
     </div>
+  );
+}
+
+/** Số bước gần nhất được giữ trong khung đang chạy của phần Trao đổi; muốn xem hết thì mở log đầy đủ. */
+const LIVE_STEPS = 200;
+/** Sự kiện tính là một bước đáng xem trong khung đang chạy: lời của agent, lần gọi tool, bước của cụm, lỗi, tóm gọn. */
+const LIVE_KINDS: RunEvent["kind"][] = ["text", "tool", "step", "error", "compact"];
+
+/**
+ * Lần chạy đang diễn ra, hiện ngay ở cuối phần Trao đổi để bạn biết agent còn chạy và chạy tới đâu mà không phải mở log.
+ * Mặc định chỉ là một dòng tự cập nhật; bấm vào mới bung ra các bước agent đã làm trong lần chạy này, để phần Trao đổi
+ * không bị tràn. Chỉ nhận các bước khi khung đang mở và tab đang được xem, để không giữ kết nối thừa.
+ */
+function LiveRun({ task, name, active, onLog }: { task: Task; name: string; active: boolean; onLog: (runId: number) => void }) {
+  const now = useNow();
+  const [open, setOpen] = useState(false);
+  const [steps, setSteps] = useState<RunEvent[]>([]);
+  const box = useRef<HTMLOListElement>(null);
+  const stick = useRef(true);
+  const p = task.progress;
+  const runId = p?.runId ?? null;
+  const watch = open && active && runId !== null;
+  useEffect(() => {
+    if (!watch) return;
+    setSteps([]);
+    const source = new EventSource(`/api/runs/${runId}/stream`);
+    source.onmessage = (e) => {
+      const ev = JSON.parse(e.data) as RunEvent;
+      if (!LIVE_KINDS.includes(ev.kind)) return;
+      setSteps((prev) => (prev.length > 0 && prev[prev.length - 1].id >= ev.id ? prev : [...prev, ev].slice(-LIVE_STEPS)));
+    };
+    source.addEventListener("done", () => source.close());
+    return () => source.close();
+  }, [watch, runId]);
+  // Bước mới thì cuộn danh sách xuống cuối, trừ khi bạn đang kéo lên xem bước cũ.
+  useEffect(() => {
+    const el = box.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [steps]);
+
+  if (!p || runId === null) {
+    const waiting =
+      task.status !== "queued"
+        ? `${name} đang bắt đầu…`
+        : task.blockedBy.length > 0
+          ? `Đang chờ ${task.blockedBy.map((d) => `#${d}`).join(", ")} xong rồi mới tới lượt chạy.`
+          : "Đang trong hàng chờ, sẽ chạy khi tới lượt.";
+    return (
+      <li className="msg msg-agent msg-live">
+        <p className="live-line" role="status">
+          <span className={task.status === "queued" ? "live-dot live-dot-wait" : "live-dot"} aria-hidden="true" />
+          {waiting}
+        </p>
+      </li>
+    );
+  }
+  const step = p.steps > 0 && p.step > 0 ? ` · bước ${p.step}/${p.steps}${p.role ? ` (${p.role})` : ""}` : "";
+  const warning = p.looping ? "có thể đang lặp" : p.stalled ? "có thể đang kẹt" : "";
+  return (
+    <li className="msg msg-agent msg-live">
+      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
+        <summary title="Bấm để xem các bước agent đã làm trong lần chạy này">
+          <span className="live-dot" aria-hidden="true" />
+          <span className="live-what">
+            {name} đang chạy · {span(now - Date.parse(p.startedAt))} · {num(p.turns)} lượt{step}
+          </span>
+          {warning && <span className="live-warn">{warning}</span>}
+          {p.doing && <span className="live-doing">Đang: {p.doing}</span>}
+          <Icon name="back" size={15} />
+        </summary>
+        <div className="live-body">
+          {steps.length === 0 ? (
+            <p className="muted small">Đang chờ bước tiếp theo của agent…</p>
+          ) : (
+            <ol
+              className="live-steps"
+              ref={box}
+              tabIndex={0}
+              aria-label="Các bước agent đã làm trong lần chạy này"
+              onScroll={(e) => {
+                const el = e.currentTarget;
+                stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+              }}
+            >
+              {steps.map((ev) => {
+                const line = (ev.content.split("\n").find((l) => l.trim() !== "") ?? "").trim();
+                return (
+                  <li key={ev.id} className={`live-step live-step-${ev.kind}`}>
+                    <span className="ev-time">{clock(ev.createdAt)}</span>
+                    <span className="ev-kind">{EVENT_LABEL[ev.kind] ?? ev.kind}</span>
+                    <span className="live-step-text" title={line.slice(0, 600)}>
+                      {line.slice(0, 300)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
+          <div className="live-foot">
+            <button type="button" className="textlink" onClick={() => onLog(runId)}>
+              Xem log đầy đủ
+            </button>
+            <span className="muted small">Mỗi bước chỉ hiện dòng đầu; kết quả của tool và chi tiết nằm trong log.</span>
+          </div>
+        </div>
+      </details>
+    </li>
   );
 }
 

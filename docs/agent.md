@@ -36,12 +36,12 @@ Effort là mức suy nghĩ của agent chạy bằng Claude Code: mức cao làm
 - **Chọn ở đâu.** Hộp thoại task, mẫu task, phiên chat (lúc mở phiên và giữa chừng), và cụm agent chạy bằng Claude Code (mức mặc định của cụm, và mức riêng của từng agent nếu muốn). Task tạo từ mẫu mang theo mức của mẫu.
 - **Chỗ chưa chọn** (task và phiên chat có từ trước, task do lịch, Telegram hay agent tạo) dùng mức đầu tiên trong danh sách.
 - **Để trống ô Effort** thì không còn ô chọn ở đâu nữa và workbench không gửi mức nào: Claude Code tự quyết như trước khi có tính năng này.
-- Mức của task sửa được cả khi agent đã chạy, trong hộp thoại **Sửa** hoặc ngay trên ô bình luận của trang task; lần chạy sau dùng mức mới. Nhật ký ghi mức của từng lần chạy, ví dụ "bằng Claude Code (CLI) · sonnet · effort high".
+- Mức của task sửa được cả khi agent đã chạy, trong hộp thoại **Sửa** hoặc trên thanh thao tác của trang task; lần chạy sau dùng mức mới. Nhật ký ghi mức của từng lần chạy, ví dụ "bằng Claude Code (CLI) · sonnet · effort high".
 - Workbench chuyển nguyên mức này cho lệnh `claude --effort`. Bản Claude Code quá cũ chưa có tùy chọn đó thì lần chạy báo lỗi và chỉ cách xử lý: cập nhật Claude Code, hoặc để trống ô Effort. Provider chuẩn OpenAI không có effort.
 
 ## Skill và MCP server
 
-Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**, và đổi được giữa chừng ngay trên ô bình luận của trang task (xem [Đổi MCP server và skill khi đang trao đổi](su-dung.md#bắt-đầu-dùng)). Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](su-dung.md#chat-với-agent); task tạo bằng `/new` trên [Telegram](telegram.md) cũng tick được skill và MCP server ở bước cuối (chỉ tick cả server, không chọn riêng từng tool). Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
+Cả hai được chọn cho từng task trong hộp thoại task, phần **Tùy chọn cho agent**, và đổi được giữa chừng trên thanh thao tác của trang task (xem [Đổi MCP server và skill khi đang trao đổi](su-dung.md#bắt-đầu-dùng)). Skill còn chọn được cho từng lịch ở trang **Lịch**; MCP server còn chọn được cho từng phiên ở trang **Chat**, xem [Chat với agent](su-dung.md#chat-với-agent); task tạo bằng `/new` trên [Telegram](telegram.md) cũng tick được skill và MCP server ở bước cuối (chỉ tick cả server, không chọn riêng từng tool). Chúng là kho riêng của workbench, tách khỏi skill và MCP server bạn cài cho Claude Code: thêm ở bên này thì bên kia không thấy.
 
 **Skill** là bản hướng dẫn cách làm một loại việc: một thư mục có file `SKILL.md`, đúng dạng skill của Claude Code. Trang **Skill** quản lý thư viện: tạo mới, sửa, xóa, hoặc nhập từ `~/.claude/skills` (bản nhập là bản sao, thay bản trùng tên trong thư viện). Mặc định agent tự chọn skill phù hợp trong các skill của task; tích “Bắt buộc dùng skill đã chọn” thì đề bài yêu cầu agent phải dùng.
 

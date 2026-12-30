@@ -185,7 +185,7 @@ export function span(ms: number): string {
 }
 
 /** Giờ hiện tại, tự cập nhật mỗi giây, để các dòng "x giây trước" tự chạy. */
-function useNow(): number {
+export function useNow(): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
