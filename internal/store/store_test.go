@@ -668,6 +668,22 @@ func TestUpgradeAddsContinueFrom(t *testing.T) {
 	if chain, err = st.UpdateTaskChain(ctx, chain); err != nil || !chain.ShareSession {
 		t.Fatalf("lưu chuỗi nối tiếp phiên: %v (%v)", chain.ShareSession, err)
 	}
+	// Tóm gọn giữa các bước: mặc định tắt, lưu được khi chuỗi nối tiếp phiên, và mất theo khi chuỗi thôi nối.
+	if chain.CompactSession {
+		t.Fatal("chuỗi nối tiếp phiên mặc định không tóm gọn")
+	}
+	chain.CompactSession = true
+	if chain, err = st.UpdateTaskChain(ctx, chain); err != nil || !chain.CompactSession {
+		t.Fatalf("lưu chuỗi có tóm gọn: %v (%v)", chain.CompactSession, err)
+	}
+	chain.ShareSession = false
+	if chain, err = st.UpdateTaskChain(ctx, chain); err != nil || chain.CompactSession {
+		t.Fatalf("chuỗi thôi nối tiếp phiên thì thôi tóm gọn: %v (%v)", chain.CompactSession, err)
+	}
+	lone, err := st.CreateTaskChain(ctx, TaskChain{Name: "chuỗi lẻ", Steps: []int64{}, CompactSession: true})
+	if err != nil || lone.CompactSession {
+		t.Fatalf("chuỗi không nối tiếp phiên thì không có tóm gọn: %v (%v)", lone.CompactSession, err)
+	}
 }
 
 // Database của bản trước khi có effort: provider Claude Code có sẵn năm mức với high đứng đầu, provider chuẩn OpenAI

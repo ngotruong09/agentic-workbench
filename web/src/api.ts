@@ -175,6 +175,8 @@ export interface TaskChain {
   autoAccept: boolean;
   /** Nối tiếp phiên: task của mỗi bước bắt đầu với phiên của bước gần nhất trước nó có cùng agent và cùng project. */
   shareSession: boolean;
+  /** Bước nào nối tiếp phiên thì tóm gọn bản sao phiên của bước trước rồi mới làm; chỉ bật được cùng shareSession. */
+  compactSession: boolean;
   /** Chọn chung cho cả chuỗi: project và người nhận chỉ điền vào bước còn trống, ưu tiên áp cho bước không chọn riêng. */
   choice: TaskChoice;
   /** Chọn riêng của từng bước, cùng thứ tự với steps; thứ đã chọn thì đè lên mẫu của bước. */
@@ -187,7 +189,7 @@ export interface TaskChain {
   updatedAt: string;
 }
 
-export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "shareSession" | "choice" | "stepChoices">;
+export type ChainInput = Pick<TaskChain, "name" | "steps" | "autoAccept" | "shareSession" | "compactSession" | "choice" | "stepChoices">;
 
 export interface Comment {
   id: number;

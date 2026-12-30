@@ -113,9 +113,28 @@ func TestContinueSessionOverHTTP(t *testing.T) {
 	if ts[2].ContinueFrom == nil || *ts[2].ContinueFrom != ts[0].ID || !slices.Equal(ts[2].DependsOn, []int64{ts[0].ID, ts[1].ID}) {
 		t.Fatalf("bước review: nối %v, chờ %v", ts[2].ContinueFrom, ts[2].DependsOn)
 	}
-	// Tắt nối tiếp phiên: task tạo ra như trước.
-	if c := e.call("PUT", "/api/task-chains/"+itoa(chain.ID), map[string]any{"shareSession": false}, &chain); c != http.StatusOK || chain.ShareSession {
-		t.Fatalf("tắt nối tiếp phiên: HTTP %d", c)
+	if slices.ContainsFunc(ts, func(v taskView) bool { return v.ContinueCompact }) {
+		t.Fatal("chuỗi không chọn tóm gọn thì không task nào tóm gọn")
+	}
+	// Chuỗi có tóm gọn: chỉ bước nối được phiên mới tóm gọn bản sao; bước chạy phiên mới thì không.
+	if c := e.call("PUT", "/api/task-chains/"+itoa(chain.ID), map[string]any{"compactSession": true}, &chain); c != http.StatusOK || !chain.CompactSession || !chain.ShareSession {
+		t.Fatalf("bật tóm gọn cho chuỗi: HTTP %d %+v", c, chain)
+	}
+	e.call("POST", "/api/task-chains/"+itoa(chain.ID)+"/tasks", map[string]any{}, &made)
+	ts = made.Tasks
+	if len(ts) != 4 || !ts[2].ContinueCompact || ts[0].ContinueCompact || ts[1].ContinueCompact || ts[3].ContinueCompact {
+		t.Fatalf("chuỗi có tóm gọn: %d task, chỉ bước review (thứ ba) được tóm gọn", len(ts))
+	}
+	// Tắt nối tiếp phiên: task tạo ra như trước, và chuỗi thôi luôn tóm gọn.
+	if c := e.call("PUT", "/api/task-chains/"+itoa(chain.ID), map[string]any{"shareSession": false}, &chain); c != http.StatusOK || chain.ShareSession || chain.CompactSession {
+		t.Fatalf("tắt nối tiếp phiên: HTTP %d %+v", c, chain)
+	}
+	// Tóm gọn mà chuỗi không nối tiếp phiên thì bị từ chối, lúc sửa cũng như lúc tạo.
+	if c := e.call("PUT", "/api/task-chains/"+itoa(chain.ID), map[string]any{"compactSession": true}, &bad); c != http.StatusBadRequest || !strings.Contains(bad.Error, "nối tiếp phiên") {
+		t.Fatalf("bật tóm gọn cho chuỗi không nối phiên: HTTP %d %q", c, bad.Error)
+	}
+	if c := e.call("POST", "/api/task-chains", map[string]any{"name": "Gọn mà lẻ", "steps": []int64{code, review}, "compactSession": true}, &bad); c != http.StatusBadRequest {
+		t.Fatalf("tạo chuỗi tóm gọn mà không nối phiên: HTTP %d", c)
 	}
 	e.call("POST", "/api/task-chains/"+itoa(chain.ID)+"/tasks", map[string]any{}, &made)
 	if slices.ContainsFunc(made.Tasks, func(v taskView) bool { return v.ContinueFrom != nil }) {

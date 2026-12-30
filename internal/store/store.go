@@ -431,6 +431,9 @@ var migrations = []string{
 	// tasks.continue_compact: task nối tiếp phiên thì tóm gọn bản sao phiên trước khi làm, để agent nhận bản tóm tắt
 	// thay vì cả cuộc trò chuyện của task kia. Chỉ có nghĩa khi continue_from khác NULL.
 	`ALTER TABLE tasks ADD COLUMN continue_compact INTEGER NOT NULL DEFAULT 0`,
+	// task_chains.compact_session: chuỗi nối tiếp phiên thì task của mỗi bước tóm gọn bản sao phiên của bước trước rồi
+	// mới làm. Chỉ có nghĩa khi share_session bật.
+	`ALTER TABLE task_chains ADD COLUMN compact_session INTEGER NOT NULL DEFAULT 0`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

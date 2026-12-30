@@ -4674,3 +4674,8 @@ fieldset.pick .pair {
 .session-compact {
   margin-top: 10px;
 }
+
+/* Ô tóm gọn của chuỗi: lùi vào để thấy nó đi theo ô nối tiếp phiên ngay trên. */
+.chain-compact {
+  margin-left: 26px;
+}

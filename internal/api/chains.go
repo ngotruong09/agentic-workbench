@@ -114,6 +114,9 @@ type chainReq struct {
 	AutoAccept *bool    `json:"autoAccept"`
 	// ShareSession: task của mỗi bước nối tiếp phiên làm việc của bước gần nhất trước nó có cùng agent và cùng project.
 	ShareSession *bool `json:"shareSession"`
+	// CompactSession: bước nào nối tiếp phiên thì tóm gọn bản sao phiên của bước trước rồi mới làm. Chỉ dùng được cùng
+	// shareSession.
+	CompactSession *bool `json:"compactSession"`
 	// Choice: project, người nhận, ưu tiên chọn chung cho cả chuỗi. StepChoices: phần chọn riêng của từng bước, đúng
 	// thứ tự và số lượng của Steps.
 	Choice      *store.TaskChoice   `json:"choice"`
@@ -136,6 +139,15 @@ func (s *server) applyChain(ctx context.Context, req chainReq, c *store.TaskChai
 	}
 	if req.ShareSession != nil {
 		c.ShareSession = *req.ShareSession
+	}
+	if req.CompactSession != nil {
+		c.CompactSession = *req.CompactSession
+	}
+	if !c.ShareSession {
+		if req.CompactSession != nil && *req.CompactSession {
+			return badRequest("Chỉ tóm gọn phiên được khi các bước của chuỗi nối tiếp phiên của nhau. Hãy tick ô nối tiếp phiên trước.")
+		}
+		c.CompactSession = false // thôi nối tiếp phiên thì không còn gì để tóm gọn
 	}
 	if req.Choice != nil {
 		c.Choice = *req.Choice
@@ -288,7 +300,8 @@ func (s *server) newChainTasks(ctx context.Context, c store.TaskChain, wide stor
 				fresh = append(fresh, strconv.Itoa(i+1))
 			}
 		}
-		task, err := s.newLinkedTask(ctx, f, store.StatusTodo, false, deps, continueFrom, false)
+		// Chuỗi có tóm gọn: bước nào nối được phiên thì tóm gọn bản sao trước khi làm; bước chạy phiên mới thì không.
+		task, err := s.newLinkedTask(ctx, f, store.StatusTodo, false, deps, continueFrom, c.CompactSession && continueFrom != 0)
 		if err != nil {
 			undo()
 			return nil, err
