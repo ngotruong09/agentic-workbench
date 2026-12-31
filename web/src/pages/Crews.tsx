@@ -184,6 +184,7 @@ export default function CrewsPage() {
                 <li key={i} title={s.fresh ? "Bước này chạy phiên riêng" : undefined}>
                   {c.agents.find((a) => a.key === s.agent)?.role ?? "?"}
                   {s.fresh && " (phiên riêng)"}
+                  {(s.rounds ?? 0) > 0 && ` (chấm, tối đa ${s.rounds} vòng sửa)`}
                 </li>
               ))}
             </ol>
@@ -259,6 +260,7 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; projects:
   else if (steps.length === 0) problem = "Cụm cần ít nhất một bước.";
   else if (steps.some((s) => !agents.some((a) => a.key === s.agent))) problem = "Mỗi bước cần một agent phụ trách.";
   else if (steps.some((s) => s.description.trim() === "")) problem = "Mỗi bước cần mô tả việc cần làm.";
+  else if ((steps[steps.length - 1].rounds ?? 0) > 0) problem = "Bước chấm cần ít nhất một bước đứng sau nó để sửa theo nhận xét.";
   const ready = problem === "" && providerId > 0 && !action.busy;
   const untouched = crew === null && agents.length === 1 && agents[0].role === "" && steps.every((s) => s.description === "");
 
@@ -519,6 +521,31 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; projects:
                   Bước này chạy phiên riêng
                 </label>
               )}
+              <span className="actions">
+                <label
+                  className="check"
+                  title="Agent của bước này chấm kết quả: mở đầu câu trả lời bằng ĐẠT thì cụm dừng. CHƯA ĐẠT thì các bước đứng sau chạy để sửa, rồi bước này chấm lại. Mỗi cụm chỉ có một bước chấm; mỗi vòng sửa tốn thêm token."
+                >
+                  <input
+                    type="checkbox"
+                    checked={(s.rounds ?? 0) > 0}
+                    onChange={(e) => setSteps((prev) => prev.map((p, j) => ({ ...p, rounds: j === i && e.target.checked ? 2 : 0 })))}
+                  />
+                  Bước chấm: lặp tới khi ĐẠT
+                </label>
+                {(s.rounds ?? 0) > 0 && (
+                  <label className="inline">
+                    Tối đa
+                    <select value={s.rounds} onChange={(e) => setStep(i, { rounds: Number(e.target.value) })}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <option key={n} value={n}>
+                          {n} vòng sửa
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+              </span>
             </li>
           ))}
         </ol>

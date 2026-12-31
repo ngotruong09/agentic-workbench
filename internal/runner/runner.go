@@ -154,6 +154,8 @@ type Result struct {
 	SessionID   string
 	SessionData string
 	Usage       Usage
+	// Unmet: cụm agent có bước chấm, và bước đó vẫn ghi CHƯA ĐẠT khi cụm dừng vì hết số vòng sửa.
+	Unmet bool
 }
 
 type Runner interface {

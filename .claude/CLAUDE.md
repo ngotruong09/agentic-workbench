@@ -51,3 +51,5 @@ Các ý sau đã được cân nhắc và bỏ. Muốn thêm thì mở issue bà
 - Nhắc tên (`@`) trong bình luận.
 - Chat với agent qua Telegram; đổi cài đặt hoặc quyền qua Telegram.
 - Thu hẹp bộ tool của Claude Code (`claudeTools`).
+
+Một ngoại lệ đã được chủ dự án duyệt: **bước chấm trong cụm agent**. Một agent của cụm chấm kết quả của agent khác, và cụm lặp “sửa rồi chấm lại” tới khi đạt, tối đa 5 vòng, trong cùng một lần chạy. Hai ý đầu danh sách (agent tự chấm chính mình, tự chạy lại task khi lỗi) vẫn không làm.

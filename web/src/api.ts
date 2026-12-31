@@ -334,6 +334,8 @@ export interface CrewStep {
   expectedOutput: string;
   /** Bước chạy bằng một phiên Claude Code riêng, không nối vào phiên chung của cụm. Chỉ có nghĩa với cụm chạy bằng Claude Code. */
   fresh?: boolean;
+  /** Lớn hơn 0: bước chấm của cụm, với số vòng sửa tối đa. Chưa đạt thì các bước sau nó chạy rồi bước này chấm lại. */
+  rounds?: number;
 }
 
 export interface CrewInput {

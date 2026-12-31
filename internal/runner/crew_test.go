@@ -46,6 +46,9 @@ func fakeCrew(mode string) {
 	case "echo":
 		// Trả lại nguyên đặc tả đã nhận, để bài thử soi từng trường.
 		line(map[string]any{"type": "result", "ok": true, "text": string(raw)})
+	case "unmet":
+		// Cụm có bước chấm, hết số vòng sửa mà vẫn chưa đạt: lần chạy vẫn xong, kèm cờ unmet.
+		line(map[string]any{"type": "result", "ok": true, "text": "Kết luận: CHƯA ĐẠT", "unmet": true})
 	case "failed":
 		usage(10, 0, 0, 1)
 		line(map[string]any{"type": "result", "ok": false, "error": "APIConnectionError: không nối được endpoint"})
@@ -113,6 +116,17 @@ func TestCrewParsesEventsUsageAndSendsSpec(t *testing.T) {
 		if !strings.Contains(res.Text, part) {
 			t.Errorf("đặc tả gửi cho tiến trình thiếu %q: %s", part, res.Text)
 		}
+	}
+}
+
+// Cụm dừng mà bước chấm chưa ghi ĐẠT: lần chạy vẫn thành công, kết quả mang cờ để workbench không tự nhận.
+func TestCrewReportsAnUnmetCheck(t *testing.T) {
+	res, err := fakeCrewRunner(t, "unmet").Run(context.Background(), crewRequest(t), &recSink{})
+	if err != nil || !res.Unmet || res.Text != "Kết luận: CHƯA ĐẠT" {
+		t.Fatalf("kết quả: %+v, lỗi %v", res, err)
+	}
+	if res, err = fakeCrewRunner(t, "ok").Run(context.Background(), crewRequest(t), &recSink{}); err != nil || res.Unmet {
+		t.Fatalf("cụm không có bước chấm thì không có cờ: %+v, lỗi %v", res, err)
 	}
 }
 

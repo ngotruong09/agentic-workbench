@@ -383,7 +383,7 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 
 **Agent hỏi lại.** Agent được dặn không đoán khi thiếu thông tin mà dừng lại, kết thúc câu trả lời bằng một dòng `CẦN HỎI:`. Workbench thấy dòng đó thì đưa task sang cột “Chờ duyệt” để bạn trả lời bằng bình luận và **Gửi và chạy tiếp**.
 
-**Tự nhận kết quả.** Tùy chọn cho task của agent hoặc cụm: chạy xong thì task chuyển luôn sang `Xong`, không chờ bạn duyệt. Hợp với chuỗi task phụ thuộc nhau. Task đang chờ duyệt plan hoặc chờ trả lời thì chưa được nhận.
+**Tự nhận kết quả.** Tùy chọn cho task của agent hoặc cụm: chạy xong thì task chuyển luôn sang `Xong`, không chờ bạn duyệt. Hợp với chuỗi task phụ thuộc nhau. Task đang chờ duyệt plan hoặc chờ trả lời thì chưa được nhận. Task của cụm có [bước chấm](agent.md#cụm-agent) mà hết số vòng sửa vẫn chưa đạt thì cũng không tự nhận: nó ở lại chờ bạn duyệt.
 
 **Lịch định kỳ.** Mỗi lịch có một biểu thức cron (5 trường, hoặc `@every 2h`, `@daily`), tính theo giờ của máy. Tới giờ, lịch tạo một task mới giao cho **người nhận** của lịch, là một agent (provider và model) hoặc một cụm agent, rồi đưa vào hàng chờ. Lịch cũng chọn được skill cho task của nó, giống hộp thoại task; skill bị xóa khỏi thư viện sau đó thì được bỏ qua. Lịch không chạy bù các lần bị lỡ khi workbench tắt, và bỏ lượt nếu task của lần trước chưa chạy xong. Qua [Telegram](telegram.md), lệnh `/lich` liệt kê các lịch và cho một lịch chạy ngay.
 

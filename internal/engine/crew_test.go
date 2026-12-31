@@ -210,3 +210,45 @@ func TestScheduleForCrewCarriesSkills(t *testing.T) {
 	f.e.Tick(f.ctx)
 	f.waitFor(plain.ID, store.StatusReview)
 }
+
+// Cụm có bước chấm dừng mà vẫn chưa đạt: task đặt "tự nhận kết quả" ở lại chờ duyệt thay vì tự sang Xong, và định nghĩa
+// bước chấm được gửi cho tiến trình của cụm.
+func TestCrewWithUnmetCheckIsNotAutoAccepted(t *testing.T) {
+	f, crewRunner, crew := crewFixture(t)
+	crew.Steps = []store.CrewStep{
+		{Agent: "coder", Description: "Làm {yeu_cau}"}, {Agent: "rev", Description: "Soát", Rounds: 2}, {Agent: "coder", Description: "Sửa"},
+	}
+	crew, err := f.st.SaveCrew(f.ctx, crew)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unmet := true
+	crewRunner.fn = func(_ context.Context, _ runner.Request, _ runner.Sink) (runner.Result, error) {
+		return runner.Result{Text: "Kết luận: kết quả của cụm", Unmet: unmet}, nil
+	}
+	create := func(title string) store.Task {
+		task, err := f.st.CreateTask(f.ctx, store.NewTask{TaskFields: store.TaskFields{
+			Title: title, Prompt: "đề bài", Assignee: store.AssigneeCrew, ProjectID: f.project.ID, CrewID: crew.ID, AutoAccept: true,
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+
+	task := create("Chưa đạt")
+	f.runToReview(task.ID)
+	if !f.said("bước chấm của cụm chưa ghi ĐẠT nên không tự nhận kết quả") {
+		t.Fatal("nhật ký phải nói vì sao task không tự nhận kết quả")
+	}
+	if got := crewRunner.request(0).Crew.Steps; len(got) != 3 || got[0].Rounds != 0 || got[1].Rounds != 2 {
+		t.Fatalf("đặc tả gửi cho cụm thiếu bước chấm: %+v", got)
+	}
+
+	// Bước chấm đã đạt thì task tự nhận kết quả như thường.
+	unmet = false
+	ok := create("Đạt")
+	f.enqueue(ok.ID)
+	f.e.Tick(f.ctx)
+	f.waitFor(ok.ID, store.StatusDone)
+}

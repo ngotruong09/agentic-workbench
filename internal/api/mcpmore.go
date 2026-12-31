@@ -41,11 +41,12 @@ func crewProps() map[string]any {
 			"model":     pStr("Model riêng của agent. Bỏ trống thì dùng model của cụm."),
 			"tools":     pList("Quyền của agent: read (liệt kê, đọc, tìm trong file), write (tạo và sửa file), commands (chạy lệnh shell; chỉ có hiệu lực khi Cài đặt cho phép). Không ghi gì thì agent không đụng được tới file."),
 		}, "key", "role"),
-		"steps": pObjects("Các bước việc, chạy nối tiếp theo thứ tự, bước sau nhận kết quả bước trước. Tối đa 20.", map[string]any{
+		"steps": pObjects("Các bước việc, chạy nối tiếp theo thứ tự, bước sau nhận kết quả bước trước. Tối đa 20. Muốn cụm lặp “sửa rồi chấm lại” tới khi đạt thì đặt rounds cho đúng một bước (bước chấm).", map[string]any{
 			"agent":          pStr("Mã (key) của agent phụ trách bước này."),
 			"description":    pStr("Việc cần làm ở bước này. Viết {yeu_cau} ở chỗ cần chèn nội dung giao việc của task."),
 			"expectedOutput": pStr("Kết quả mong đợi của bước."),
 			"fresh":          pBool("true: bước chạy bằng một phiên Claude Code riêng, agent chỉ nhận đề bài và kết quả các bước trước, không thấy các agent khác đã lập luận ra sao. Hợp với bước soát cần cái nhìn độc lập. Chỉ có hiệu lực với cụm chạy bằng Claude Code."),
+			"rounds":         pInt("Lớn hơn 0 thì đây là bước chấm, với số vòng sửa tối đa (1 tới 5). Workbench tự dặn agent của bước mở đầu câu trả lời bằng ĐẠT hoặc CHƯA ĐẠT. ĐẠT thì cụm dừng; CHƯA ĐẠT thì các bước đứng sau bước này chạy (phần sửa) rồi bước này chạy lại. Chỉ một bước của cụm được đặt, và không phải bước cuối."),
 		}, "agent", "description"),
 		"calls": pList("Tên các cụm khác mà cụm này được giao việc sang."),
 	}
@@ -518,7 +519,7 @@ func (s *server) mcpCrewFields(ctx context.Context, a mcpArgs, q *crewReq, all [
 	if a.has("steps") {
 		var steps []store.CrewStep
 		if err := a.decode("steps", &steps); err != nil {
-			return badRequest("steps phải là một mảng các đối tượng {agent, description, expectedOutput, fresh}.")
+			return badRequest("steps phải là một mảng các đối tượng {agent, description, expectedOutput, fresh, rounds}.")
 		}
 		q.Steps = steps
 	}

@@ -17,6 +17,7 @@ const (
 	maxCrewNameRunes = 60
 	maxCrewAgents    = 12
 	maxCrewSteps     = 20
+	maxCrewRounds    = 5 // số vòng sửa tối đa của bước chấm
 	maxCrewTextLen   = 20_000
 )
 
@@ -129,9 +130,19 @@ func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew
 	if len(q.Steps) > maxCrewSteps {
 		return c, badRequest(fmt.Sprintf("Một cụm có tối đa %d bước.", maxCrewSteps))
 	}
+	checks := 0
 	for i, st := range q.Steps {
 		st.Agent, st.Description, st.ExpectedOutput = strings.TrimSpace(st.Agent), strings.TrimSpace(st.Description), strings.TrimSpace(st.ExpectedOutput)
+		if st.Rounds != 0 {
+			checks++
+		}
 		switch {
+		case st.Rounds < 0 || st.Rounds > maxCrewRounds:
+			return c, badRequest(fmt.Sprintf("Số vòng sửa của bước chấm (bước %d) phải từ 1 tới %d.", i+1, maxCrewRounds))
+		case checks > 1:
+			return c, badRequest("Một cụm chỉ có một bước chấm. Hãy bỏ bớt, chỉ giữ một bước.")
+		case st.Rounds > 0 && i == len(q.Steps)-1:
+			return c, badRequest("Bước chấm cần ít nhất một bước đứng sau nó để sửa theo nhận xét.")
 		case !keys[st.Agent]:
 			return c, badRequest(fmt.Sprintf("Bước %d chưa chọn agent phụ trách.", i+1))
 		case st.Description == "":

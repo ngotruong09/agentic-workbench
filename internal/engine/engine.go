@@ -687,6 +687,9 @@ func (j *job) execute(ctx context.Context, p prompts) {
 		e.log(j.bg, "run.plan", &j.task.ID, fmt.Sprintf("Lần chạy #%d đã lập plan (%s), chờ bạn duyệt plan.", j.run.ID, used))
 	case waiting == store.WaitQuestion:
 		e.log(j.bg, "run.question", &j.task.ID, fmt.Sprintf("Lần chạy #%d dừng lại để hỏi bạn (%s).", j.run.ID, used))
+	case status == store.RunSucceeded && j.task.AutoAccept && res.Unmet:
+		// Bước chấm của cụm chưa ghi ĐẠT: kết quả cần người xem, nên không tự nhận dù task đặt "tự nhận kết quả".
+		e.log(j.bg, "run.succeeded", &j.task.ID, fmt.Sprintf("Lần chạy #%d xong (%s) nhưng bước chấm của cụm chưa ghi ĐẠT nên không tự nhận kết quả, chờ bạn duyệt.", j.run.ID, used))
 	case status == store.RunSucceeded && j.task.AutoAccept:
 		e.log(j.bg, "run.succeeded", &j.task.ID, fmt.Sprintf("Lần chạy #%d xong (%s), tự nhận kết quả.", j.run.ID, used))
 		// Task đặt "tự nhận kết quả": merge luôn để task chờ nó chạy tiếp được. Không merge được thì để lại cho bạn duyệt.
@@ -876,7 +879,7 @@ func crewSpec(c *store.Crew) *runner.CrewSpec {
 		spec.Agents = append(spec.Agents, runner.CrewAgentSpec{Key: a.Key, Role: a.Role, Goal: a.Goal, Backstory: a.Backstory, Model: a.Model, Tools: a.Tools})
 	}
 	for _, s := range c.Steps {
-		spec.Steps = append(spec.Steps, runner.CrewStepSpec{Agent: s.Agent, Description: s.Description, ExpectedOutput: s.ExpectedOutput})
+		spec.Steps = append(spec.Steps, runner.CrewStepSpec{Agent: s.Agent, Description: s.Description, ExpectedOutput: s.ExpectedOutput, Rounds: s.Rounds})
 	}
 	return spec
 }

@@ -357,3 +357,46 @@ func TestCrewStepOwnSessionOverHTTP(t *testing.T) {
 		}
 	}
 }
+
+// Bước chấm của cụm: số vòng sửa từ 1 tới 5, mỗi cụm một bước chấm, và sau nó phải còn bước để sửa.
+func TestCrewCheckStepOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	e.seed()
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1", "m2"}}, &hub)
+
+	steps := func(rounds ...int) []map[string]any {
+		out := []map[string]any{}
+		for i, r := range rounds {
+			out = append(out, map[string]any{"agent": []string{"coder", "rev"}[i%2], "description": "việc " + itoa(int64(i+1)), "rounds": r})
+		}
+		return out
+	}
+	for _, c := range []struct {
+		rounds []int
+		want   string
+	}{
+		{[]int{0, 6, 0}, "phải từ 1 tới 5"},
+		{[]int{0, -1, 0}, "phải từ 1 tới 5"},
+		{[]int{0, 2, 1, 0}, "chỉ có một bước chấm"},
+		{[]int{0, 0, 2}, "ít nhất một bước đứng sau nó"},
+	} {
+		body := crewBody("Hỏng", hub.ID)
+		body["steps"] = steps(c.rounds...)
+		var out struct{ Error string }
+		if code := e.call("POST", "/api/crews", body, &out); code != http.StatusBadRequest || !strings.Contains(out.Error, c.want) {
+			t.Fatalf("bước chấm %v: HTTP %d %q, cần lỗi có %q", c.rounds, code, out.Error, c.want)
+		}
+	}
+
+	body := crewBody("Viết soát sửa", hub.ID)
+	body["steps"] = steps(0, 3, 0)
+	var crew store.Crew
+	if code := e.call("POST", "/api/crews", body, &crew); code != http.StatusCreated || crew.Steps[1].Rounds != 3 || crew.Steps[0].Rounds != 0 {
+		t.Fatalf("tạo cụm có bước chấm: HTTP %d %+v", code, crew.Steps)
+	}
+	var list struct{ Crews []store.Crew }
+	if e.call("GET", "/api/crews", nil, &list); len(list.Crews) != 1 || len(list.Crews[0].Steps) != 3 || list.Crews[0].Steps[1].Rounds != 3 {
+		t.Fatalf("đọc lại cụm: %+v", list.Crews)
+	}
+}

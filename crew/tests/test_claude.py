@@ -114,6 +114,95 @@ class ClaudeCrewTest(unittest.TestCase):
         self.assertEqual(events[4][1], "Bước 2 xong · 350 token")
         self.assertEqual([line for line in lines if line["type"] == "usage"], [], "mức dùng của Claude Code do workbench ghi, không báo lần hai")
 
+    LOOP_AGENTS = [
+        {"key": "dev", "role": "Lập trình viên", "tools": ["read", "write"]},
+        {"key": "rev", "role": "Người soát", "tools": ["read"]},
+    ]
+
+    def loop_steps(self, rounds: int) -> list[dict]:
+        return [
+            {"agent": "dev", "description": "Làm: {yeu_cau}."},
+            {"agent": "rev", "description": "Soát thay đổi.", "rounds": rounds},
+            {"agent": "dev", "description": "Sửa theo nhận xét."},
+        ]
+
+    def test_check_step_repeats_the_fix_until_it_passes(self) -> None:
+        workbench = FakeWorkbench(
+            [
+                (200, {"text": "Đã viết api.py"}),
+                (200, {"text": "**CHƯA ĐẠT**\n1. thiếu kiểm tra tên rỗng"}),
+                (200, {"text": "Đã thêm kiểm tra tên rỗng"}),
+                (200, {"text": "ĐẠT\nKhông còn lỗi."}),
+            ]
+        )
+        self.addCleanup(workbench.stop)
+        code, lines, stderr = self.run_crew(workbench, self.LOOP_AGENTS, self.loop_steps(3))
+        self.assertEqual(code, 0, stderr[-2000:])
+        self.assertEqual([(r["agent"], r["step"]) for r in workbench.requests], [("dev", 1), ("rev", 2), ("dev", 3), ("rev", 2)])
+        self.assertIn("CHƯA ĐẠT", workbench.requests[1]["prompt"], "bước chấm được dặn cách ghi kết luận")
+        self.assertNotIn("CHƯA ĐẠT (something", workbench.requests[0]["prompt"])
+        self.assertIn("thiếu kiểm tra tên rỗng", workbench.requests[2]["prompt"], "bước sửa nhận nhận xét của bước chấm")
+        self.assertEqual(
+            lines[-1],
+            {
+                "type": "result",
+                "ok": True,
+                "error": "",
+                "text": "Kết luận: ĐẠT sau 1 vòng sửa.\n\n— Bước 1 · Lập trình viên —\nĐã viết api.py\n\n"
+                "— Bước 2 · Người soát —\n**CHƯA ĐẠT**\n1. thiếu kiểm tra tên rỗng\n\n"
+                "— Bước 3 · Lập trình viên · vòng 1/3 —\nĐã thêm kiểm tra tên rỗng\n\n"
+                "— Bước 2 · Người soát · vòng 1/3 —\nĐẠT\nKhông còn lỗi.",
+            },
+        )
+        events = [(line["kind"], line["content"].splitlines()[0]) for line in lines if line["type"] == "event"]
+        self.assertTrue(events[0][1].endswith("· 3 bước · lặp tới khi đạt, tối đa 3 vòng sửa · chạy bằng Claude Code"), events[0][1])
+        self.assertEqual(
+            [content for kind, content in events if kind == "step"],
+            ["Bước 1/3 · Lập trình viên", "Bước 2/3 · Người soát", "Bước 3/3 · Lập trình viên · vòng 1/3", "Bước 2/3 · Người soát · vòng 1/3"],
+        )
+        self.assertEqual(events[-1], ("system", "Kết luận: ĐẠT sau 1 vòng sửa."))
+
+    def test_check_step_that_passes_at_once_skips_the_fix(self) -> None:
+        workbench = FakeWorkbench([(200, {"text": "Đã viết api.py"}), (200, {"text": "Đạt. Không có lỗi."})])
+        self.addCleanup(workbench.stop)
+        code, lines, stderr = self.run_crew(workbench, self.LOOP_AGENTS, self.loop_steps(2))
+        self.assertEqual(code, 0, stderr[-2000:])
+        self.assertEqual([r["step"] for r in workbench.requests], [1, 2], "đã đạt thì không chạy phần sửa")
+        self.assertTrue(lines[-1]["text"].startswith("Kết luận: ĐẠT ngay lần chấm đầu.\n\n— Bước 1 · Lập trình viên —"))
+        self.assertNotIn("unmet", lines[-1])
+
+    def test_check_step_gives_up_after_the_last_round(self) -> None:
+        workbench = FakeWorkbench(
+            [
+                (200, {"text": "Đã viết api.py"}),
+                (200, {"text": "CHƯA ĐẠT\n1. lỗi A"}),
+                (200, {"text": "Đã sửa A"}),
+                (200, {"text": "Vẫn còn lỗi A."}),
+            ]
+        )
+        self.addCleanup(workbench.stop)
+        code, lines, stderr = self.run_crew(workbench, self.LOOP_AGENTS, self.loop_steps(1))
+        self.assertEqual(code, 0, stderr[-2000:])
+        self.assertEqual([r["step"] for r in workbench.requests], [1, 2, 3, 2], "hết số vòng thì dừng ở bước chấm")
+        self.assertTrue(lines[-1]["unmet"], "câu trả lời không mở đầu bằng ĐẠT coi là chưa đạt")
+        self.assertTrue(lines[-1]["text"].startswith("Kết luận: CHƯA ĐẠT sau 1 vòng sửa, là số vòng tối đa của cụm. Cần bạn xem lại.\n\n"))
+
+    def test_loop_stops_when_an_agent_needs_to_ask_the_user(self) -> None:
+        workbench = FakeWorkbench(
+            [
+                (200, {"text": "Đã viết api.py"}),
+                (200, {"text": "CHƯA ĐẠT\n1. thiếu dấu chấm than"}),
+                (200, {"text": "Chưa sửa.\n\nCẦN HỎI: Đề bài cấm thêm ký tự, có thêm dấu chấm than không?"}),
+            ]
+        )
+        self.addCleanup(workbench.stop)
+        code, lines, stderr = self.run_crew(workbench, self.LOOP_AGENTS, self.loop_steps(3))
+        self.assertEqual(code, 0, stderr[-2000:])
+        self.assertEqual([r["step"] for r in workbench.requests], [1, 2, 3], "agent cần hỏi thì không chấm lại và không lặp tiếp")
+        self.assertTrue(lines[-1]["unmet"])
+        self.assertTrue(lines[-1]["text"].startswith("Kết luận: CHƯA ĐẠT. Cụm dừng giữa chừng vì có agent cần hỏi bạn"))
+        self.assertIn("CẦN HỎI: Đề bài cấm thêm ký tự", lines[-1]["text"])
+
     def test_a_failed_session_stops_the_crew_without_retrying(self) -> None:
         workbench = FakeWorkbench([(409, {"error": "Claude Code không hoàn thành bước của agent Người làm: hết lượt"})])
         self.addCleanup(workbench.stop)

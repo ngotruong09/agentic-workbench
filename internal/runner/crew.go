@@ -42,6 +42,7 @@ type CrewStepSpec struct {
 	Agent          string `json:"agent"`
 	Description    string `json:"description"`
 	ExpectedOutput string `json:"expectedOutput"`
+	Rounds         int    `json:"rounds,omitempty"` // > 0: bước chấm, với số vòng sửa tối đa
 }
 
 // A2ASpec cho tiến trình của cụm biết nó được giao việc sang những cụm nào và gọi chúng ở đâu (giao thức A2A).
@@ -88,6 +89,7 @@ type crewLine struct {
 	OK      bool   `json:"ok"`
 	Text    string `json:"text"`
 	Error   string `json:"error"`
+	Unmet   bool   `json:"unmet"`
 }
 
 var crewEventKinds = map[string]bool{
@@ -251,7 +253,7 @@ func (c Crew) Run(ctx context.Context, req Request, sink Sink) (Result, error) {
 	if !final.OK {
 		return res, fmt.Errorf("cụm agent báo lỗi: %s", truncate(final.Error, 2000))
 	}
-	res.Text = final.Text
+	res.Text, res.Unmet = final.Text, final.Unmet
 	return res, nil
 }
 

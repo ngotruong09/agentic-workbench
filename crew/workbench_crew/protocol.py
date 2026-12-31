@@ -3,6 +3,7 @@
   {"type": "event", "kind": "step|text|tool|tool_result|system|error", "content": "..."}
   {"type": "usage", "input": 0, "cached": 0, "output": 0, "turns": 0}     số cộng dồn từ đầu lần chạy
   {"type": "result", "ok": true, "text": "..."}  hoặc  {"type": "result", "ok": false, "error": "..."}
+      kèm "unmet": true khi cụm có bước chấm và bước đó vẫn ghi CHƯA ĐẠT lúc cụm dừng
 """
 
 from __future__ import annotations
@@ -51,5 +52,8 @@ class Emitter:
     def usage(self, input_tokens: int, cached: int, output: int, turns: int) -> None:
         self._write({"type": "usage", "input": input_tokens, "cached": cached, "output": output, "turns": turns})
 
-    def result(self, ok: bool, text: str = "", error: str = "") -> None:
-        self._write({"type": "result", "ok": ok, "text": text, "error": error})
+    def result(self, ok: bool, text: str = "", error: str = "", unmet: bool = False) -> None:
+        payload = {"type": "result", "ok": ok, "text": text, "error": error}
+        if unmet:
+            payload["unmet"] = True
+        self._write(payload)

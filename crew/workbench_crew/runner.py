@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import threading
+import unicodedata
 from typing import Any, Callable
 
 # Phải đặt trước khi nạp crewai: không gửi telemetry, không ghi trace, không hỏi phiên bản mới.
@@ -19,6 +21,7 @@ for _name, _value in {
     os.environ[_name] = _value
 
 from crewai import LLM, Agent, Crew, Process, Task  # noqa: E402
+from crewai.tasks.conditional_task import ConditionalTask  # noqa: E402
 from crewai import events as crew_events  # noqa: E402
 from crewai.events import crewai_event_bus  # noqa: E402
 from crewai.tools import BaseTool  # noqa: E402
@@ -44,6 +47,15 @@ CLAUDE_NOTE = (
     "Write your answer in the language the request was written in."
 )
 CLAUDE_PEER_NOTE = " To hand work to another crew, use the tool mcp__workbench__call_crew."
+
+# Lời dặn workbench tự thêm vào bước chấm, để đọc được kết luận của nó.
+VERDICT_NOTE = (
+    "\n\nBegin your answer with a line that contains only ĐẠT (nothing is left to fix) "
+    "or only CHƯA ĐẠT (something still has to be fixed). Write the rest of your answer after that line."
+)
+MAX_ROUNDS = 5
+# Dòng agent dùng để hỏi người giao việc (workbench dặn cách viết này trong đề bài của task).
+ASKS = re.compile(r"(?mi)^[\s>*_#-]*CẦN HỎI\s*:")  # cùng mẫu với questionRe ở server Go
 
 # Nhóm quyền của agent → tên các tool được cấp.
 TOOL_GROUPS = {
@@ -137,8 +149,59 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def build_crew(spec: dict, tools: dict[str, BaseTool], peer_tool: BaseTool | None = None) -> tuple[Crew, list[dict]]:
-    """Trả về cụm và danh sách bước (vai trò, mô tả) theo đúng thứ tự chạy. peer_tool được cấp cho mọi agent của cụm."""
+def passed(text: str) -> bool:
+    """Bước chấm ghi ĐẠT hay chưa: xét dòng đầu có chữ của câu trả lời. Mọi cách viết khác đều coi là chưa đạt."""
+    for line in text.splitlines():
+        word = unicodedata.normalize("NFC", line).strip(" \t*#_`>:.!-\"'“”").upper()
+        if word:
+            return re.match(r"(ĐẠT|DAT)(\W|$)", word) is not None
+    return False
+
+
+class Verdict:
+    """Kết luận gần nhất của bước chấm. Các bước của vòng sửa chỉ chạy khi bước chấm chưa ghi ĐẠT."""
+
+    def __init__(self, rounds: int) -> None:
+        self.rounds = rounds  # số vòng sửa tối đa; 0 = cụm không có bước chấm
+        self.checked = 0  # số lần bước chấm đã chạy
+        self.passed = False
+        self.asked = False  # một agent trong vòng lặp cần hỏi người giao việc: lặp tiếp cũng không đi tới đâu
+
+    def note(self, output: Any) -> None:
+        self.checked += 1
+        self.passed = passed(getattr(output, "raw", "") or "")
+        self.heard(output)
+
+    def heard(self, output: Any) -> None:
+        if ASKS.search(getattr(output, "raw", "") or ""):
+            self.asked = True
+
+    def pending(self, _previous: Any = None) -> bool:
+        return not self.passed and not self.asked
+
+    @property
+    def unmet(self) -> bool:
+        return self.rounds > 0 and self.checked > 0 and not self.passed
+
+    def line(self) -> str:
+        """Một câu cho người giao việc; rỗng khi cụm không có bước chấm hoặc bước chấm chưa chạy."""
+        if self.rounds == 0 or self.checked == 0:
+            return ""
+        fixed = self.checked - 1
+        if self.passed:
+            return "Kết luận: ĐẠT ngay lần chấm đầu." if fixed == 0 else f"Kết luận: ĐẠT sau {fixed} vòng sửa."
+        if self.asked:
+            return "Kết luận: CHƯA ĐẠT. Cụm dừng giữa chừng vì có agent cần hỏi bạn, xem dòng “CẦN HỎI” bên dưới."
+        return f"Kết luận: CHƯA ĐẠT sau {fixed} vòng sửa, là số vòng tối đa của cụm. Cần bạn xem lại."
+
+
+def build_crew(spec: dict, tools: dict[str, BaseTool], peer_tool: BaseTool | None = None) -> tuple[Crew, list[dict], Verdict]:
+    """Trả về cụm, danh sách việc theo đúng thứ tự chạy và kết luận của bước chấm. peer_tool được cấp cho mọi agent của cụm.
+
+    Mỗi việc trong danh sách ghi vai trò, mô tả, số thứ tự của bước nó thuộc về (step, từ 1), tổng số bước (total) và
+    vòng sửa (round, 0 = lượt đầu). Cụm có bước chấm thì các bước từ bước chấm trở đi được lặp lại cho từng vòng sửa:
+    phần sửa trước, bước chấm sau, và chỉ chạy khi bước chấm chưa ghi ĐẠT.
+    """
     crew_spec = spec.get("crew") or {}
     prompt = _text(spec.get("prompt"))
     base_url, default_model = _text(spec.get("baseUrl")), _text(spec.get("model"))
@@ -195,7 +258,16 @@ def build_crew(spec: dict, tools: dict[str, BaseTool], peer_tool: BaseTool | Non
     if not raw_steps:
         raise SpecError("Cụm chưa có bước nào.")
     uses_placeholder = any(PLACEHOLDER in _text(s.get("description")) for s in raw_steps)
-    for index, s in enumerate(raw_steps):
+    checks = [i for i, s in enumerate(raw_steps) if int(s.get("rounds") or 0) > 0]
+    if len(checks) > 1:
+        raise SpecError("Một cụm chỉ có một bước chấm.")
+    check = checks[0] if checks else -1
+    if check == len(raw_steps) - 1:
+        raise SpecError("Bước chấm cần ít nhất một bước đứng sau nó để sửa theo nhận xét.")
+    verdict = Verdict(min(int(raw_steps[check].get("rounds") or 0), MAX_ROUNDS) if check >= 0 else 0)
+
+    def add(index: int, round_no: int) -> None:
+        s = raw_steps[index]
         agent = agents.get(_text(s.get("agent")))
         if agent is None:
             raise SpecError(f"Bước {index + 1} chưa chọn agent phụ trách.")
@@ -206,8 +278,26 @@ def build_crew(spec: dict, tools: dict[str, BaseTool], peer_tool: BaseTool | Non
         elif index == 0 and not uses_placeholder:
             # Không bước nào nhắc tới yêu cầu: gắn yêu cầu vào bước đầu, các bước sau nhận qua kết quả bước trước.
             description = f"{description}\n\nYêu cầu của task:\n{prompt}"
-        tasks.append(Task(description=description, expected_output=_text(s.get("expectedOutput")) or DEFAULT_EXPECTED, agent=agent))
-        steps.append({"role": agent.role, "description": shown})
+        options: dict[str, Any] = {"expected_output": _text(s.get("expectedOutput")) or DEFAULT_EXPECTED, "agent": agent}
+        if index == check:
+            description += VERDICT_NOTE
+            options["callback"] = verdict.note
+        elif index > check >= 0:
+            options["callback"] = verdict.heard
+        if index > check >= 0 or round_no > 0:
+            # Phần sửa, và bước chấm của các vòng sau: bỏ qua khi bước chấm đã ghi ĐẠT.
+            tasks.append(ConditionalTask(description=description, condition=verdict.pending, **options))
+        else:
+            tasks.append(Task(description=description, **options))
+        steps.append({"role": agent.role, "description": shown, "step": index + 1, "total": len(raw_steps), "round": round_no, "rounds": verdict.rounds})
+
+    for index in range(len(raw_steps)):
+        if check < 0 or index <= check:
+            add(index, 0)
+    for round_no in range(1, verdict.rounds + 1):
+        for index in range(check + 1, len(raw_steps)):
+            add(index, round_no)
+        add(check, round_no)
 
     crew = Crew(
         name=_text(crew_spec.get("name")) or "crew",
@@ -220,7 +310,7 @@ def build_crew(spec: dict, tools: dict[str, BaseTool], peer_tool: BaseTool | Non
         tracing=False,
         verbose=False,
     )
-    return crew, steps
+    return crew, steps, verdict
 
 
 # ---------- Sự kiện ----------
@@ -269,7 +359,7 @@ class Reporter:
         """Số thứ tự (từ 1) của bước ứng với task; không nhận ra task thì lấy bước đang chạy."""
         i = self.index.get(id(task))
         if i is not None:
-            return i + 1
+            return self.steps[i]["step"]
         with self.lock:
             return self.current
 
@@ -280,8 +370,8 @@ class Reporter:
         step = self.steps[i]
         with self.lock:
             self.step_start = self._total()
-            self.current = i + 1
-        self.emitter.event("step", f"Bước {i + 1}/{len(self.steps)} · {step['role']}\n{truncate(step['description'], 600)}")
+            self.current = step["step"]
+        self.emitter.event("step", f"Bước {step['step']}/{step['total']} · {label(step)}\n{truncate(step['description'], 600)}")
 
     def task_completed(self, source: Any, event: Any, *_: Any) -> None:
         i = self.index.get(id(getattr(event, "task", None)))
@@ -292,7 +382,7 @@ class Reporter:
             self.emitter.event("text", raw)
         with self.lock:
             used = self._total() - self.step_start
-        self.emitter.event("system", f"Bước {i + 1} xong · {used:,} token".replace(",", "."))
+        self.emitter.event("system", f"Bước {self.steps[i]['step']} xong · {used:,} token".replace(",", "."))
 
     def tool_started(self, source: Any, event: Any, *_: Any) -> None:
         args = getattr(event, "tool_args", "")
@@ -322,18 +412,25 @@ class Reporter:
 # ---------- Chạy ----------
 
 
-def summarize(steps: list[dict], outputs: list[Any]) -> str:
-    """Kết quả ghi vào task: phần trả lời của từng bước, theo thứ tự chạy."""
-    if len(outputs) == 1:
-        return (outputs[0].raw or "").strip()
+def label(step: dict) -> str:
+    """Vai trò của agent, kèm vòng sửa khi việc này thuộc một vòng sửa."""
+    if step["round"] > 0:
+        return f"{step['role']} · vòng {step['round']}/{step['rounds']}"
+    return step["role"]
+
+
+def summarize(steps: list[dict], ran: list[tuple[int, Any]]) -> str:
+    """Kết quả ghi vào task: phần trả lời của từng việc đã chạy (chỉ số trong steps, kết quả), theo thứ tự chạy."""
+    if len(ran) == 1:
+        return (ran[0][1].raw or "").strip()
     parts = []
-    for i, out in enumerate(outputs):
-        role = steps[i]["role"] if i < len(steps) else str(getattr(out, "agent", ""))
-        parts.append(f"— Bước {i + 1} · {role} —\n{(out.raw or '').strip()}")
+    for i, out in ran:
+        parts.append(f"— Bước {steps[i]['step']} · {label(steps[i])} —\n{(out.raw or '').strip()}")
     return "\n\n".join(parts)
 
 
-def run(spec: dict, emitter: Emitter) -> str:
+def run(spec: dict, emitter: Emitter) -> tuple[str, bool]:
+    """Chạy cụm. Trả về kết quả ghi vào task, và True khi cụm dừng mà bước chấm vẫn ghi CHƯA ĐẠT."""
     workdir = _text(spec.get("workdir"))
     if not workdir:
         raise SpecError("Thiếu thư mục làm việc của task.")
@@ -341,7 +438,7 @@ def run(spec: dict, emitter: Emitter) -> str:
     tools = build_tools(box, bool(spec.get("allowCommands")))
     peers = Peers(spec.get("a2a"))
     peer_tool = build_peer_tool(peers)
-    crew, steps = build_crew(spec, tools, peer_tool)
+    crew, steps, verdict = build_crew(spec, tools, peer_tool)
     by_claude = any(isinstance(agent.llm, ClaudeCodeLLM) for agent in crew.agents)
     reporter = Reporter(emitter, crew, steps, echo_output=not by_claude)
     reporter.attach()
@@ -350,7 +447,9 @@ def run(spec: dict, emitter: Emitter) -> str:
             agent.llm.on_usage = reporter.add_external
             agent.llm.step_of = reporter.step_of
     roles = ", ".join(agent.role for agent in crew.agents)
-    start = f"Cụm {crew.name} bắt đầu · {len(crew.agents)} agent ({roles}) · {len(steps)} bước"
+    start = f"Cụm {crew.name} bắt đầu · {len(crew.agents)} agent ({roles}) · {steps[0]['total']} bước"
+    if verdict.rounds:
+        start += f" · lặp tới khi đạt, tối đa {verdict.rounds} vòng sửa"
     if by_claude:
         start += " · chạy bằng Claude Code"
     if peers:
@@ -358,19 +457,25 @@ def run(spec: dict, emitter: Emitter) -> str:
     emitter.event("system", start)
     result = crew.kickoff()
     crewai_event_bus.flush(timeout=10.0)
-    return summarize(steps, list(result.tasks_output)) or (result.raw or "").strip()
+    # Việc bị bỏ qua (bước chấm đã ghi ĐẠT) không có kết quả nào.
+    ran = [(i, task.output) for i, task in enumerate(crew.tasks) if task.output is not None]
+    text = summarize(steps, ran) or (result.raw or "").strip()
+    if line := verdict.line():
+        emitter.event("system", line)
+        text = f"{line}\n\n{text}"
+    return text, verdict.unmet
 
 
 def main() -> int:
     emitter = Emitter.take_stdout()
     try:
         spec = json.loads(sys.stdin.buffer.read().decode("utf-8"))
-        text = run(spec, emitter)
+        text, unmet = run(spec, emitter)
     except SpecError as e:
         emitter.result(False, error=str(e))
         return 2
     except BaseException as e:  # kể cả KeyboardInterrupt: luôn báo kết quả trước khi thoát
         emitter.result(False, error=truncate(f"{type(e).__name__}: {e}"))
         return 1
-    emitter.result(True, text=text)
+    emitter.result(True, text=text, unmet=unmet)
     return 0

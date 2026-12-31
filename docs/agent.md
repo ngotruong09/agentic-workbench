@@ -91,6 +91,14 @@ Một **cụm** là một nhóm agent có tên riêng, cùng làm một task the
 - Phiên được lưu vào task. Bạn bình luận rồi cho chạy tiếp thì cụm chạy lại các bước trên chính phiên đó và chỉ nhận ghi chú mới, như một task giao cho một agent Claude Code.
 - Trang task có mức **Ngữ cảnh**, nút **Tóm gọn phiên** và nút mở phiên như task của một agent. Cụm đi qua nhiều agent nên phiên đầy nhanh hơn: tóm gọn khi con số lên cao.
 - Phiên cũ không còn (Claude Code đã dọn) thì trang task hỏi bạn có tóm tắt cuộc trao đổi rồi chạy tiếp không, như với một agent. Phiên mất giữa hai bước của cùng một lần chạy thì bước sau tự chạy phiên mới.
+- **Bước chấm: lặp tới khi ĐẠT.** Tick ô này ở một bước (thường là bước soát) và chọn số vòng sửa tối đa, từ 1 tới 5. Workbench tự dặn agent của bước mở đầu câu trả lời bằng `ĐẠT` hoặc `CHƯA ĐẠT`, bạn không phải viết. `ĐẠT` thì cụm dừng ngay. `CHƯA ĐẠT` thì các bước đứng sau bước chấm chạy để sửa theo nhận xét, rồi bước chấm chạy lại; cứ thế cho tới khi đạt hoặc hết số vòng. Ví dụ cụm ba bước Viết, Soát (chấm), Sửa chạy thành: viết, soát, sửa, soát, sửa, soát…
+  - Mỗi cụm có một bước chấm, và nó không phải bước cuối. Mọi bước đứng sau nó thuộc phần sửa.
+  - Cụm luôn dừng ở bước chấm. Kết quả của task mở đầu bằng một dòng kết luận, ví dụ “Kết luận: ĐẠT sau 1 vòng sửa.”
+  - Hết số vòng mà vẫn chưa đạt thì cụm dừng và task về chờ duyệt như thường, kết quả ghi rõ là chưa đạt. Task có bật **Tự nhận kết quả** thì lần này không tự nhận, để bạn xem.
+  - Câu trả lời không mở đầu bằng `ĐẠT` đều được coi là chưa đạt.
+  - Một agent trong vòng lặp ghi “CẦN HỎI:” thì cụm dừng ngay, không lặp tiếp, và task chuyển sang chờ bạn trả lời.
+  - Mỗi vòng sửa là thêm một lượt của phần sửa và một lượt chấm, nên tốn token tương ứng. Trần token của task và nút dừng vẫn có hiệu lực.
+  - Dùng được cho cả cụm chạy bằng provider chuẩn OpenAI.
 - **Bước chạy phiên riêng.** Agent sau đọc được cả cách agent trước lập luận nên dễ gật theo. Bước nào cần cái nhìn độc lập (thường là bước soát) thì tick **Bước này chạy phiên riêng** ở bước đó: agent của bước mở một phiên mới, chỉ nhận đề bài của task và kết quả các bước trước, không thấy các agent khác đã nghĩ và làm thế nào. Bước sau nó nối lại phiên chung và nhận kết quả của bước soát như thường. Phiên riêng không được giữ lại: lần chạy sau bước đó lại mở phiên mới. Bước này tốn token hơn vì agent phải tự đọc lại file.
 - **Lời dặn ở bước trước vẫn nằm trong phiên chung** nên agent của bước sau cũng đọc thấy. Điều chỉ dành cho một bước thì ghi rõ “chỉ áp dụng cho bước này”.
 - **Nên để các agent cùng một model.** Phần đã đọc của phiên chỉ được tính giá rẻ khi lần gọi sau dùng cùng model với lần gọi trước. Agent dùng model khác agent đứng trước nó thì cả phiên bị tính lại từ đầu ở bước đó.

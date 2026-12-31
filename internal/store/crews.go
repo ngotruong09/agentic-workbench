@@ -38,6 +38,10 @@ type CrewStep struct {
 	// và kết quả các bước trước, không thấy các agent khác đã lập luận ra sao; hợp với bước soát cần cái nhìn độc lập.
 	// Chỉ có nghĩa với cụm chạy bằng Claude Code.
 	Fresh bool `json:"fresh,omitempty"`
+	// Rounds > 0: đây là bước chấm của cụm, với số vòng sửa tối đa. Câu trả lời của bước mở đầu bằng ĐẠT thì cụm dừng;
+	// chưa đạt thì các bước đứng sau nó chạy (phần sửa) rồi bước chấm chạy lại, tối đa Rounds vòng. Một cụm có nhiều
+	// nhất một bước chấm.
+	Rounds int `json:"rounds,omitempty"`
 }
 
 // Crew là một cụm agent có tên riêng. Mọi agent trong cụm dùng chung một provider chuẩn OpenAI.
