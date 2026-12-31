@@ -12,6 +12,7 @@ import (
 	"workbench/internal/engine"
 	"workbench/internal/runner"
 	"workbench/internal/store"
+	"workbench/internal/testutil"
 )
 
 type crewList struct {
@@ -252,5 +253,107 @@ func TestScheduleForCrewAndSkillsOverHTTP(t *testing.T) {
 	}
 	if sc.CrewID != 0 || sc.CrewName != "" || sc.ProviderID != claudeID || sc.Model != "sonnet" || sc.Skills == nil || len(sc.Skills) != 0 || sc.SkillsMust {
 		t.Fatalf("lịch sau khi chuyển về agent: %+v", sc)
+	}
+}
+
+// Cụm có project chung: task và lịch giao cho cụm tự lấy project của cụm; cụm đổi project thì task chưa chạy đi theo,
+// task agent đã bắt đầu làm ở lại project cũ mà vẫn sửa được; project đang được cụm dùng thì không xóa được.
+func TestCrewProjectOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	shopID, _, _ := e.seed()
+	var blog store.Project
+	if code := e.call("POST", "/api/projects", map[string]any{"name": "blog", "repoPath": testutil.NewRepo(t)}, &blog); code != http.StatusCreated {
+		t.Fatalf("tạo project thứ hai: HTTP %d", code)
+	}
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1", "m2"}}, &hub)
+
+	var out struct{ Error string }
+	body := crewBody("Dev-UAT", hub.ID)
+	body["projectId"] = 9999
+	if code := e.call("POST", "/api/crews", body, &out); code != http.StatusBadRequest || !strings.Contains(out.Error, "project có sẵn cho cụm") {
+		t.Fatalf("cụm chọn project không tồn tại: %d %q", code, out.Error)
+	}
+	body["projectId"] = blog.ID
+	var crew store.Crew
+	if code := e.call("POST", "/api/crews", body, &crew); code != http.StatusCreated || crew.ProjectID != blog.ID || crew.ProjectName != "blog" {
+		t.Fatalf("tạo cụm có project: %d %+v", code, crew)
+	}
+
+	// Task giao cho cụm: project gửi lên bị thay bằng project của cụm; không gửi project cũng tạo được.
+	var ran, waiting struct{ store.Task }
+	if code := e.call("POST", "/api/tasks", map[string]any{"title": "chạy ngay", "projectId": shopID, "crewId": crew.ID, "run": true}, &ran); code != http.StatusCreated || ran.ProjectID == nil || *ran.ProjectID != blog.ID {
+		t.Fatalf("task theo project của cụm: %d %+v", code, ran.Task)
+	}
+	if code := e.call("POST", "/api/tasks", map[string]any{"title": "để đó", "crewId": crew.ID}, &waiting); code != http.StatusCreated || waiting.ProjectID == nil || *waiting.ProjectID != blog.ID {
+		t.Fatalf("task không gửi project: %d %+v", code, waiting.Task)
+	}
+	e.waitStatus(ran.ID, store.StatusReview)
+
+	// Lịch giao cho cụm cũng theo project của cụm.
+	var sc store.Schedule
+	schedule := map[string]any{"name": "rà soát", "cron": "@weekly", "prompt": "rà soát code", "projectId": shopID, "crewId": crew.ID, "enabled": false}
+	if code := e.call("POST", "/api/schedules", schedule, &sc); code != http.StatusCreated || sc.ProjectID != blog.ID {
+		t.Fatalf("lịch theo project của cụm: %d %+v", code, sc)
+	}
+
+	// Cụm đổi project: task chưa chạy đi theo, task đã chạy ở lại và vẫn sửa được tiêu đề.
+	body["projectId"] = shopID
+	if code := e.call("PUT", "/api/crews/"+itoa(crew.ID), body, &crew); code != http.StatusOK || crew.ProjectID != shopID {
+		t.Fatalf("đổi project của cụm: %d %+v", code, crew)
+	}
+	var d detail
+	if e.call("GET", "/api/tasks/"+itoa(waiting.ID), nil, &d); d.Task.ProjectID == nil || *d.Task.ProjectID != shopID {
+		t.Fatalf("task chưa chạy phải đi theo cụm: %+v", d.Task.ProjectID)
+	}
+	if code := e.call("PATCH", "/api/tasks/"+itoa(ran.ID), map[string]any{"title": "đổi tên"}, &d); code != http.StatusOK || d.Task.Title != "đổi tên" || d.Task.ProjectID == nil || *d.Task.ProjectID != blog.ID {
+		t.Fatalf("task đã chạy ở lại project cũ và vẫn sửa được: %d %+v", code, d.Task.Task)
+	}
+	var fired store.Task
+	if code := e.call("POST", "/api/schedules/"+itoa(sc.ID)+"/run", nil, &fired); code != http.StatusOK || fired.ProjectID == nil || *fired.ProjectID != shopID {
+		t.Fatalf("task do lịch tạo theo project hiện tại của cụm: %d %+v", code, fired)
+	}
+	e.waitStatus(fired.ID, store.StatusReview)
+
+	if code := e.call("DELETE", "/api/projects/"+itoa(shopID), nil, &out); code != http.StatusConflict {
+		t.Fatalf("xóa project đang được cụm dùng: HTTP %d %q", code, out.Error)
+	}
+
+	// Cụm bỏ chọn project: task lại tự chọn project như trước.
+	body["projectId"] = 0
+	if code := e.call("PUT", "/api/crews/"+itoa(crew.ID), body, &crew); code != http.StatusOK || crew.ProjectID != 0 {
+		t.Fatalf("bỏ project của cụm: %d %+v", code, crew)
+	}
+	var own struct{ store.Task }
+	if code := e.call("POST", "/api/tasks", map[string]any{"title": "tự chọn", "projectId": blog.ID, "crewId": crew.ID}, &own); code != http.StatusCreated || own.ProjectID == nil || *own.ProjectID != blog.ID {
+		t.Fatalf("cụm không có project thì task tự chọn: %d %+v", code, own.Task)
+	}
+}
+
+// Bước chạy phiên riêng: cụm chạy bằng Claude Code giữ lựa chọn này, cụm chạy bằng provider chuẩn OpenAI thì bỏ vì nó
+// không có phiên nào.
+func TestCrewStepOwnSessionOverHTTP(t *testing.T) {
+	e := newEnv(t)
+	_, claudeID, _ := e.seed()
+	var hub store.Provider
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "apiKey": "k", "models": []string{"m1", "m2"}}, &hub)
+
+	for _, c := range []struct {
+		name     string
+		provider int64
+		want     bool
+	}{{"Claude", claudeID, true}, {"Hub", hub.ID, false}} {
+		body := crewBody(c.name, c.provider)
+		for _, a := range body["agents"].([]map[string]any) {
+			delete(a, "model")
+		}
+		body["steps"].([]map[string]any)[1]["fresh"] = true
+		var crew store.Crew
+		if code := e.call("POST", "/api/crews", body, &crew); code != http.StatusCreated {
+			t.Fatalf("tạo cụm %s: HTTP %d", c.name, code)
+		}
+		if crew.Steps[0].Fresh || crew.Steps[1].Fresh != c.want {
+			t.Fatalf("cụm %s: bước chạy phiên riêng %v, cần %v: %+v", c.name, crew.Steps[1].Fresh, c.want, crew.Steps)
+		}
 	}
 }

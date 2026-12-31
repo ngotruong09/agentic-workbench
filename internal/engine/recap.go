@@ -81,9 +81,16 @@ func (j *job) recap(ctx context.Context, workdir string) (text string, talk []st
 	if len(talk) == 0 {
 		return "", nil, false
 	}
+	// Task giao cho cụm chạy bằng Claude Code: người tóm tắt là Claude Code với model mặc định của cụm, không phải cả cụm.
+	run := j.runner
+	if j.crew != nil {
+		if run = j.e.runners[store.KindClaudeCLI]; run == nil {
+			return "", nil, false
+		}
+	}
 	j.Event(runner.EventSystem, "Phiên làm việc cũ của agent không còn. Đang tóm tắt cuộc trao đổi đã lưu để agent chạy tiếp bằng phiên mới.")
 	sink := &partSink{job: j, part: j.newPart()}
-	res, err := j.runner.Run(ctx, runner.Request{
+	res, err := run.Run(ctx, runner.Request{
 		Workdir: workdir, Prompt: recapRequest(j.task, talk), Model: j.model, Effort: j.effort, MaxTurns: j.set.MaxTurns,
 		// Chỉ tóm tắt từ chữ đã lưu: không cấp tool nào (Claude Code), chỉ có tool đọc (provider chuẩn OpenAI).
 		ReadOnly: true, Tools: []string{},

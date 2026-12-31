@@ -332,6 +332,8 @@ export interface CrewStep {
   agent: string;
   description: string;
   expectedOutput: string;
+  /** Bước chạy bằng một phiên Claude Code riêng, không nối vào phiên chung của cụm. Chỉ có nghĩa với cụm chạy bằng Claude Code. */
+  fresh?: boolean;
 }
 
 export interface CrewInput {
@@ -341,6 +343,8 @@ export interface CrewInput {
   model: string;
   /** Mức effort mặc định của cụm khi chạy bằng Claude Code; rỗng = mức mặc định của provider. */
   effort: string;
+  /** Project chung của cả cụm: task giao cho cụm tự lấy project này. 0 = cụm cũ chưa chọn, task tự chọn project. */
+  projectId: number;
   agents: CrewAgent[];
   steps: CrewStep[];
   /** Id các cụm mà cụm này được giao việc sang. */
@@ -350,6 +354,7 @@ export interface CrewInput {
 export interface Crew extends CrewInput {
   id: number;
   providerName: string;
+  projectName: string;
 }
 
 /** Môi trường chạy cụm (Python và CrewAI) trên máy đang chạy workbench. */

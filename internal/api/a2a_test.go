@@ -292,7 +292,8 @@ func TestCrewRunsOnClaudeCodeEndToEnd(t *testing.T) {
 		"text: đang làm: You are Lập trình viên.",
 		"system: Bước 1 xong · 150 token",
 		"step: Bước 2/2 · Người review",
-		"text: đang làm: You are Người review.",
+		// Bước hai nối tiếp phiên của bước một: lời giao mở đầu bằng lời báo nhận vai mới.
+		"text: đang làm: (This session already contains the work done so far for this task by the members of your crew",
 		"system: Bước 2 xong · 150 token",
 	} {
 		if !strings.Contains(joined, want) {

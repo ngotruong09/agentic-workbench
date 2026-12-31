@@ -55,13 +55,16 @@ export default function SchedulesPage() {
     if (provider && !provider.models.includes(model)) setModel(provider.models[0] ?? "");
   }, [provider, model]);
 
-  const ready = name.trim() !== "" && cron.trim() !== "" && prompt.trim() !== "" && projectId > 0 && (provider || crew) !== undefined && !action.busy;
+  // Cụm có project chung: lịch giao cho cụm theo project đó và ô Project khóa lại.
+  const crewProject = crew && projects.data?.some((p) => p.id === crew.projectId) ? crew.projectId : 0;
+  const projectNow = crewProject || projectId;
+  const ready = name.trim() !== "" && cron.trim() !== "" && prompt.trim() !== "" && projectNow > 0 && (provider || crew) !== undefined && !action.busy;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (!ready) return;
     const ok = await action.run(() =>
-      api.createSchedule({ name, cron, prompt, projectId, providerId, model, crewId, skills: chosen, skillsRequired: skillsRequired && chosen.length > 0, enabled: true }),
+      api.createSchedule({ name, cron, prompt, projectId: projectNow, providerId, model, crewId, skills: chosen, skillsRequired: skillsRequired && chosen.length > 0, enabled: true }),
     );
     if (ok) {
       setName("");
@@ -117,7 +120,12 @@ export default function SchedulesPage() {
         </label>
         <label>
           Project
-          <select value={projectId} onChange={(e) => setProjectId(Number(e.target.value))}>
+          <select
+            value={projectNow}
+            onChange={(e) => setProjectId(Number(e.target.value))}
+            disabled={crewProject !== 0}
+            title={crewProject !== 0 ? `Task giao cho cụm ${crew?.name} làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent.` : undefined}
+          >
             {projects.data?.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.name}

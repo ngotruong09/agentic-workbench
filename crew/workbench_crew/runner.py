@@ -238,6 +238,7 @@ class Reporter:
         self.lock = threading.Lock()
         self.input = self.cached = self.output = self.turns = 0
         self.step_start = 0  # tổng token lúc bước hiện tại bắt đầu
+        self.current = 0  # số thứ tự (từ 1) của bước đang chạy; 0 = chưa vào bước nào
 
     def attach(self) -> None:
         handlers = {
@@ -264,6 +265,14 @@ class Reporter:
         with self.lock:
             self.external += tokens
 
+    def step_of(self, task: Any) -> int:
+        """Số thứ tự (từ 1) của bước ứng với task; không nhận ra task thì lấy bước đang chạy."""
+        i = self.index.get(id(task))
+        if i is not None:
+            return i + 1
+        with self.lock:
+            return self.current
+
     def task_started(self, source: Any, event: Any, *_: Any) -> None:
         i = self.index.get(id(getattr(event, "task", None)))
         if i is None:
@@ -271,6 +280,7 @@ class Reporter:
         step = self.steps[i]
         with self.lock:
             self.step_start = self._total()
+            self.current = i + 1
         self.emitter.event("step", f"Bước {i + 1}/{len(self.steps)} · {step['role']}\n{truncate(step['description'], 600)}")
 
     def task_completed(self, source: Any, event: Any, *_: Any) -> None:
@@ -338,6 +348,7 @@ def run(spec: dict, emitter: Emitter) -> str:
     for agent in crew.agents:
         if isinstance(agent.llm, ClaudeCodeLLM):
             agent.llm.on_usage = reporter.add_external
+            agent.llm.step_of = reporter.step_of
     roles = ", ".join(agent.role for agent in crew.agents)
     start = f"Cụm {crew.name} bắt đầu · {len(crew.agents)} agent ({roles}) · {len(steps)} bước"
     if by_claude:

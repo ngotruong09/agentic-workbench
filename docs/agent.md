@@ -64,25 +64,38 @@ Một **cụm** là một nhóm agent có tên riêng, cùng làm một task the
 
 | Provider của cụm | Mỗi bước chạy thế nào | Tool của agent |
 |---|---|---|
-| **Claude Code** | Một phiên `claude -p` riêng trong thư mục dự án, dùng gói đăng nhập sẵn có | Tool của chính Claude Code, giới hạn theo quyền của agent |
+| **Claude Code** | Một lần gọi `claude -p` trong thư mục dự án, nối tiếp phiên của bước trước, dùng gói đăng nhập sẵn có | Tool của chính Claude Code, giới hạn theo quyền của agent |
 | **Chuẩn OpenAI** | CrewAI gọi thẳng endpoint; model phải hỗ trợ gọi tool | Bộ tool file của workbench, giới hạn trong thư mục dự án |
 
 **Dựng cụm** ở trang **Cụm agent**:
 
+- **Project**: thư mục mà mọi agent của cụm làm việc. Mỗi cụm gắn với một project; cần cùng quy trình cho project khác thì dựng thêm một cụm.
 - **Agent**: vai trò, mục tiêu, bối cảnh, model (trống thì dùng model mặc định của cụm) và quyền: đọc file, ghi file, chạy lệnh. Quyền chạy lệnh chỉ có hiệu lực khi cài đặt tương ứng của provider đang bật: “Cho agent Claude Code dùng mọi tool” hoặc “Cho agent của provider chuẩn OpenAI chạy lệnh shell”.
 - **Bước**: mỗi bước giao cho một agent, chạy theo thứ tự từ trên xuống; bước sau nhận kết quả của bước trước. Viết `{yeu_cau}` trong mô tả bước để chèn đề bài của task vào đó; nếu không bước nào có `{yeu_cau}` thì đề bài được gắn vào bước đầu.
 - Nút **Điền mẫu** tạo sẵn cụm code → review → bàn giao để sửa lại.
 
-**Giao task cho cụm.** Ở Task mới, chọn người nhận **Cụm: tên cụm** và project. Task của cụm đi đúng vòng đời của task giao cho agent. Log của lần chạy chia theo từng bước, kèm số token của bước; kết quả ghi vào task là phần trả lời của từng bước.
+**Giao task cho cụm.** Ở Task mới, chọn người nhận **Cụm: tên cụm**. Ô Project tự lấy project của cụm và khóa lại; mẫu task, chuỗi, lịch, bot Telegram, nhập Excel và cổng MCP cũng vậy: task giao cho cụm luôn làm trong project của cụm, dù nơi tạo ghi project khác. Task của cụm đi đúng vòng đời của task giao cho agent. Log của lần chạy chia theo từng bước, kèm số token của bước; kết quả ghi vào task là phần trả lời của từng bước.
 
 **Các cụm gọi nhau (A2A).** Trong phần “Cụm được giao việc sang” của một cụm, chọn các cụm mà nó được phép giao việc. Agent của cụm đó có thêm tool `call_crew`; khi agent gọi, workbench chạy cụm kia theo giao thức [A2A](https://a2a-protocol.org) (JSON-RPC `message/send`) rồi trả kết quả về cho agent đã gọi. Hãy viết trong mô tả bước khi nào cần giao việc và giao cho cụm nào.
 
 - Cụm được giao làm việc trong cùng thư mục dự án với cụm gọi nó. Log của nó hiện trong cùng lần chạy, mang tên cụm; token của nó cộng vào lần chạy, nên các trần token vẫn có hiệu lực.
 - Mỗi cụm chạy bằng provider và model của chính nó.
 - Một chuỗi giao việc dài tối đa 3 cụm, một cụm không nhận việc từ chuỗi đang chờ chính nó, và mỗi lần chạy giao việc tối đa 10 lần.
+- Cụm được giao việc có phiên Claude Code riêng cho lần giao đó, không nối vào phiên của cụm gọi nó.
 - Mỗi cụm có thẻ A2A ở `/a2a/crews/{id}/.well-known/agent-card.json`. Chỉ cụm đang chạy một task mới giao việc được: workbench cấp cho nó một token dùng riêng cho lần chạy đó. Chương trình bên ngoài không khởi động được cụm qua A2A.
 
-**Cụm chạy bằng Claude Code.** Với mỗi bước, tiến trình của cụm gửi đề bài của bước (vai trò, mục tiêu, việc cần làm, kết quả các bước trước) về workbench; workbench chạy một phiên `claude -p` và trả câu trả lời cuối về cho CrewAI. Không cần dịch vụ trung gian nào khác. Log, token và trần token của phiên được tính như một task Claude Code thường.
+**Cụm chạy bằng Claude Code.** Với mỗi bước, tiến trình của cụm gửi đề bài của bước (vai trò, mục tiêu, việc cần làm, kết quả các bước trước) về workbench; workbench gọi `claude -p` và trả câu trả lời cuối về cho CrewAI. Không cần dịch vụ trung gian nào khác. Log, token và trần token được tính như một task Claude Code thường.
+
+**Các agent của cụm nối tiếp nhau trong một phiên.** Bước đầu mở một phiên Claude Code; mỗi bước sau mở lại đúng phiên đó (`--resume`) với vai trò, model, effort và quyền của agent phụ trách nó. Agent sau thấy được mọi thứ agent trước đã đọc và đã làm nên không phải tìm hiểu lại từ đầu.
+
+- Phiên được lưu vào task. Bạn bình luận rồi cho chạy tiếp thì cụm chạy lại các bước trên chính phiên đó và chỉ nhận ghi chú mới, như một task giao cho một agent Claude Code.
+- Trang task có mức **Ngữ cảnh**, nút **Tóm gọn phiên** và nút mở phiên như task của một agent. Cụm đi qua nhiều agent nên phiên đầy nhanh hơn: tóm gọn khi con số lên cao.
+- Phiên cũ không còn (Claude Code đã dọn) thì trang task hỏi bạn có tóm tắt cuộc trao đổi rồi chạy tiếp không, như với một agent. Phiên mất giữa hai bước của cùng một lần chạy thì bước sau tự chạy phiên mới.
+- **Bước chạy phiên riêng.** Agent sau đọc được cả cách agent trước lập luận nên dễ gật theo. Bước nào cần cái nhìn độc lập (thường là bước soát) thì tick **Bước này chạy phiên riêng** ở bước đó: agent của bước mở một phiên mới, chỉ nhận đề bài của task và kết quả các bước trước, không thấy các agent khác đã nghĩ và làm thế nào. Bước sau nó nối lại phiên chung và nhận kết quả của bước soát như thường. Phiên riêng không được giữ lại: lần chạy sau bước đó lại mở phiên mới. Bước này tốn token hơn vì agent phải tự đọc lại file.
+- **Lời dặn ở bước trước vẫn nằm trong phiên chung** nên agent của bước sau cũng đọc thấy. Điều chỉ dành cho một bước thì ghi rõ “chỉ áp dụng cho bước này”.
+- **Nên để các agent cùng một model.** Phần đã đọc của phiên chỉ được tính giá rẻ khi lần gọi sau dùng cùng model với lần gọi trước. Agent dùng model khác agent đứng trước nó thì cả phiên bị tính lại từ đầu ở bước đó.
+- Cụm tạo từ bản workbench cũ chưa chọn project vẫn chạy được: task tự chọn project như trước, cho tới khi bạn mở cụm ra và chọn project.
+- Cụm chạy bằng provider chuẩn OpenAI không có phiên kiểu này: mỗi bước và mỗi lần chạy lại nhận đủ đề bài.
 
 | Quyền của agent | Tool Claude Code có trong phiên |
 |---|---|
@@ -93,7 +106,7 @@ Một **cụm** là một nhóm agent có tên riêng, cùng làm một task the
 
 - Tool nằm ngoài danh sách thì không tồn tại trong phiên (cờ `--tools`), nên agent chỉ có quyền đọc không sửa được file.
 - Cụm được giao việc sang cụm khác thì phiên có thêm tool `mcp__workbench__call_crew`, do một server MCP nhỏ của workbench cung cấp (`crew/call_crew_mcp.py`). Cấu hình MCP của phiên, có chứa token của lần chạy, nằm trong một file tạm và bị xóa khi phiên kết thúc.
-- Mỗi bước là một phiên mới phải nạp lại ngữ cảnh, nên cụm tốn token hơn một agent đơn làm cùng việc.
+- Đổi project của một cụm thì các task chưa chạy của cụm chuyển theo; task agent đã bắt đầu làm ở lại project cũ, nơi có phiên và thay đổi của nó.
 
 **Cách chạy.** Mỗi lần chạy cụm là một tiến trình Python riêng (`crew/run_crew.py`), khởi động mất khoảng 10 giây. Với provider chuẩn OpenAI, API key được truyền cho tiến trình qua stdin, không ghi ra file. Telemetry và trace của CrewAI bị tắt.
 

@@ -585,7 +585,8 @@ func (j *job) setUsage(part int, pu runner.Usage) {
 	j.prog.lastEvent = j.e.now() // runner báo mức dùng cũng là một dấu hiệu nó còn chạy
 	u := j.totalLocked()
 	err := j.e.st.UpdateRunUsage(j.bg, j.run.ID, u.Input, u.Cached, u.Output, u.Cost, u.Turns)
-	// Mức đầy ngữ cảnh của phiên làm việc của task: chỉ runner chính nối vào phiên đó. Cụm agent không giữ phiên nào.
+	// Mức đầy ngữ cảnh của phiên làm việc của task: chỉ runner chính nối vào phiên đó. Với cụm agent chạy bằng Claude
+	// Code, phiên của task do từng bước nối tiếp nhau nên con số được ghi ở đó (xem partSink).
 	if err == nil && part == 0 && j.crew == nil && pu.Context > 0 && (pu.Context != j.contextTokens || pu.ContextLimit != j.contextLimit) {
 		if err = j.e.st.SetTaskContext(j.bg, j.task.ID, pu.Context, pu.ContextLimit); err == nil {
 			j.contextTokens, j.contextLimit = pu.Context, pu.ContextLimit
@@ -605,6 +606,20 @@ func (j *job) setUsage(part int, pu runner.Usage) {
 			j.cancel(errDailyCap)
 		}
 	}
+}
+
+// noteContext ghi mức đầy ngữ cảnh của phiên làm việc của task khi con số đổi.
+func (j *job) noteContext(pu runner.Usage) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if pu.Context <= 0 || (pu.Context == j.contextTokens && pu.ContextLimit == j.contextLimit) {
+		return
+	}
+	if err := j.e.st.SetTaskContext(j.bg, j.task.ID, pu.Context, pu.ContextLimit); err != nil {
+		log.Printf("ghi mức ngữ cảnh của task #%d: %v", j.task.ID, err)
+		return
+	}
+	j.contextTokens, j.contextLimit = pu.Context, pu.ContextLimit
 }
 
 func (j *job) execute(ctx context.Context, p prompts) {
@@ -699,6 +714,12 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	if err != nil {
 		return runner.Result{}, err
 	}
+	byClaude := j.provider.Kind == store.KindClaudeCLI
+	if j.crew != nil && !byClaude {
+		// Cụm chạy bằng provider chuẩn OpenAI không giữ phiên nào giữa các bước và các lần chạy. Phiên còn lưu (cụm vừa
+		// đổi từ Claude Code sang) thì bỏ qua: mỗi lần chạy nhận đủ đề bài như trước.
+		sessionID, sessionData = "", ""
+	}
 	resumed := sessionID != "" || sessionData != ""
 	prompt := p.fresh
 	// Task nối tiếp phiên của task khác: lần chạy đầu bắt đầu bằng một bản sao phiên của task đó.
@@ -713,7 +734,7 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		// Phiên cũ không còn và bạn chọn tóm tắt rồi chạy. Lựa chọn chỉ dùng cho lần chạy này: lần chạy hỏng giữa chừng
 		// thì câu hỏi hiện lại.
 		st.SetLostSession(j.bg, j.task.ID, store.LostAsk)
-		if j.crew == nil && p.again != nil {
+		if (j.crew == nil || byClaude) && p.again != nil {
 			if text, talk, ok := j.recap(ctx, workdir); ok {
 				prompt = p.again(text, talk)
 			}
@@ -722,8 +743,14 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 	var a2a *runner.A2ASpec
 	closeScope, claudeURL := func() {}, ""
 	if j.crew != nil {
-		byClaude := j.provider.Kind == store.KindClaudeCLI
-		a2a, closeScope = j.e.openScope(ctx, j, *j.crew, []int64{j.crew.ID}, workdir, byClaude, j.model, j.effort)
+		// Cụm chạy bằng Claude Code: bước đầu nối vào phiên task giữ từ lần chạy trước, các bước sau nối tiếp nhau.
+		// Bước chạy phiên riêng không có phiên chung để dựa vào nên luôn cần đủ đề bài, kể cả khi lần chạy này chỉ gửi
+		// cho cụm ghi chú mới.
+		brief := prompt
+		if resumed {
+			brief = p.fresh
+		}
+		a2a, closeScope = j.e.openScope(ctx, j, *j.crew, []int64{j.crew.ID}, workdir, byClaude, j.model, j.effort, sessionID, brief)
 		if byClaude {
 			if claudeURL = j.e.crewClaudeURL(); claudeURL == "" || a2a == nil {
 				closeScope()
@@ -782,6 +809,11 @@ func (j *job) work(ctx context.Context, p prompts) (runner.Result, error) {
 		res, err = j.runner.Run(ctx, req, j)
 	}
 	removeSkills() // ngay khi chạy xong, để skill không nằm lại trong dự án hay lọt vào kết quả của task
+	if j.crew != nil && byClaude {
+		// Phiên của cụm do engine giữ qua từng bước, tiến trình của cụm không biết tới: lấy phiên của bước cuối để lưu
+		// vào task. Rỗng khi phiên cũ của task không mở lại được.
+		res.SessionID, res.SessionData = j.e.scopeSession(a2a), ""
+	}
 	closeScope()
 	j.Usage(res.Usage)
 	res.Usage = j.total() // gồm cả phần của các cụm được giao việc

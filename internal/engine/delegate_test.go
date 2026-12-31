@@ -267,17 +267,17 @@ func TestCrewRunsEachStepWithClaudeCode(t *testing.T) {
 	var refusals []string
 	f, crewRunner, crew := claudeCrewFixture(t, func(ctx context.Context, f *fixture, req runner.Request) (string, error) {
 		token := req.A2A.Token
-		if _, err := f.e.CrewClaude(ctx, token, "khong-co", "việc"); err == nil || !strings.Contains(err.Error(), "không có agent") {
+		if _, err := f.e.CrewClaude(ctx, token, "khong-co", "việc", 0); err == nil || !strings.Contains(err.Error(), "không có agent") {
 			refusals = append(refusals, fmt.Sprint("agent lạ: ", err))
 		}
-		if _, err := f.e.CrewClaude(ctx, token, "coder", "  "); err == nil {
+		if _, err := f.e.CrewClaude(ctx, token, "coder", "  ", 0); err == nil {
 			refusals = append(refusals, "đề bài trống phải bị từ chối")
 		}
-		first, err := f.e.CrewClaude(ctx, token, "coder", "Bước 1: viết code")
+		first, err := f.e.CrewClaude(ctx, token, "coder", "Bước 1: viết code", 0)
 		if err != nil {
 			return "", err
 		}
-		second, err := f.e.CrewClaude(ctx, token, "rev", "Bước 2: review")
+		second, err := f.e.CrewClaude(ctx, token, "rev", "Bước 2: review", 0)
 		if err != nil {
 			return "", err
 		}
@@ -297,7 +297,7 @@ func TestCrewRunsEachStepWithClaudeCode(t *testing.T) {
 		t.Fatalf("yêu cầu gửi tiến trình của cụm: %+v", top)
 	}
 	if f.fake.count() != 2 {
-		t.Fatalf("mỗi bước là một phiên Claude Code: %d phiên", f.fake.count())
+		t.Fatalf("mỗi bước là một lần gọi Claude Code: %d lần", f.fake.count())
 	}
 	coder, rev := f.fake.request(0), f.fake.request(1)
 	if coder.Prompt != "Bước 1: viết code" || coder.Workdir != f.project.RepoPath || coder.Model != "sonnet" || coder.SessionID != "" || coder.MCPConfig != "" {
@@ -310,6 +310,10 @@ func TestCrewRunsEachStepWithClaudeCode(t *testing.T) {
 	if got := strings.Join(rev.Tools, ","); got != "Read,Glob,Grep,WebSearch,WebFetch" || rev.Model != "m2" {
 		t.Fatalf("agent review chỉ đọc và dùng model riêng: %s, %s", got, rev.Model)
 	}
+	// Bước sau mở lại phiên của bước trước, và được báo là nó đang nhận vai mới trong phiên đó.
+	if rev.SessionID != "phiên-1" || rev.Prompt != crewHandoff+"Bước 2: review" {
+		t.Fatalf("bước thứ hai phải nối tiếp phiên của bước thứ nhất: phiên %q, lời giao %q", rev.SessionID, rev.Prompt)
+	}
 
 	runs, _ := f.st.ListRuns(f.ctx, task.ID)
 	if len(runs) != 1 || runs[0].Status != store.RunSucceeded || runs[0].ProviderName != "cụm Dev-UAT" || runs[0].InputTokens != 200 || runs[0].Turns != 2 || runs[0].Cost != 0.5 {
@@ -319,17 +323,17 @@ func TestCrewRunsEachStepWithClaudeCode(t *testing.T) {
 	if len(comments) != 1 || comments[0].Body != "Đã ghi out.txt | Đã ghi out.txt" {
 		t.Fatalf("kết quả: %+v", comments)
 	}
-	if session, data, _ := f.st.TaskSession(f.ctx, task.ID); session != "" || data != "" {
-		t.Fatalf("cụm không nối phiên nên không lưu phiên của Claude Code: %q %q", session, data)
+	if session, data, _ := f.st.TaskSession(f.ctx, task.ID); session != "phiên-1" || data != "" {
+		t.Fatalf("phiên của bước cuối được lưu vào task để lần chạy sau nối tiếp: %q %q", session, data)
 	}
-	if _, err := f.e.CrewClaude(f.ctx, top.A2A.Token, "coder", "việc"); !errors.Is(err, ErrNoScope) {
+	if _, err := f.e.CrewClaude(f.ctx, top.A2A.Token, "coder", "việc", 0); !errors.Is(err, ErrNoScope) {
 		t.Fatalf("token của lần chạy đã xong: %v", err)
 	}
 }
 
 func TestClaudeCodeStepFailureAndCapStopTheCrew(t *testing.T) {
 	f, _, crew := claudeCrewFixture(t, func(ctx context.Context, f *fixture, req runner.Request) (string, error) {
-		turn, err := f.e.CrewClaude(ctx, req.A2A.Token, "coder", "việc")
+		turn, err := f.e.CrewClaude(ctx, req.A2A.Token, "coder", "việc", 0)
 		return turn.Text, err
 	})
 	f.fake.fn = func(context.Context, runner.Request, runner.Sink) (runner.Result, error) {
@@ -359,7 +363,7 @@ func TestClaudeCodeStepFailureAndCapStopTheCrew(t *testing.T) {
 func TestOpenAICrewCannotRunClaudeCodeSteps(t *testing.T) {
 	var got error
 	f, crews := chainFixture(t, func(ctx context.Context, f *fixture, crews map[string]store.Crew, req runner.Request, _ runner.Sink) (runner.Result, error) {
-		_, got = f.e.CrewClaude(ctx, req.A2A.Token, "coder", "việc")
+		_, got = f.e.CrewClaude(ctx, req.A2A.Token, "coder", "việc", 0)
 		return runner.Result{Text: "xong"}, nil
 	})
 	f.runToReview(f.crewTask("cụm chuẩn OpenAI", crews["Dev-UAT"].ID).ID)

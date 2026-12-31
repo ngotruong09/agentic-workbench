@@ -50,16 +50,32 @@ func (e *Engine) CompactTask(ctx context.Context, taskID int64) error {
 	if err != nil {
 		return err
 	}
+	// Task giao cho cụm: phiên là của cụm (các agent nối tiếp nhau trong một phiên Claude Code), nên người tóm gọn là
+	// Claude Code với model và mức effort mặc định của cụm.
+	providerID, model, effort, runBy := t.ProviderID, t.Model, t.Effort, ""
 	switch {
-	case t.Assignee == store.AssigneeCrew:
-		return Error("Task giao cho cụm agent không giữ phiên làm việc nào giữa các lần chạy nên không có gì để tóm gọn.")
-	case t.Assignee != store.AssigneeAgent:
+	case !store.Automated(t.Assignee):
 		return Error("Task này bạn tự làm nên không có phiên làm việc nào của agent để tóm gọn.")
 	case t.Status == store.StatusRunning || t.Status == store.StatusQueued:
 		return Error("Agent đang chạy hoặc task đang chờ tới lượt chạy. Hãy chờ agent chạy xong rồi tóm gọn.")
 	case t.Closed():
 		return Error("Task đã đóng. Hãy mở lại task rồi tóm gọn.")
-	case t.ProjectID == nil || t.ProviderID == nil:
+	case t.Assignee == store.AssigneeCrew:
+		if t.CrewID == nil {
+			return Error("Task chưa chọn cụm agent nên không tóm gọn được.")
+		}
+		c, err := e.st.GetCrew(ctx, *t.CrewID)
+		if err != nil {
+			return err
+		}
+		if p, err := e.st.GetProvider(ctx, c.ProviderID); err != nil {
+			return err
+		} else if p.Kind != store.KindClaudeCLI {
+			return Error("Task giao cho cụm agent chạy bằng provider chuẩn OpenAI không giữ phiên làm việc nào nên không có gì để tóm gọn.")
+		}
+		providerID, model, effort, runBy = &c.ProviderID, c.Model, c.Effort, "cụm "+c.Name
+	}
+	if t.ProjectID == nil || providerID == nil {
 		return Error("Task chưa có project hoặc provider nên không tóm gọn được.")
 	}
 	sessionID, sessionData, err := e.st.TaskSession(ctx, taskID)
@@ -73,9 +89,12 @@ func (e *Engine) CompactTask(ctx context.Context, taskID int64) error {
 	if err != nil {
 		return err
 	}
-	provider, err := e.st.GetProvider(ctx, *t.ProviderID)
+	provider, err := e.st.GetProvider(ctx, *providerID)
 	if err != nil {
 		return err
+	}
+	if runBy == "" {
+		runBy = provider.Name
 	}
 	run, ok := e.runners[provider.Kind]
 	if !ok || (provider.Kind != store.KindClaudeCLI && provider.Kind != store.KindOpenAI) {
@@ -102,11 +121,10 @@ func (e *Engine) CompactTask(ctx context.Context, taskID int64) error {
 	if set.TaskTokenCap > 0 && t.Tokens >= set.TaskTokenCap {
 		return errorf("Task đã dùng %s token, chạm trần %s token cho một task. Nâng trần trong Cài đặt nếu muốn tóm gọn.", Num(t.Tokens), Num(set.TaskTokenCap))
 	}
-	model := t.Model
 	if model == "" && len(provider.Models) > 0 {
 		model = provider.Models[0]
 	}
-	effort := provider.EffortFor(t.Effort)
+	effort = provider.EffortFor(effort)
 	lastSeen, err := e.st.LastRunCommentID(ctx, taskID)
 	if err != nil {
 		return err
@@ -132,14 +150,14 @@ func (e *Engine) CompactTask(ctx context.Context, taskID int64) error {
 		return err
 	}
 	// Lượt tóm gọn không đọc bình luận mới nào: mốc bình luận đã đọc giữ nguyên, lần chạy sau vẫn nhận đủ.
-	rec, ok, err := e.st.StartSideRun(ctx, taskID, t.Status, provider.Name, model, store.RunCauseCompact, lastSeen)
+	rec, ok, err := e.st.StartSideRun(ctx, taskID, t.Status, runBy, model, store.RunCauseCompact, lastSeen)
 	if err != nil {
 		return giveUp(err)
 	}
 	if !ok {
 		return giveUp(Error("Task vừa đổi trạng thái nên chưa tóm gọn được. Hãy thử lại."))
 	}
-	e.log(ctx, "compact.started", &taskID, fmt.Sprintf("Bắt đầu tóm gọn phiên làm việc của task ở lần chạy #%d bằng %s · %s.", rec.ID, provider.Name, model))
+	e.log(ctx, "compact.started", &taskID, fmt.Sprintf("Bắt đầu tóm gọn phiên làm việc của task ở lần chạy #%d bằng %s · %s.", rec.ID, runBy, model))
 
 	j := &job{
 		e: e, bg: context.WithoutCancel(root), cancel: cancel,

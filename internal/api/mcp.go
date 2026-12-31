@@ -1056,6 +1056,7 @@ func (s *server) mcpUpdateTask(ctx context.Context, a mcpArgs) (any, int64, erro
 	if err := s.cleanTask(ctx, &f); err != nil {
 		return nil, 0, err
 	}
+	keepSettledProject(task, &f)
 	if err := s.engine.Edit(ctx, id, f); err != nil {
 		return nil, 0, err
 	}

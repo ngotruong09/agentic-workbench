@@ -120,7 +120,7 @@ func TestDeleteTaskRemovesItsImages(t *testing.T) {
 // mục hình của task.
 func TestCrewStepsCanOpenCommentImages(t *testing.T) {
 	f, crewRunner, crew := claudeCrewFixture(t, func(ctx context.Context, f *fixture, req runner.Request) (string, error) {
-		turn, err := f.e.CrewClaude(ctx, req.A2A.Token, "coder", "Bước 1: sửa theo hình")
+		turn, err := f.e.CrewClaude(ctx, req.A2A.Token, "coder", "Bước 1: sửa theo hình", 0)
 		return turn.Text, err
 	})
 	task := f.crewTask("Sửa giao diện", crew.ID)

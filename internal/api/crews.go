@@ -26,21 +26,23 @@ var (
 )
 
 type crewReq struct {
-	Name        string            `json:"name"`
-	Description string            `json:"description"`
-	ProviderID  int64             `json:"providerId"`
-	Model       string            `json:"model"`
-	Effort      string            `json:"effort"` // mức effort mặc định của cụm khi chạy bằng Claude Code
-	Agents      []store.CrewAgent `json:"agents"`
-	Steps       []store.CrewStep  `json:"steps"`
-	Calls       []int64           `json:"calls"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	ProviderID  int64  `json:"providerId"`
+	Model       string `json:"model"`
+	Effort      string `json:"effort"` // mức effort mặc định của cụm khi chạy bằng Claude Code
+	// ProjectID: project chung của cả cụm, task giao cho cụm tự lấy project này. 0 = không chọn, task tự chọn project.
+	ProjectID int64             `json:"projectId"`
+	Agents    []store.CrewAgent `json:"agents"`
+	Steps     []store.CrewStep  `json:"steps"`
+	Calls     []int64           `json:"calls"`
 }
 
 // cleanCrew chuẩn hóa và kiểm tra định nghĩa cụm trước khi lưu. id là cụm đang sửa, 0 khi tạo mới.
 func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew, error) {
 	c := store.Crew{
 		ID: id, Name: strings.TrimSpace(q.Name), Description: strings.TrimSpace(q.Description),
-		ProviderID: q.ProviderID, Model: strings.TrimSpace(q.Model),
+		ProviderID: q.ProviderID, Model: strings.TrimSpace(q.Model), ProjectID: q.ProjectID,
 		Agents: []store.CrewAgent{}, Steps: []store.CrewStep{}, Calls: []int64{},
 	}
 	switch {
@@ -70,6 +72,11 @@ func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew
 	}
 	if c.Effort, err = pickEffort(provider, q.Effort); err != nil {
 		return c, err
+	}
+	if c.ProjectID != 0 {
+		if _, err := s.store.GetProject(ctx, c.ProjectID); err != nil {
+			return c, badRequest("Hãy chọn một project có sẵn cho cụm.")
+		}
 	}
 
 	if len(q.Agents) == 0 {
@@ -132,6 +139,8 @@ func (s *server) cleanCrew(ctx context.Context, id int64, q crewReq) (store.Crew
 		case len(st.Description) > maxCrewTextLen || len(st.ExpectedOutput) > maxCrewTextLen:
 			return c, badRequest(fmt.Sprintf("Mô tả của bước %d quá dài.", i+1))
 		}
+		// Phiên riêng chỉ có với Claude Code: cụm chạy bằng provider chuẩn OpenAI vốn không có phiên chung nào.
+		st.Fresh = st.Fresh && provider.Kind == store.KindClaudeCLI
 		c.Steps = append(c.Steps, st)
 	}
 
@@ -197,7 +206,8 @@ func (s *server) updateCrew(r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.store.GetCrew(r.Context(), id); err != nil {
+	old, err := s.store.GetCrew(r.Context(), id)
+	if err != nil {
 		return nil, err
 	}
 	var req crewReq
@@ -212,7 +222,23 @@ func (s *server) updateCrew(r *http.Request) (any, error) {
 		return nil, err
 	}
 	s.note(r.Context(), "crew.updated", nil, fmt.Sprintf("Sửa cụm agent %q.", c.Name))
-	return c, nil
+	return c, s.followCrewProject(r.Context(), old, c)
+}
+
+// followCrewProject chuyển các task chưa chạy của cụm sang project mới khi cụm vừa đổi project, để task giao cho cụm
+// luôn theo project của cụm. Task agent đã bắt đầu làm thì ở lại project cũ: phiên làm việc và thay đổi của nó nằm ở đó.
+func (s *server) followCrewProject(ctx context.Context, old, c store.Crew) error {
+	if c.ProjectID == 0 || c.ProjectID == old.ProjectID {
+		return nil
+	}
+	n, err := s.store.MoveCrewTasks(ctx, c.ID, c.ProjectID)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		s.note(ctx, "crew.updated", nil, fmt.Sprintf("Cụm agent %q đổi sang project %s: %d task chưa chạy của cụm chuyển theo.", c.Name, c.ProjectName, n))
+	}
+	return nil
 }
 
 func (s *server) deleteCrew(r *http.Request) (any, error) {

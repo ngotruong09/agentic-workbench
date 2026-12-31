@@ -41,7 +41,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |
 | | | `discard_task`, `delete_task` | Bỏ task; xóa hẳn task chưa từng chạy. Cả hai không làm lại được |
 | | | `delete_template` | Xóa hẳn một mẫu task, không khôi phục được. Mẫu đang là một bước của chuỗi tuần tự thì không xóa qua đây |
-| **Cụm agent** | Bật | `create_crew`, `update_crew` | Tạo cụm (agent, bước việc, cụm được gọi sang); sửa cụm có sẵn |
+| **Cụm agent** | Bật | `create_crew`, `update_crew` | Tạo cụm (project chung, agent, bước việc kể cả bước chạy phiên riêng, cụm được gọi sang); sửa cụm có sẵn |
 | **Skill** | Bật | `create_skill`, `update_skill` | Thêm skill vào thư viện; sửa mô tả hoặc nội dung skill |
 | **Lịch định kỳ** | Bật | `create_schedule` | Tạo lịch: tới giờ, lịch tự tạo task và cho agent hoặc cụm agent chạy |
 | **Project** | Bật | `create_project` | Thêm project trỏ tới một thư mục đã có trên máy (không cần dùng git) |

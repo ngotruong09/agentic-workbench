@@ -119,3 +119,66 @@ func TestCrewsRoundTrip(t *testing.T) {
 		t.Error("Automated phải đúng với agent và cụm")
 	}
 }
+
+// Cụm có project chung: lưu và đọc lại được, task chưa chạy của cụm đi theo khi cụm đổi project, và project đang được
+// cụm dùng thì không xóa được.
+func TestCrewKeepsItsProject(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(filepath.Join(t.TempDir(), "workbench.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	hub, _ := st.CreateProvider(ctx, Provider{Name: "hub", Kind: KindOpenAI, BaseURL: "https://x/v1", Models: []string{"m1"}})
+	shop, _ := st.CreateProject(ctx, "shop", `C:\shop`)
+	blog, _ := st.CreateProject(ctx, "blog", `C:\blog`)
+
+	old, err := st.SaveCrew(ctx, sampleCrew(hub.ID, "Cụm cũ"))
+	if err != nil || old.ProjectID != 0 || old.ProjectName != "" {
+		t.Fatalf("cụm không chọn project: %+v %v", old, err)
+	}
+	c := sampleCrew(hub.ID, "Dev")
+	c.ProjectID = shop.ID
+	if c, err = st.SaveCrew(ctx, c); err != nil || c.ProjectID != shop.ID || c.ProjectName != "shop" {
+		t.Fatalf("cụm có project: %+v %v", c, err)
+	}
+	if err := st.DeleteProject(ctx, shop.ID); !errors.Is(err, ErrInUse) {
+		t.Fatalf("xóa project đang được cụm dùng: %v", err)
+	}
+
+	newTask := func(title string, crewID int64) Task {
+		t.Helper()
+		task, err := st.CreateTask(ctx, NewTask{TaskFields: TaskFields{Title: title, Assignee: AssigneeCrew, ProjectID: shop.ID, CrewID: crewID}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
+	}
+	waiting, started, closed, other := newTask("chưa chạy", c.ID), newTask("đã chạy", c.ID), newTask("đã xong", c.ID), newTask("cụm khác", old.ID)
+	if err := st.SetTaskWorktree(ctx, started.ID, "", "", "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetTaskStatus(ctx, closed.ID, StatusDone, ""); err != nil {
+		t.Fatal(err)
+	}
+
+	c.ProjectID = blog.ID
+	if c, err = st.SaveCrew(ctx, c); err != nil || c.ProjectName != "blog" {
+		t.Fatalf("đổi project của cụm: %+v %v", c, err)
+	}
+	if n, err := st.MoveCrewTasks(ctx, c.ID, blog.ID); err != nil || n != 1 {
+		t.Fatalf("chỉ task chưa chạy đi theo cụm: %d %v", n, err)
+	}
+	for _, want := range []struct {
+		id      int64
+		project int64
+	}{{waiting.ID, blog.ID}, {started.ID, shop.ID}, {closed.ID, shop.ID}, {other.ID, shop.ID}} {
+		got, err := st.GetTask(ctx, want.id)
+		if err != nil || got.ProjectID == nil || *got.ProjectID != want.project {
+			t.Errorf("task #%d: project %v, muốn %d (%v)", want.id, got.ProjectID, want.project, err)
+		}
+	}
+	if n, _ := st.MoveCrewTasks(ctx, c.ID, blog.ID); n != 0 {
+		t.Errorf("gọi lại không còn gì để chuyển: %d", n)
+	}
+}

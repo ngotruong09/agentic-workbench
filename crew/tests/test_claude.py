@@ -98,6 +98,7 @@ class ClaudeCrewTest(unittest.TestCase):
         self.assertEqual(lines[-1], {"type": "result", "ok": True, "error": "", "text": "— Bước 1 · Lập trình viên —\nĐã viết api.py\n\n— Bước 2 · Người review —\nCode ổn."})
 
         self.assertEqual([r["agent"] for r in workbench.requests], ["coder", "rev"])
+        self.assertEqual([r["step"] for r in workbench.requests], [1, 2], "mỗi lượt báo số thứ tự của bước")
         self.assertEqual({r["auth"] for r in workbench.requests}, {"Bearer token-lan-chay"})
         first, second = workbench.requests[0]["prompt"], workbench.requests[1]["prompt"]
         for want in ("Lập trình viên", "Viết code", "Kỹ sư.", "Làm: Viết API chào hỏi.", "You are Claude Code running unattended", "mcp__workbench__call_crew"):

@@ -390,7 +390,7 @@ export default function TaskDetailPage(props: {
       <section id={`thread-${task.id}`} aria-labelledby={`thread-heading-${task.id}`}>
         <div className="thread-head">
           <h3 id={`thread-heading-${task.id}`}>{byAgent ? "Trao đổi" : "Nội dung và ghi chú"}</h3>
-          {task.assignee === "agent" && task.claudeSession && (
+          {byAgent && task.claudeSession && (
             <OpenSession
               open={() => api.openTaskSession(task.id)}
               disabled={busyWithAgent}
@@ -900,8 +900,9 @@ function CommentBox(props: { task: Task; noImages: string; compacting: boolean; 
   const canRun = byAgent && ["todo", "review", "waiting", "failed", "canceled"].includes(task.status);
   const closed = task.status === "done" || task.status === "discarded";
   if (closed) return null;
-  // Phiên làm việc của agent: mức đầy ngữ cảnh và nút tóm gọn. Cụm agent không giữ phiên nên không có phần này.
-  const session = task.assignee === "agent" && task.hasSession;
+  // Phiên làm việc của agent: mức đầy ngữ cảnh và nút tóm gọn. Cụm agent chạy bằng Claude Code cũng giữ một phiên chung
+  // cho các agent của nó; cụm chạy bằng provider khác thì không có phiên nào.
+  const session = byAgent && task.hasSession;
   const running = task.status === "running" || task.status === "queued";
   const full = task.contextLimit > 0 ? Math.min(100, Math.max(1, Math.round((task.contextTokens / task.contextLimit) * 100))) : 0;
 

@@ -11,7 +11,7 @@
 3. Ở trang **Task**, bấm **Task mới**, viết việc cần làm và chọn **người nhận**:
    - **Chưa gán** hoặc **Tôi**: task chỉ nằm trong danh mục, bạn tự chuyển trạng thái.
    - **Agent: tên provider**: chọn thêm model và project.
-   - **Cụm: tên cụm**: giao cho một cụm đã dựng ở trang Cụm agent.
+   - **Cụm: tên cụm**: giao cho một cụm đã dựng ở trang Cụm agent. Ô Project tự lấy project của cụm và khóa lại.
 4. Chọn phase ban đầu. Để **Đang làm** rồi bấm **Tạo và chạy ngay** thì agent vào hàng chờ luôn. Để **Cần làm** thì agent chưa chạy cho tới giờ bắt đầu của task, hoặc khi bạn bấm chạy.
 5. Khi task sang cột **Chờ duyệt**, mở task để đọc trả lời của agent và xem phần **Thay đổi**. Sau đó:
    - **Nhận kết quả**: đánh dấu task xong.
@@ -284,7 +284,7 @@ Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lầ
 
 **Task của provider chuẩn OpenAI.** Workbench tự lưu cuộc trò chuyện của task trong file database và gửi lại cả cuộc trò chuyện ở mỗi lần gọi model.
 
-**Task của cụm agent.** Cụm không nối phiên: mỗi lần chạy lại, cụm nhận lại cả đề bài kèm mọi bình luận của bạn.
+**Task của cụm agent.** Cụm chạy bằng Claude Code giữ một phiên chung: các agent của cụm nối tiếp nhau trong phiên đó, và lần chạy sau nối tiếp phiên của lần chạy trước, chỉ nhận ghi chú mới (xem [Cụm agent](agent.md#cụm-agent)). Cụm chạy bằng provider chuẩn OpenAI không nối phiên: mỗi lần chạy lại, cụm nhận lại cả đề bài kèm mọi bình luận của bạn.
 
 **Phiên chat** lưu và nối phiên theo đúng cách của task: Claude Code giữ phiên của nó và workbench chỉ giữ id phiên; với provider chuẩn OpenAI thì workbench giữ cả cuộc trò chuyện.
 
@@ -360,7 +360,7 @@ Mỗi model chỉ nhận được một lượng chữ nhất định trong mộ
 - Phần Trao đổi có thêm một dòng của Workbench: “Đã tóm gọn phần cũ của phiên (khoảng … → … token)”. Bấm vào dòng đó để đọc bản tóm tắt agent giữ lại. Dòng **Ngữ cảnh N%** giảm theo.
 - Lượt tóm gọn là một dòng trong bảng **Lần chạy** (ghi “tóm gọn phiên”), tính token như mọi lần chạy. Muốn ngừng giữa chừng thì bấm **Dừng agent**: phiên giữ nguyên như trước khi tóm gọn.
 - Phiên còn quá ngắn thì agent không tóm gọn. Khi đó không có gì thay đổi, và phần Trao đổi có một dòng nói lý do.
-- Nút chỉ có khi agent của task đang giữ một phiên (đã chạy ít nhất một lần) và mờ đi khi agent đang chạy. Task giao cho cụm agent không có nút này. Bot Telegram và cổng MCP không tóm gọn phiên của task.
+- Nút chỉ có khi agent của task đang giữ một phiên (đã chạy ít nhất một lần) và mờ đi khi agent đang chạy. Task giao cho cụm agent chạy bằng Claude Code cũng có nút này; cụm chạy bằng provider chuẩn OpenAI thì không. Bot Telegram và cổng MCP không tóm gọn phiên của task.
 
 Điều cần biết:
 
@@ -397,7 +397,7 @@ Agent chỉ chạy khi bạn bấm chạy, gửi bình luận kèm chạy tiếp
 - Trong cửa sổ lệnh, Claude Code chạy với quyền của một phiên thường trên máy bạn, không theo các giới hạn workbench đặt cho agent (ví dụ phiên chat chỉ đọc).
 - Phiên chat không gắn project chạy trong một thư mục riêng của workbench, nên cửa sổ lệnh mở ở thư mục đó chứ không phải một dự án của bạn.
 - Phiên do workbench chạy không mở được trong tiện ích Claude Code của VS Code (tiện ích chỉ mở phiên do chính nó hoặc dòng lệnh tạo), nên workbench dùng cửa sổ lệnh.
-- Chỉ có với agent Claude Code. Agent dùng provider chuẩn OpenAI và cụm agent không có phiên kiểu này. Nút chỉ có trên giao diện, không có qua Telegram hay cổng MCP.
+- Chỉ có với agent Claude Code và cụm agent chạy bằng Claude Code. Agent và cụm dùng provider chuẩn OpenAI không có phiên kiểu này. Nút chỉ có trên giao diện, không có qua Telegram hay cổng MCP.
 
 ### Dừng agent đang chạy
 

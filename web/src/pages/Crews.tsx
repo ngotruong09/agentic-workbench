@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { api, type Crew, type CrewAgent, type CrewInput, type CrewRuntime, type CrewStep, type CrewTool, type Provider } from "../api";
+import { api, type Crew, type CrewAgent, type CrewInput, type CrewRuntime, type CrewStep, type CrewTool, type Project, type Provider } from "../api";
 import { ConfirmButton, ErrorText, Icon, useAction, usePoll } from "../ui";
 
 const TOOL_LABELS: { key: CrewTool; label: string; hint: string }[] = [
@@ -122,11 +122,12 @@ function RuntimeSetup({ initial, onReady }: { initial: CrewRuntime; onReady: () 
 export default function CrewsPage() {
   const crews = usePoll(api.crews, 10000);
   const providers = usePoll(api.providers, 30000);
+  const projects = usePoll(api.projects, 30000);
   const action = useAction();
   const [editing, setEditing] = useState<Crew | "new" | null>(null);
 
   const list = crews.data?.crews ?? [];
-  // Cụm chạy được bằng cả hai loại provider: Claude Code (mỗi bước một phiên `claude -p`) và chuẩn OpenAI.
+  // Cụm chạy được bằng cả hai loại provider: Claude Code (các bước nối tiếp nhau trong một phiên) và chuẩn OpenAI.
   const usable = providers.data ?? [];
   const runtime = crews.data?.runtime;
   const nameOf = (id: number) => list.find((c) => c.id === id)?.name ?? `#${id}`;
@@ -137,6 +138,7 @@ export default function CrewsPage() {
         key={editing === "new" ? "new" : editing.id}
         crew={editing === "new" ? null : editing}
         providers={usable}
+        projects={projects.data ?? []}
         others={list.filter((c) => editing === "new" || c.id !== editing.id)}
         onClose={() => setEditing(null)}
         onSaved={() => {
@@ -173,12 +175,16 @@ export default function CrewsPage() {
               <span className="row-title">{c.name}</span>
               <span className="muted small">
                 {c.providerName} · {c.model}
+                {c.projectName && ` · project ${c.projectName}`}
               </span>
             </span>
             {c.description && <span className="muted small">{c.description}</span>}
             <ol className="crew-flow" aria-label={`Các bước của cụm ${c.name}`}>
               {c.steps.map((s, i) => (
-                <li key={i}>{c.agents.find((a) => a.key === s.agent)?.role ?? "?"}</li>
+                <li key={i} title={s.fresh ? "Bước này chạy phiên riêng" : undefined}>
+                  {c.agents.find((a) => a.key === s.agent)?.role ?? "?"}
+                  {s.fresh && " (phiên riêng)"}
+                </li>
               ))}
             </ol>
             {c.calls.length > 0 && <span className="muted small">Được giao việc sang: {c.calls.map(nameOf).join(", ")}</span>}
@@ -201,14 +207,15 @@ export default function CrewsPage() {
   );
 }
 
-function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: Crew[]; onClose: () => void; onSaved: () => void }) {
-  const { crew, providers, others } = props;
+function CrewEditor(props: { crew: Crew | null; providers: Provider[]; projects: Project[]; others: Crew[]; onClose: () => void; onSaved: () => void }) {
+  const { crew, providers, projects, others } = props;
   const action = useAction();
   const [name, setName] = useState(crew?.name ?? "");
   const [description, setDescription] = useState(crew?.description ?? "");
   const [providerId, setProviderId] = useState(crew?.providerId ?? providers[0]?.id ?? 0);
   const [model, setModel] = useState(crew?.model ?? "");
   const [effort, setEffort] = useState(crew?.effort ?? "");
+  const [projectId, setProjectId] = useState(crew?.projectId ?? 0);
   const [agents, setAgents] = useState<CrewAgent[]>(crew?.agents ?? [blankAgent("a1")]);
   const [steps, setSteps] = useState<CrewStep[]>(crew?.steps ?? [blankStep("a1")]);
   const [calls, setCalls] = useState<number[]>(crew?.calls ?? []);
@@ -247,6 +254,7 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
 
   let problem = "";
   if (name.trim() === "") problem = "Đặt tên cho cụm.";
+  else if (!projects.some((p) => p.id === projectId)) problem = "Chọn project cho cụm.";
   else if (agents.some((a) => a.role.trim() === "")) problem = "Mỗi agent cần có vai trò.";
   else if (steps.length === 0) problem = "Cụm cần ít nhất một bước.";
   else if (steps.some((s) => !agents.some((a) => a.key === s.agent))) problem = "Mỗi bước cần một agent phụ trách.";
@@ -263,8 +271,9 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
       providerId,
       model: defaultModel,
       effort: defaultEffort,
+      projectId,
       agents: agents.map((a) => ({ ...a, effort: efforts.length === 0 ? "" : (a.effort ?? "") })),
-      steps,
+      steps: steps.map((s) => ({ ...s, fresh: provider?.kind === "claude_cli" && (s.fresh ?? false) })),
       calls,
     };
     const ok = await action.run(() => (crew ? api.updateCrew(crew.id, input) : api.createCrew(input)));
@@ -293,6 +302,27 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
           Mô tả
           <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={2} placeholder="Cụm này nhận loại việc gì và trả ra gì." />
         </label>
+        <label>
+          Project
+          <select
+            value={projectId}
+            onChange={(e) => setProjectId(Number(e.target.value))}
+            required
+            title="Mọi agent của cụm làm việc trong thư mục của project này. Task giao cho cụm tự lấy project này."
+          >
+            <option value={0}>Chọn project</option>
+            {projects.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        {projects.length === 0 && (
+          <p className="banner banner-warn">
+            Chưa có project nào. Vào <a href="#/settings">Cài đặt</a> để khai báo thư mục mà cụm sẽ làm việc.
+          </p>
+        )}
         <div className="pair">
           <label>
             Provider
@@ -337,7 +367,7 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
         </div>
         {provider?.kind === "claude_cli" ? (
           <p className="muted small">
-            Mỗi bước của cụm là một phiên Claude Code riêng (<code>claude -p</code>), dùng gói đăng nhập sẵn có của bạn. Quyền của từng agent quyết định tool Claude
+            Các agent của cụm nối tiếp nhau trong cùng một phiên Claude Code, dùng gói đăng nhập sẵn có của bạn. Quyền của từng agent quyết định tool Claude
             Code được dùng trong bước đó; quyền chạy lệnh chỉ có hiệu lực khi bật “Cho agent Claude Code dùng mọi tool” trong Cài đặt.
           </p>
         ) : (
@@ -360,7 +390,15 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
                 </label>
                 <label>
                   Model
-                  <select value={a.model} onChange={(e) => setAgent(i, { model: e.target.value })}>
+                  <select
+                    value={a.model}
+                    onChange={(e) => setAgent(i, { model: e.target.value })}
+                    title={
+                      provider?.kind === "claude_cli"
+                        ? "Các agent của cụm nối tiếp nhau trong một phiên. Agent dùng model khác agent đứng trước thì phần đã đọc của phiên phải tính tiền lại từ đầu, nên để các agent cùng model sẽ tốn ít token hơn."
+                        : undefined
+                    }
+                  >
                     <option value="">Theo cụm ({defaultModel || "chưa có"})</option>
                     {withCurrent(a.model).map((m) => (
                       <option key={m} value={m}>
@@ -472,6 +510,15 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; others: C
                 Đầu ra mong đợi (không bắt buộc)
                 <input value={s.expectedOutput} onChange={(e) => setStep(i, { expectedOutput: e.target.value })} />
               </label>
+              {provider?.kind === "claude_cli" && (
+                <label
+                  className="check"
+                  title="Agent của bước này bắt đầu một phiên mới: chỉ nhận đề bài và kết quả các bước trước, không thấy các agent khác đã nghĩ và làm thế nào. Hợp với bước soát cần cái nhìn độc lập. Tốn token hơn vì agent phải tự đọc lại file."
+                >
+                  <input type="checkbox" checked={s.fresh ?? false} onChange={(e) => setStep(i, { fresh: e.target.checked })} />
+                  Bước này chạy phiên riêng
+                </label>
+              )}
             </li>
           ))}
         </ol>

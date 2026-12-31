@@ -56,7 +56,7 @@ func TestTaskEffortReachesClaudeCode(t *testing.T) {
 func TestCrewAgentsUseTheirEffort(t *testing.T) {
 	f, _, crew := claudeCrewFixture(t, func(ctx context.Context, f *fixture, req runner.Request) (string, error) {
 		for _, key := range []string{"coder", "rev"} {
-			if _, err := f.e.CrewClaude(ctx, req.A2A.Token, key, "việc của "+key); err != nil {
+			if _, err := f.e.CrewClaude(ctx, req.A2A.Token, key, "việc của "+key, 0); err != nil {
 				return "", err
 			}
 		}

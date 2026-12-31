@@ -450,6 +450,9 @@ var migrations = []string{
 	// token agent đang mang theo và sức chứa), 0 = chưa biết. Trang task hiện con số này cạnh nút tóm gọn phiên.
 	`ALTER TABLE tasks ADD COLUMN context_tokens INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE tasks ADD COLUMN context_limit  INTEGER NOT NULL DEFAULT 0`,
+	// crews.project_id: project chung của cả cụm. Task giao cho cụm tự lấy project này, để mọi agent của cụm làm trong
+	// cùng một thư mục và nối tiếp được phiên của nhau. NULL = cụm tạo từ bản cũ, task tự chọn project như trước.
+	`ALTER TABLE crews ADD COLUMN project_id INTEGER REFERENCES projects(id)`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

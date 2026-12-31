@@ -1,4 +1,8 @@
-"""LLM của CrewAI chạy bằng Claude Code: mỗi lượt gọi là một phiên `claude -p` do server Go của workbench chạy."""
+"""LLM của CrewAI chạy bằng Claude Code: mỗi lượt gọi là một lần `claude -p` do server Go của workbench chạy.
+
+Server Go cho các lượt của một cụm nối tiếp nhau trong cùng một phiên Claude Code; ở đây không cần biết tới phiên.
+Mỗi lượt gửi kèm số thứ tự của bước, để server biết bước nào được đặt chạy phiên riêng.
+"""
 
 from __future__ import annotations
 
@@ -41,6 +45,8 @@ class ClaudeCodeLLM(BaseLLM):
     token: str = Field(repr=False)
     agent_key: str
     on_usage: Callable[[int], None] | None = Field(default=None, exclude=True, repr=False)
+    # Trả về số thứ tự (từ 1) của bước mà task đang chạy thuộc về; 0 khi không rõ.
+    step_of: Callable[[Any], int] | None = Field(default=None, exclude=True, repr=False)
 
     def call(
         self,
@@ -58,7 +64,11 @@ class ClaudeCodeLLM(BaseLLM):
                 response = http.post(
                     self.url,
                     headers={"Authorization": f"Bearer {self.token}"},
-                    json={"agent": self.agent_key, "prompt": flatten(messages)},
+                    json={
+                        "agent": self.agent_key,
+                        "prompt": flatten(messages),
+                        "step": self.step_of(from_task) if self.step_of is not None else 0,
+                    },
                 )
         except httpx.HTTPError as e:
             raise RuntimeError(f"không gọi được workbench để chạy Claude Code: {e}") from e

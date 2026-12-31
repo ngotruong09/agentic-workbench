@@ -95,6 +95,10 @@ func (e *Engine) fire(ctx context.Context, sc store.Schedule) (store.Task, error
 	}
 	if sc.CrewID != 0 {
 		fields.Assignee, fields.CrewID, fields.ProviderID, fields.Model = store.AssigneeCrew, sc.CrewID, 0, ""
+		// Cụm có project chung thì task giao cho cụm theo project đó, kể cả khi cụm đổi project sau lúc đặt lịch.
+		if crew, err := e.st.GetCrew(ctx, sc.CrewID); err == nil && crew.ProjectID != 0 {
+			fields.ProjectID = crew.ProjectID
+		}
 	}
 	// Skill bị xóa khỏi thư viện sau khi đặt lịch thì bỏ qua, lịch vẫn chạy với các skill còn lại.
 	var skills []string

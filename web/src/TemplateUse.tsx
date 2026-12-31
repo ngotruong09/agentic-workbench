@@ -44,6 +44,18 @@ export function stepPlan(t: TaskTemplate, own: TaskChoice, wide: TaskChoice): Pl
   return f;
 }
 
+/** Project chung của cụm đang được giao (0 = không có): task giao cho cụm làm trong project đó, không theo project đã chọn. */
+function crewProject(f: Pick<Plan, "assignee" | "crewId">, lists: Lists) {
+  const id = f.assignee === "crew" ? (lists.crews.find((c) => c.id === f.crewId)?.projectId ?? 0) : 0;
+  return lists.projects.some((p) => p.id === id) ? id : 0;
+}
+
+/** Task sắp tạo sau khi áp project của cụm, như workbench sẽ làm lúc tạo. */
+function settled(f: Plan, lists: Lists): Plan {
+  const id = crewProject(f, lists);
+  return id !== 0 ? { ...f, projectId: id } : f;
+}
+
 function whoLabel(f: Pick<Plan, "assignee" | "providerId" | "crewId" | "model">, lists: Lists) {
   if (f.assignee === "agent") {
     const p = lists.providers.find((x) => x.id === f.providerId);
@@ -62,7 +74,8 @@ function projectLabel(id: number, lists: Lists) {
 }
 
 /** Một dòng tả task sắp tạo: người nhận, project, ưu tiên. */
-export function planLabel(f: Plan, lists: Lists) {
+export function planLabel(plan: Plan, lists: Lists) {
+  const f = settled(plan, lists);
   return `${whoLabel(f, lists)} · ${projectLabel(f.projectId, lists)} · ưu tiên ${PRIORITY_LABELS[f.priority].toLowerCase()}`;
 }
 
@@ -78,7 +91,8 @@ export function choiceLabel(c: TaskChoice, lists: Lists) {
 }
 
 /** Lý do task này chưa tạo được, nếu có. */
-function planProblem(f: Plan, lists: Lists) {
+function planProblem(plan: Plan, lists: Lists) {
+  const f = settled(plan, lists);
   if (f.projectId !== 0 && !lists.projects.some((p) => p.id === f.projectId)) return "project đã bị xóa";
   if (f.assignee === "agent" && !lists.providers.some((p) => p.id === f.providerId)) return "agent đã bị xóa";
   if (f.assignee === "crew" && !lists.crews.some((c) => c.id === f.crewId)) return "cụm agent đã bị xóa";
@@ -113,6 +127,8 @@ export function ChoiceFields(
   // Thứ đang chọn mà đã bị xóa vẫn hiện trong ô, để bạn thấy và chọn lại.
   const lostProject = value.projectId !== 0 && !projects.some((p) => p.id === value.projectId);
   const lostWho = (value.assignee === "agent" && !provider) || (value.assignee === "crew" && !crews.some((c) => c.id === value.crewId));
+  // Giao cho cụm có project chung: ô Project hiện project của cụm và khóa lại.
+  const fixedProject = crewProject(value, props);
 
   function setWho(next: string) {
     if (next.startsWith("agent:")) {
@@ -130,9 +146,14 @@ export function ChoiceFields(
     <div className="pair">
       <label>
         Project
-        <select value={value.projectId} disabled={disabled} onChange={(e) => props.onChange({ ...value, projectId: Number(e.target.value) })}>
+        <select
+          value={fixedProject || value.projectId}
+          disabled={disabled || fixedProject !== 0}
+          title={fixedProject !== 0 ? "Task giao cho cụm này làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent." : undefined}
+          onChange={(e) => props.onChange({ ...value, projectId: Number(e.target.value) })}
+        >
           <option value={0}>{blank.project}</option>
-          {lostProject && <option value={value.projectId}>(project đã bị xóa)</option>}
+          {lostProject && fixedProject === 0 && <option value={value.projectId}>(project đã bị xóa)</option>}
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -321,7 +342,7 @@ export function UseTemplateDialog(props: Lists & { template: TaskTemplate; onClo
   }, []);
 
   const auto = isAuto(choice.assignee);
-  const problem = auto && choice.projectId === 0 ? "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc." : "";
+  const problem = auto && choice.projectId === 0 && crewProject(choice, props) === 0 ? "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc." : "";
   const blocked = action.busy || problem !== "";
 
   async function create(run: boolean) {

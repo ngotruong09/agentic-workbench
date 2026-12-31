@@ -228,6 +228,10 @@ export function TaskDialog(props: {
   // Agent đã bắt đầu làm, hoặc task đã đóng: backend chỉ cho sửa các trường không đổi đề bài.
   const closed = task?.status === "done" || task?.status === "discarded";
   const locked = task !== null && (task.worktree !== "" || task.baseSha !== "" || closed || (isAuto && (task.status === "review" || task.status === "waiting")));
+  // Cụm có project chung: task giao cho cụm tự lấy project đó và ô Project khóa lại. Task agent đã bắt đầu làm thì ở lại
+  // project cũ của nó.
+  const crewProject = crew && !locked && projects.some((p) => p.id === crew.projectId) ? crew.projectId : 0;
+  const projectNow = crewProject || projectId;
   const runsNow = isAuto && !tpl && (task === null ? phase === "doing" : starting === true);
   const candidates = (props.openTasks ?? []).filter((t) => t.id !== task?.id);
   // Task đang chọn mà không còn mở (đã xong) vẫn hiện để bạn bỏ chọn được.
@@ -283,7 +287,7 @@ export function TaskDialog(props: {
   }
 
   let problem = "";
-  if (isAuto && projectId === 0 && !tpl) problem = "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.";
+  if (isAuto && projectNow === 0 && !tpl) problem = "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.";
   else if (starting && who === "") problem = "Chọn người nhận để bắt đầu làm task này.";
   else if (dueClock !== "" && dueDay === "") problem = "Hạn chót có giờ thì cần chọn cả ngày.";
   else if (files.length > 0 && noFiles) problem = "Agent đang chọn chỉ đọc được chữ nên không nhận file đính kèm. Hãy bỏ các file, hoặc giao cho Claude Code.";
@@ -299,7 +303,7 @@ export function TaskDialog(props: {
       assignee: (isAgent ? "agent" : isCrew ? "crew" : who) as Assignee,
       priority,
       dueDate: dueDay === "" ? "" : dueClock === "" ? dueDay : `${dueDay}T${dueClock}`,
-      projectId,
+      projectId: projectNow,
       providerId,
       crewId,
       model: isAgent ? model : "",
@@ -589,12 +593,17 @@ export function TaskDialog(props: {
         {crew && (
           <p className="muted small">
             Cụm {crew.name} chạy {crew.steps.length} bước nối tiếp: {crew.steps.map((s) => crew.agents.find((a) => a.key === s.agent)?.role ?? "?").join(" → ")}.
-            Provider {crew.providerName} · {crew.model}. Mỗi bước là một agent riêng nên tốn token hơn một agent đơn.
+            Provider {crew.providerName} · {crew.model}.
           </p>
         )}
         <label>
           Project{isAuto && !tpl ? "" : " (không bắt buộc)"}
-          <select value={projectId} onChange={(e) => setProjectId(Number(e.target.value))} disabled={locked}>
+          <select
+            value={projectNow}
+            onChange={(e) => setProjectId(Number(e.target.value))}
+            disabled={locked || crewProject !== 0}
+            title={crewProject !== 0 ? `Task giao cho cụm ${crew?.name} làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent.` : undefined}
+          >
             <option value={0}>{tpl && isAuto ? "Để trống, chọn khi tạo task" : "Không có"}</option>
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -603,7 +612,7 @@ export function TaskDialog(props: {
             ))}
           </select>
         </label>
-        {tpl && isAuto && projectId === 0 && (
+        {tpl && isAuto && projectNow === 0 && (
           <p className="muted small">Mẫu để trống project thì mỗi lần tạo task từ mẫu, hoặc từ chuỗi có mẫu này, bạn chọn project lúc đó.</p>
         )}
         {isAuto && !tpl && projects.length === 0 && (

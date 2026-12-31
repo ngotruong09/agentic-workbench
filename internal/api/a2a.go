@@ -189,12 +189,13 @@ func (s *server) crewClaude(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Agent  string `json:"agent"`
 		Prompt string `json:"prompt"`
+		Step   int    `json:"step"` // số thứ tự của bước trong cụm, từ 1; 0 = bên gọi không biết
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, maxStepBytes)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "body không phải JSON hợp lệ")
 		return
 	}
-	turn, err := s.engine.CrewClaude(r.Context(), strings.TrimSpace(token), req.Agent, req.Prompt)
+	turn, err := s.engine.CrewClaude(r.Context(), strings.TrimSpace(token), req.Agent, req.Prompt, req.Step)
 	if errors.Is(err, engine.ErrNoScope) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeErr(w, http.StatusUnauthorized, err.Error())

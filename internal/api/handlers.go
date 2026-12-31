@@ -529,6 +529,13 @@ func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveP
 	if f.Skills == "" {
 		f.SkillsMust = false
 	}
+	if f.Assignee == store.AssigneeCrew {
+		// Cụm có project chung thì task giao cho cụm tự lấy project đó, không theo project gửi lên: mọi agent của cụm
+		// làm trong cùng một thư mục. Cụm tạo từ bản cũ chưa chọn project thì task tự chọn như trước.
+		if crew, err := s.store.GetCrew(ctx, f.CrewID); err == nil && crew.ProjectID != 0 {
+			f.ProjectID = crew.ProjectID
+		}
+	}
 	if f.ProjectID == 0 && mustHaveProject {
 		return projectError{"Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc."}
 	}
@@ -555,6 +562,17 @@ func (s *server) cleanFields(ctx context.Context, f *store.TaskFields, mustHaveP
 		return err
 	}
 	return nil
+}
+
+// keepSettledProject giữ nguyên project của một task giao cho cụm khi task đã không còn đi theo cụm được nữa: agent đã
+// bắt đầu làm (phiên làm việc và thay đổi của task nằm trong thư mục cũ) hoặc task đã đóng. Cụm đổi project sau đó thì
+// các trường khác của task vẫn sửa được như thường. Gọi sau cleanTask khi sửa một task có sẵn.
+func keepSettledProject(t store.Task, f *store.TaskFields) {
+	cur := t.Fields()
+	settled := t.Worktree != "" || t.BaseSHA != "" || t.Closed()
+	if settled && cur.ProjectID != 0 && f.Assignee == store.AssigneeCrew && cur.Assignee == store.AssigneeCrew && f.CrewID == cur.CrewID {
+		f.ProjectID = cur.ProjectID
+	}
 }
 
 // pickEffort kiểm mức effort đã chọn cho một agent chạy bằng provider p. Để trống thì lấy mức đứng đầu danh sách của
@@ -762,6 +780,7 @@ func (s *server) updateTask(r *http.Request) (any, error) {
 		if err := s.cleanTask(ctx, &f); err != nil {
 			return err
 		}
+		keepSettledProject(task, &f)
 		// Không sửa trường nào (chỉ đổi thứ tự, phiên nối tiếp, trạng thái hoặc cho chạy) thì bỏ qua bước sửa: bước đó
 		// từ chối mọi task đang trong hàng chờ, trong khi nối phiên cho task đang chờ lượt là việc được phép.
 		if f != task.Fields() {
@@ -1098,6 +1117,12 @@ func (s *server) cleanSchedule(ctx context.Context, req scheduleReq) (store.Sche
 	next, err := s.engine.NextRun(sc.Cron)
 	if err != nil {
 		return sc, badRequest(err.Error())
+	}
+	if sc.CrewID != 0 {
+		// Cụm có project chung thì lịch giao cho cụm theo project đó, như mọi task giao cho cụm.
+		if crew, err := s.store.GetCrew(ctx, sc.CrewID); err == nil && crew.ProjectID != 0 {
+			sc.ProjectID = crew.ProjectID
+		}
 	}
 	if _, err := s.store.GetProject(ctx, sc.ProjectID); err != nil {
 		return sc, badRequest("Hãy chọn một project có sẵn.")

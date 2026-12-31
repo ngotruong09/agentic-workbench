@@ -58,7 +58,7 @@ func TestOpenTaskSession(t *testing.T) {
 	}
 	// Task không giao cho agent thì không có phiên Claude Code.
 	mine := f.create(store.TaskFields{Title: "Tự làm", Assignee: store.AssigneeMe})
-	refused(t, second(f.e.OpenTaskSession(f.ctx, mine.ID)), "Chỉ task giao cho một agent chạy bằng Claude Code")
+	refused(t, second(f.e.OpenTaskSession(f.ctx, mine.ID)), "Chỉ task giao cho một agent hoặc một cụm agent chạy bằng Claude Code")
 	// Mã phiên có ký tự lạ không được đưa vào dòng lệnh.
 	if err := f.st.SetTaskSession(f.ctx, task.ID, "abc & calc", ""); err != nil {
 		t.Fatal(err)

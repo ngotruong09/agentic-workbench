@@ -184,6 +184,7 @@ func TestMCPManageCrewSkillScheduleProject(t *testing.T) {
 		Agents   []store.CrewAgent `json:"agents"`
 		Steps    []store.CrewStep  `json:"steps"`
 		Calls    []string          `json:"calls"`
+		Project  string            `json:"project"`
 	}
 	text, failed := c.tool("create_crew", crew, &got)
 	if failed || got.Assignee != "Cụm Dev-UAT" || got.Provider != "hub" || got.Model != "m1" || len(got.Agents) != 2 || len(got.Steps) != 2 ||
@@ -231,6 +232,22 @@ func TestMCPManageCrewSkillScheduleProject(t *testing.T) {
 	}
 	if text, failed = c.tool("get_crew", map[string]any{"name": "Dev-UAT"}, nil); !failed || !strings.Contains(text, "Không có cụm agent") {
 		t.Errorf("get_crew tên cũ: failed=%v %s", failed, text)
+	}
+	// Project chung của cụm: chọn theo tên, sửa trường khác thì giữ nguyên, chuỗi rỗng là bỏ chọn.
+	if got.Project != "" {
+		t.Errorf("cụm chưa chọn project: %q", got.Project)
+	}
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Dev-PROD", "project": "khong-co"}, nil); !failed || !strings.Contains(text, `Không có project tên "khong-co"`) {
+		t.Errorf("project lạ: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Dev-PROD", "project": "REPO"}, &got); failed || got.Project != "repo" {
+		t.Errorf("chọn project cho cụm: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Dev-PROD", "description": "mới"}, &got); failed || got.Project != "repo" {
+		t.Errorf("sửa trường khác phải giữ project: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Dev-PROD", "project": ""}, &got); failed || got.Project != "" {
+		t.Errorf("bỏ chọn project: failed=%v %s", failed, text)
 	}
 	if text, failed = c.tool("get_crew", map[string]any{"name": "Điều phối"}, &got); failed || strings.Join(got.Calls, ",") != "Dev-PROD" {
 		t.Errorf("cụm gọi sang phải theo tên mới: failed=%v %s", failed, text)

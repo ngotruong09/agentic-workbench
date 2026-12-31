@@ -32,6 +32,7 @@ func crewProps() map[string]any {
 		"description": pStr("Mô tả ngắn: cụm này làm loại việc gì."),
 		"provider":    pStr("Tên provider mà mọi agent trong cụm dùng (xem list_assignees): Claude Code hoặc một provider chuẩn OpenAI."),
 		"model":       pStr("Model mặc định của cụm. Bỏ trống thì lấy model đầu tiên của provider."),
+		"project":     pStr("Tên project chung của cả cụm (xem list_projects): mọi task giao cho cụm làm trong project này, không theo project ghi ở task. Chuỗi rỗng là không chọn, khi đó mỗi task tự chọn project."),
 		"agents": pObjects("Các agent trong cụm, tối đa 12.", map[string]any{
 			"key":       pStr("Mã ngắn để các bước trỏ tới, duy nhất trong cụm: chỉ gồm chữ thường không dấu, số, gạch ngang, gạch dưới."),
 			"role":      pStr("Vai trò, ví dụ “Lập trình viên backend”."),
@@ -44,6 +45,7 @@ func crewProps() map[string]any {
 			"agent":          pStr("Mã (key) của agent phụ trách bước này."),
 			"description":    pStr("Việc cần làm ở bước này. Viết {yeu_cau} ở chỗ cần chèn nội dung giao việc của task."),
 			"expectedOutput": pStr("Kết quả mong đợi của bước."),
+			"fresh":          pBool("true: bước chạy bằng một phiên Claude Code riêng, agent chỉ nhận đề bài và kết quả các bước trước, không thấy các agent khác đã lập luận ra sao. Hợp với bước soát cần cái nhìn độc lập. Chỉ có hiệu lực với cụm chạy bằng Claude Code."),
 		}, "agent", "description"),
 		"calls": pList("Tên các cụm khác mà cụm này được giao việc sang."),
 	}
@@ -300,7 +302,7 @@ func mcpMoreTools() []mcpTool {
 			props: map[string]any{
 				"name":           pStr("Tên lịch; cũng là tiêu đề của các task mà lịch tạo ra."),
 				"cron":           pStr("Khi nào chạy, theo giờ của máy chạy workbench: biểu thức cron 5 trường “phút giờ ngày tháng thứ” (ví dụ “5 14 * * 1-5” là 14 giờ 05 từ thứ Hai tới thứ Sáu), hoặc dạng @daily, @hourly, @every 2h."),
-				"project":        pStr("Tên project mà task của lịch làm việc trong đó (xem list_projects)."),
+				"project":        pStr("Tên project mà task của lịch làm việc trong đó (xem list_projects). Lịch giao cho một cụm đã có project chung thì task theo project của cụm."),
 				"assignee":       pStr(`Ai làm, đúng như trường assignee của list_assignees: "Cụm <tên cụm>" hoặc "<tên provider> · <model>".`),
 				"prompt":         pStr("Nội dung giao việc của mỗi task mà lịch tạo ra."),
 				"skills":         pList("Tên các skill trong thư viện mà task của lịch được dùng."),
@@ -451,7 +453,7 @@ func mcpCrewView(c store.Crew, all []store.Crew) map[string]any {
 	}
 	return map[string]any{
 		"name": c.Name, "assignee": "Cụm " + c.Name, "description": c.Description, "provider": c.ProviderName, "model": c.Model,
-		"agents": c.Agents, "steps": c.Steps, "calls": calls,
+		"project": c.ProjectName, "agents": c.Agents, "steps": c.Steps, "calls": calls,
 	}
 }
 
@@ -480,6 +482,23 @@ func (s *server) mcpCrewFields(ctx context.Context, a mcpArgs, q *crewReq, all [
 	if a.has("model") {
 		q.Model = a.text("model")
 	}
+	if a.has("project") {
+		q.ProjectID = 0
+		if name := a.text("project"); name != "" {
+			projects, err := s.store.ListProjects(ctx)
+			if err != nil {
+				return err
+			}
+			p, n := named(projects, name, func(p store.Project) string { return p.Name })
+			switch {
+			case n == 0:
+				return badRequest(fmt.Sprintf("Không có project tên %q. Gọi list_projects để xem các project đang có.", name))
+			case n > 1:
+				return badRequest(fmt.Sprintf("Có %d project cùng tên %q.", n, name))
+			}
+			q.ProjectID = p.ID
+		}
+	}
 	if a.has("agents") {
 		var agents []store.CrewAgent
 		if err := a.decode("agents", &agents); err != nil {
@@ -499,7 +518,7 @@ func (s *server) mcpCrewFields(ctx context.Context, a mcpArgs, q *crewReq, all [
 	if a.has("steps") {
 		var steps []store.CrewStep
 		if err := a.decode("steps", &steps); err != nil {
-			return badRequest("steps phải là một mảng các đối tượng {agent, description, expectedOutput}.")
+			return badRequest("steps phải là một mảng các đối tượng {agent, description, expectedOutput, fresh}.")
 		}
 		q.Steps = steps
 	}
@@ -522,6 +541,12 @@ func (s *server) mcpSaveCrew(ctx context.Context, tool string, id int64, q crewR
 	if err != nil {
 		return nil, 0, err
 	}
+	var old store.Crew
+	if id != 0 {
+		if old, err = s.store.GetCrew(ctx, id); err != nil {
+			return nil, 0, err
+		}
+	}
 	if c, err = s.store.SaveCrew(ctx, c); err != nil {
 		return nil, 0, err
 	}
@@ -529,6 +554,9 @@ func (s *server) mcpSaveCrew(ctx context.Context, tool string, id int64, q crewR
 		s.mcpNote(ctx, tool, nil, fmt.Sprintf("tạo cụm agent %q (%d agent, %d bước).", c.Name, len(c.Agents), len(c.Steps)))
 	} else {
 		s.mcpNote(ctx, tool, nil, fmt.Sprintf("sửa cụm agent %q.", c.Name))
+		if err := s.followCrewProject(ctx, old, c); err != nil {
+			return nil, 0, err
+		}
 	}
 	saved, all, err := s.mcpCrewNamed(ctx, c.Name)
 	if err != nil {
@@ -558,7 +586,7 @@ func (s *server) mcpUpdateCrew(ctx context.Context, a mcpArgs) (any, int64, erro
 		return nil, 0, err
 	}
 	q := crewReq{
-		Name: c.Name, Description: c.Description, ProviderID: c.ProviderID, Model: c.Model, Effort: c.Effort,
+		Name: c.Name, Description: c.Description, ProviderID: c.ProviderID, Model: c.Model, Effort: c.Effort, ProjectID: c.ProjectID,
 		Agents: c.Agents, Steps: c.Steps, Calls: c.Calls,
 	}
 	if name := a.text("newName"); name != "" {

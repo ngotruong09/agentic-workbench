@@ -60,11 +60,18 @@ func (e *Engine) OpenTaskSession(ctx context.Context, taskID int64) (string, err
 	if err != nil {
 		return "", err
 	}
-	const onlyClaude = "Chỉ task giao cho một agent chạy bằng Claude Code mới có phiên để mở."
-	if t.Assignee != store.AssigneeAgent || t.ProviderID == nil {
+	const onlyClaude = "Chỉ task giao cho một agent hoặc một cụm agent chạy bằng Claude Code mới có phiên để mở."
+	// Task giao cho cụm: phiên là phiên chung của các agent trong cụm, chạy bằng provider của cụm.
+	providerID := t.ProviderID
+	if t.Assignee == store.AssigneeCrew && t.CrewID != nil {
+		if c, err := e.st.GetCrew(ctx, *t.CrewID); err == nil {
+			providerID = &c.ProviderID
+		}
+	}
+	if !store.Automated(t.Assignee) || providerID == nil {
 		return "", Error(onlyClaude)
 	}
-	if p, err := e.st.GetProvider(ctx, *t.ProviderID); err != nil || p.Kind != store.KindClaudeCLI {
+	if p, err := e.st.GetProvider(ctx, *providerID); err != nil || p.Kind != store.KindClaudeCLI {
 		return "", Error(onlyClaude)
 	}
 	if t.Status == store.StatusQueued || t.Status == store.StatusRunning {
