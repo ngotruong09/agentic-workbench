@@ -439,15 +439,31 @@ export default function TaskDetailPage(props: {
                 ) : (
                   c.body && <div className="msg-body">{c.body}</div>
                 )}
-                {c.files.length > 0 && (
+                {c.files.some((name) => IMAGE.test(name)) && (
                   <ul className="msg-images">
-                    {c.files.map((name) => (
-                      <li key={name}>
-                        <a href={api.taskFileUrl(task.id, name)} target="_blank" rel="noreferrer" title={`${name} · bấm để xem lớn`}>
-                          <img src={api.taskFileUrl(task.id, name)} alt={name} loading="lazy" />
-                        </a>
-                      </li>
-                    ))}
+                    {c.files
+                      .filter((name) => IMAGE.test(name))
+                      .map((name) => (
+                        <li key={name}>
+                          <a href={api.taskFileUrl(task.id, name)} target="_blank" rel="noreferrer" title={`${name} · bấm để xem lớn`}>
+                            <img src={api.taskFileUrl(task.id, name)} alt={name} loading="lazy" />
+                          </a>
+                        </li>
+                      ))}
+                  </ul>
+                )}
+                {c.files.some((name) => !IMAGE.test(name)) && (
+                  <ul className="chat-files msg-files">
+                    {c.files
+                      .filter((name) => !IMAGE.test(name))
+                      .map((name) => (
+                        <li key={name}>
+                          <a href={api.taskFileUrl(task.id, name)} title={`${name} · bấm để tải về`}>
+                            <Icon name="clip" size={14} />
+                            <span>{name}</span>
+                          </a>
+                        </li>
+                      ))}
                   </ul>
                 )}
               </li>

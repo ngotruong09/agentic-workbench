@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -574,8 +575,24 @@ func pickEffort(p store.Provider, effort string) (string, error) {
 
 func (s *server) createTask(r *http.Request) (any, error) {
 	ctx := r.Context()
-	var req taskReq
-	if err := decode(r, &req); err != nil {
+	// Task có thể kèm file (hình, PDF, file chữ, file Word) nên body được phép lớn như một lời trao đổi có hình.
+	raw, err := io.ReadAll(io.LimitReader(r.Body, maxChatBodyBytes+1))
+	if err != nil {
+		return nil, badRequest("Không đọc được task gửi lên.")
+	}
+	if len(raw) > maxChatBodyBytes {
+		return nil, badRequest("Task và file đính kèm quá lớn.")
+	}
+	var req struct {
+		taskReq
+		// Files: file đính kèm theo đề bài, lưu thành lời trao đổi đầu tiên của task. Chỉ dùng khi tạo task.
+		Files []struct{ Name, Data string } `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return nil, badRequest("body không phải JSON hợp lệ")
+	}
+	uploads, err := taskUploads(req.Files, true)
+	if err != nil {
 		return nil, err
 	}
 	var f store.TaskFields
@@ -608,7 +625,7 @@ func (s *server) createTask(r *http.Request) (any, error) {
 	if req.ContinueFrom != nil {
 		continueFrom = *req.ContinueFrom
 	}
-	task, err := s.newLinkedTask(ctx, f, status, req.Run, deps, continueFrom, req.ContinueCompact != nil && *req.ContinueCompact)
+	task, err := s.newTaskWithFiles(ctx, f, status, req.Run, deps, continueFrom, req.ContinueCompact != nil && *req.ContinueCompact, uploads)
 	if err != nil {
 		return nil, err
 	}
@@ -627,8 +644,30 @@ func (s *server) newTask(ctx context.Context, f store.TaskFields, status string,
 // newLinkedTask là newTask kèm task mà task mới nối tiếp phiên làm việc (continueFrom, 0 = phiên mới). Task đó cũng
 // được thêm vào danh sách chờ. compact: tóm gọn bản sao phiên đó trước khi làm.
 func (s *server) newLinkedTask(ctx context.Context, f store.TaskFields, status string, run bool, deps []int64, continueFrom int64, compact bool) (store.Task, error) {
+	return s.newTaskWithFiles(ctx, f, status, run, deps, continueFrom, compact, nil)
+}
+
+// newTaskWithFiles là newLinkedTask kèm các file đính kèm theo đề bài (uploads, đã qua taskUploads). File được lưu thành
+// lời trao đổi đầu tiên của task trước khi task vào hàng chờ, để lần chạy đầu của agent đã thấy đủ file.
+func (s *server) newTaskWithFiles(ctx context.Context, f store.TaskFields, status string, run bool, deps []int64, continueFrom int64, compact bool, uploads []chatUpload) (store.Task, error) {
 	if err := s.cleanTask(ctx, &f); err != nil {
 		return store.Task{}, err
+	}
+	if len(uploads) > 0 {
+		who := store.Task{Assignee: f.Assignee}
+		if f.ProviderID != 0 {
+			who.ProviderID = &f.ProviderID
+		}
+		if f.CrewID != 0 {
+			who.CrewID = &f.CrewID
+		}
+		reason, err := s.engine.NoImages(ctx, who)
+		if err != nil {
+			return store.Task{}, err
+		}
+		if reason != "" {
+			return store.Task{}, badRequest(reason)
+		}
 	}
 	if compact && continueFrom == 0 {
 		return store.Task{}, badRequest("Chỉ task nối tiếp phiên của task khác mới tóm gọn trước khi làm được. Hãy chọn task để nối tiếp phiên trước.")
@@ -664,6 +703,21 @@ func (s *server) newLinkedTask(ctx context.Context, f store.TaskFields, status s
 	task, err := s.store.CreateTask(ctx, store.NewTask{TaskFields: f, Status: status, DependsOn: deps, ContinueFrom: continueFrom, ContinueCompact: compact})
 	if err != nil {
 		return store.Task{}, err
+	}
+	if len(uploads) > 0 {
+		names, undo, err := s.saveTaskImages(task.ID, uploads)
+		if err == nil {
+			if _, err = s.store.AddCommentFiles(ctx, task.ID, store.AuthorUser, taskFilesNote, nil, names); err != nil {
+				undo()
+			}
+		}
+		if err != nil {
+			// Không lưu được file thì bỏ luôn task vừa tạo: thà báo lỗi còn hơn để lại một task thiếu file mà bạn không biết.
+			if derr := s.engine.Delete(context.WithoutCancel(ctx), task.ID); derr != nil {
+				return store.Task{}, errors.Join(err, derr)
+			}
+			return store.Task{}, err
+		}
 	}
 	s.note(ctx, "task.created", &task.ID, fmt.Sprintf("Tạo task %q.", task.Title))
 	if continueFrom != 0 {

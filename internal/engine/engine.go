@@ -377,8 +377,8 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 		noGit:    t.Worktree == "" && !gitx.IsRepo(ctx, project.RepoPath),
 		approved: cause == "plan",
 		skills:   e.skillNote(t, provider.Kind == store.KindClaudeCLI),
-		// Hình bạn đính kèm khi trao đổi: chỉ Claude Code (làm một mình hay làm từng bước của cụm) mở được.
-		imageDir: e.TaskFilesDir(t.ID), seesImages: provider.Kind == store.KindClaudeCLI,
+		// Hình và file bạn đính kèm: chỉ Claude Code (làm một mình hay làm từng bước của cụm) mở được.
+		imageDir: e.TaskFilesDir(t.ID), textDir: e.TaskTextDir(t.ID), seesImages: provider.Kind == store.KindClaudeCLI,
 	}
 	// Bạn đổi skill sau khi agent đã bắt đầu: lần chạy nối tiếp phiên không đọc lại đề bài nên phải báo riêng.
 	if told, terr := e.st.SessionSkills(ctx, t.ID); terr == nil && told != t.SkillsMark() {
@@ -386,7 +386,10 @@ func (e *Engine) begin(ctx context.Context, t store.Task, set store.Settings) {
 	}
 	var addDirs []string
 	if opts.seesImages && slices.ContainsFunc(comments, func(c store.Comment) bool { return len(c.Files) > 0 }) {
-		addDirs = []string{opts.imageDir} // hình nằm ngoài thư mục dự án
+		addDirs = []string{opts.imageDir} // file đính kèm nằm ngoài thư mục dự án
+		if exists(opts.textDir) {
+			addDirs = append(addDirs, opts.textDir)
+		}
 	}
 	if opts.approved {
 		if opts.approvedPlan, err = e.st.LastAgentComment(ctx, t.ID); err != nil {

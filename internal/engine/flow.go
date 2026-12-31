@@ -385,7 +385,8 @@ type promptOpts struct {
 	skillChange  string // lời báo skill của task vừa đổi, ghép vào lời mở khi nối tiếp phiên cũ; rỗng = không đổi
 	worktree     bool   // task cũ còn worktree riêng, workbench tự commit cho nó
 	noGit        bool   // thư mục dự án không dùng git
-	imageDir     string // nơi lưu hình đính kèm của các lời trao đổi
+	imageDir     string // nơi lưu hình và file đính kèm của các lời trao đổi
+	textDir      string // nơi lưu bản chữ dựng sẵn của file đính kèm agent không tự đọc được (file Word)
 	seesImages   bool   // agent mở được file hình (Claude Code)
 }
 

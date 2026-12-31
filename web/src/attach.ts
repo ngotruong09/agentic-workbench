@@ -5,6 +5,8 @@ export const MAX_FILES = 10;
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 /** Các loại hình trình duyệt hiện thẳng được và Claude Code mở được. */
 export const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+/** Các loại file không phải hình mà đề bài của task nhận thêm: PDF, file chữ và file Word. */
+export const DOC = /\.(pdf|txt|docx)$/i;
 
 /** Một file đang chờ gửi: nội dung dạng base64, kèm hình xem trước nếu là ảnh. */
 export type Attachment = ChatFile & { size: number; preview?: string };

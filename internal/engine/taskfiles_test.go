@@ -138,3 +138,39 @@ func TestCrewStepsCanOpenCommentImages(t *testing.T) {
 		t.Errorf("bước của cụm phải đọc được thư mục hình: %v", step.AddDirs)
 	}
 }
+
+// Lời có file không phải hình (PDF, file chữ, file Word): agent được dặn đọc "file" thay vì "hình", file Word được chỉ
+// sang bản chữ workbench dựng sẵn, và agent chỉ đọc được chữ thì được báo là không mở được các file đó.
+func TestCommentTextNamesAttachedFiles(t *testing.T) {
+	dir, textDir := filepath.Join(t.TempDir(), "files"), filepath.Join(t.TempDir(), "text")
+	if err := os.MkdirAll(textDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wordText := filepath.Join(textDir, "mô tả.docx"+ChatTextSuffix)
+	if err := os.WriteFile(wordText, []byte("chữ"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := store.Comment{Body: "làm theo tài liệu", Files: []string{"màn hình.PNG", "yêu cầu.pdf", "mô tả.docx"}}
+	claude := promptOpts{imageDir: dir, textDir: textDir, seesImages: true}
+	list := "\n    " + filepath.Join(dir, "màn hình.PNG") + "\n    " + filepath.Join(dir, "yêu cầu.pdf") +
+		"\n    " + wordText + " (bản chữ workbench đã chuyển sẵn từ file mô tả.docx)"
+
+	if got, want := commentText(c, claude, true), "làm theo tài liệu\nFile đính kèm của lời này (hãy đọc bằng tool Read trước khi làm):"+list; got != want {
+		t.Errorf("lời mới:\n%s\nmuốn:\n%s", got, want)
+	}
+	if got, want := commentText(c, claude, false), "làm theo tài liệu\nFile đính kèm của lời này (đã gửi từ trước; chỉ đọc bằng tool Read khi cần xem lại):"+list; got != want {
+		t.Errorf("lời đã gửi từ trước:\n%s\nmuốn:\n%s", got, want)
+	}
+	c.Body = ""
+	if got := commentText(c, claude, true); !strings.HasPrefix(got, "(Lời này không có chữ, chỉ có file.)\nFile đính kèm") {
+		t.Errorf("lời chỉ có file:\n%s", got)
+	}
+	if got, want := commentText(c, promptOpts{imageDir: dir, textDir: textDir}, true),
+		"(Lời này không có chữ, chỉ có file.)\n[Người giao việc đính kèm 3 file (màn hình.PNG, yêu cầu.pdf, mô tả.docx) mà bạn không mở được. Cần biết trong file có gì thì hỏi lại người giao việc.]"; got != want {
+		t.Errorf("agent chỉ đọc được chữ:\n%s\nmuốn:\n%s", got, want)
+	}
+	// Lời chỉ có hình vẫn nói "hình" như trước.
+	if got := commentText(store.Comment{Body: "xem", Files: []string{"a.PNG", "b.jpeg"}}, claude, true); !strings.Contains(got, "\nHình đính kèm của lời này (hãy mở bằng tool Read trước khi làm):") {
+		t.Errorf("lời chỉ có hình:\n%s", got)
+	}
+}

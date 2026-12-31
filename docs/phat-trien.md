@@ -47,6 +47,7 @@ Không dùng Claude Code thì các file đó vẫn đọc được như tài li�
 | `internal/store` | SQLite: migration và truy vấn |
 | `internal/skills` | Thư viện skill: đọc, ghi, nhập, chép vào thư mục làm việc |
 | `internal/xlsx` | Ghi và đọc file Excel bằng thư viện chuẩn, dùng cho báo cáo task và nhập task |
+| `internal/docx` | Lấy phần chữ của file Word bằng thư viện chuẩn, dùng cho file đính kèm lúc tạo task |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
 | `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |

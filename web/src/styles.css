@@ -2263,6 +2263,37 @@ button.fold[aria-expanded="false"] .icon {
   justify-content: flex-end;
 }
 
+/* File không phải hình đính kèm theo một lời trao đổi (PDF, file chữ, file Word): thẻ nhỏ có tên, bấm để tải về. */
+.msg-files {
+  margin-top: 8px;
+}
+
+.thread-chat .msg-user .msg-files {
+  justify-content: flex-end;
+}
+
+/* Hộp thoại tạo task: nút đính kèm file và các file đã chọn, ngay dưới ô Nội dung. */
+.task-attach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: -6px;
+}
+
+.task-attach > button {
+  gap: 5px;
+  padding: 5px 11px;
+  font-size: 0.86rem;
+}
+
+/* Đang kéo file vào ô Nội dung. */
+.task-attach-over textarea {
+  border-color: var(--accent);
+  border-style: dashed;
+  background: var(--accent-soft);
+}
+
 /* ---------- Số liệu ---------- */
 
 .tiles {

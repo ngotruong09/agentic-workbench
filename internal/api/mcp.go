@@ -579,7 +579,7 @@ func (s *server) mcpTaskDetail(ctx context.Context, id int64) (any, error) {
 			"author": c.Author, "at": c.CreatedAt.Local().Format(mcpTimeLayout), "body": clip(c.Body, mcpBodyRunes),
 		}
 		if len(c.Files) > 0 {
-			row["images"] = c.Files // chỉ tên hình: nội dung hình không đi qua cổng MCP
+			row["images"] = c.Files // chỉ tên hình và file đính kèm: nội dung của chúng không đi qua cổng MCP
 		}
 		commentList = append(commentList, row)
 	}

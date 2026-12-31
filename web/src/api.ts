@@ -829,8 +829,10 @@ export const api = {
   chatFileUrl: (id: number, name: string) => `/api/chats/${id}/files/${encodeURIComponent(name)}`,
   task: (id: number) => get<TaskDetail>(`/api/tasks/${id}`),
   /** Tạo task ở phase status. Với task giao cho agent hoặc cụm agent: "todo" là chưa chạy, "doing" là chạy ngay. */
-  createTask: (input: TaskInput & { dependsOn: number[]; continueFrom?: number; continueCompact?: boolean; status: ManualStatus; backlogIds?: number[] }) =>
-    request<Task>("POST", "/api/tasks", input),
+  /** files: hình, PDF, file .txt, file Word .docx đính kèm theo đề bài; lưu thành lời trao đổi đầu tiên của task. */
+  createTask: (
+    input: TaskInput & { dependsOn: number[]; continueFrom?: number; continueCompact?: boolean; status: ManualStatus; backlogIds?: number[]; files?: ChatFile[] },
+  ) => request<Task>("POST", "/api/tasks", input),
   /** Sửa task. Kèm status để chuyển trạng thái task bạn tự làm; kèm run để giao luôn cho agent. */
   /**
    * continueFrom: task mà task này nối tiếp phiên (0 = phiên mới); task đó tự được thêm vào dependsOn.

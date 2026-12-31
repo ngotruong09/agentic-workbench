@@ -18,9 +18,10 @@ import {
   type TemplateFields,
   type ToolPick,
 } from "./api";
+import { DOC, IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "./attach";
 import { ToolChooser, pickFor, setPick } from "./McpTools";
 import { ChainUse, NO_CHOICE, chainProblem } from "./TemplateUse";
-import { ErrorText, PRIORITY_LABELS, localStamp, toggle, useAction } from "./ui";
+import { ErrorText, Icon, PRIORITY_LABELS, localStamp, message, toggle, useAction } from "./ui";
 
 const PHASES: { value: ManualStatus; label: string }[] = [
   { value: "todo", label: "Cần làm" },
@@ -126,6 +127,18 @@ export function TaskDialog(props: {
   const [mcpTools, setMcpTools] = useState<ToolPick>(seed?.mcpTools ?? {});
   const [skills, setSkills] = useState<string[]>(seed?.skills ?? []);
   const [skillsRequired, setSkillsRequired] = useState(seed?.skillsRequired ?? false);
+  /** File đính kèm theo đề bài (hình, PDF, file chữ, file Word). Chỉ có khi tạo một task mới. */
+  const canAttach = task === null && !tpl;
+  const [files, setFileList] = useState<Attachment[]>([]);
+  /** Bản mới nhất của files, để hai lần thêm sát nhau (dán rồi kéo thả) không đè mất nhau. */
+  const pendingFiles = useRef<Attachment[]>([]);
+  const setFiles = (next: Attachment[]) => {
+    pendingFiles.current = next;
+    setFileList(next);
+  };
+  const [fileIssue, setFileIssue] = useState("");
+  const [over, setOver] = useState(false);
+  const filePicker = useRef<HTMLInputElement>(null);
 
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
   const [library, setLibrary] = useState<Skill[]>([]);
@@ -236,10 +249,44 @@ export function TaskDialog(props: {
     if (!on && id === continueFrom && !begun) setContinueFrom(0);
   }
 
+  /** Lý do người nhận đang chọn không mở được file đính kèm; rỗng là mở được (Claude Code), hoặc file để bạn tự xem. */
+  const noFiles = isAuto && !byClaude ? "Agent nhận task này chỉ đọc được chữ, không mở được hình và file đính kèm. Hãy đưa nội dung vào ô Nội dung, hoặc giao cho Claude Code." : "";
+
+  async function addFiles(list: File[]) {
+    if (!canAttach || list.length === 0) return;
+    if (noFiles) {
+      setFileIssue(noFiles);
+      return;
+    }
+    const read: Attachment[] = [];
+    let issue = "";
+    for (const f of list) {
+      const fileName = attachmentName(f);
+      if (!IMAGE.test(fileName) && !DOC.test(fileName)) {
+        issue = `Ở đây chỉ đính kèm được hình (png, jpg, gif, webp), file PDF, file chữ .txt và file Word .docx, nên bỏ qua ${fileName}.`;
+        continue;
+      }
+      if (f.size > MAX_FILE_BYTES) {
+        issue = `File ${fileName} lớn hơn 10 MB.`;
+        continue;
+      }
+      try {
+        read.push(await readAttachment(f, fileName));
+      } catch (err) {
+        issue = message(err);
+      }
+    }
+    const next = [...pendingFiles.current, ...read];
+    if (next.length > MAX_FILES) issue = `Mỗi task đính kèm tối đa ${MAX_FILES} file.`;
+    setFiles(next.slice(0, MAX_FILES));
+    setFileIssue(issue);
+  }
+
   let problem = "";
   if (isAuto && projectId === 0 && !tpl) problem = "Giao cho agent hoặc cụm agent thì cần chọn project, là repo mà agent sẽ làm việc.";
   else if (starting && who === "") problem = "Chọn người nhận để bắt đầu làm task này.";
   else if (dueClock !== "" && dueDay === "") problem = "Hạn chót có giờ thì cần chọn cả ngày.";
+  else if (files.length > 0 && noFiles) problem = "Agent đang chọn chỉ đọc được chữ nên không nhận file đính kèm. Hãy bỏ các file, hoặc giao cho Claude Code.";
   const ready = title.trim() !== "" && problem === "" && !action.busy;
 
   async function submit(event: FormEvent) {
@@ -271,7 +318,15 @@ export function TaskDialog(props: {
         if (tpl.id === null) await api.createTaskTemplate(saved);
         else await api.updateTaskTemplate(tpl.id, saved);
       } else if (task === null) {
-        await api.createTask({ ...input, dependsOn, continueFrom: continueNow, continueCompact: compactNow, status: phase, ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}) });
+        await api.createTask({
+          ...input,
+          dependsOn,
+          continueFrom: continueNow,
+          continueCompact: compactNow,
+          status: phase,
+          ...(from ? { backlogIds: from.items.map((i) => i.id) } : {}),
+          ...(files.length > 0 ? { files: files.map(({ name: fileName, data }) => ({ name: fileName, data })) } : {}),
+        });
       } else {
         await api.updateTask(task.id, {
           ...input,
@@ -408,16 +463,82 @@ export function TaskDialog(props: {
           {tpl ? "Tiêu đề của task" : "Tiêu đề"}
           <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required />
         </label>
-        <label>
+        <label
+          className={over ? "task-attach-over" : undefined}
+          onDragOver={(e) => {
+            if (canAttach && e.dataTransfer.types.includes("Files")) {
+              e.preventDefault();
+              setOver(true);
+            }
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={(e) => {
+            if (!canAttach) return;
+            e.preventDefault();
+            setOver(false);
+            void addFiles([...e.dataTransfer.files]);
+          }}
+        >
           Nội dung
           <textarea
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onPaste={(e) => {
+              const pasted = [...e.clipboardData.files];
+              if (canAttach && pasted.length > 0) {
+                e.preventDefault();
+                void addFiles(pasted);
+              }
+            }}
             rows={6}
             disabled={locked}
             placeholder="Mô tả việc cần làm. Nếu giao cho agent, đây là đề bài agent nhận được."
           />
         </label>
+        {canAttach && (
+          <div className="task-attach">
+            <input
+              ref={filePicker}
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/gif,image/webp,application/pdf,text/plain,.txt,.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={(e) => {
+                const list = [...(e.target.files ?? [])];
+                e.target.value = "";
+                void addFiles(list);
+              }}
+            />
+            <button
+              type="button"
+              className="ghost"
+              disabled={action.busy || noFiles !== ""}
+              onClick={() => filePicker.current?.click()}
+              title={noFiles || "Đính kèm hình, file PDF, file chữ .txt hoặc file Word .docx để agent đọc cùng đề bài. Cũng có thể kéo thả hoặc dán vào ô Nội dung."}
+            >
+              <Icon name="clip" size={16} />
+              Đính kèm file
+            </button>
+            {files.length > 0 && (
+              <ul className="chat-files">
+                {files.map((f, i) => (
+                  <li key={`${f.name}-${i}`}>
+                    <span title={f.name}>
+                      {f.preview ? <img src={f.preview} alt="" /> : <Icon name="clip" size={14} />}
+                      <span>{f.name}</span>
+                    </span>
+                    <button type="button" className="link" aria-label={`Bỏ file ${f.name}`} onClick={() => setFiles(files.filter((_, n) => n !== i))}>
+                      Bỏ
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+        {fileIssue && <p className="error small">{fileIssue}</p>}
         <div className="pair">
           <label>
             Người nhận

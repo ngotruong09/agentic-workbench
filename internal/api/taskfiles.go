@@ -4,15 +4,23 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
+	"workbench/internal/docx"
+	"workbench/internal/engine"
 	"workbench/internal/store"
 )
+
+// taskFilesNote là chữ của lời trao đổi đầu tiên mang các file bạn đính kèm lúc tạo task.
+const taskFilesNote = "File đính kèm theo đề bài."
 
 // imageExt là đuôi file ứng với loại hình nhận ra từ nội dung file.
 var imageExt = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
@@ -20,40 +28,78 @@ var imageExt = map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "ima
 // taskImages kiểm các hình đính kèm của một lời trao đổi trong task. Chỉ nhận hình trình duyệt hiện được và Claude Code
 // mở được; loại hình xét theo nội dung file chứ không tin đuôi file.
 func taskImages(files []struct{ Name, Data string }) ([]chatUpload, error) {
+	return taskUploads(files, false)
+}
+
+// taskUploads kiểm các file đính kèm của một task. docs = false: chỉ nhận hình (ô trao đổi). docs = true: nhận thêm
+// PDF, file chữ .txt và file Word .docx (lúc tạo task); file Word được chuyển sẵn thành bản chữ vì Claude Code không tự
+// đọc được loại này.
+func taskUploads(files []struct{ Name, Data string }, docs bool) ([]chatUpload, error) {
+	what, title := "hình", "Hình"
+	if docs {
+		what, title = "file", "File"
+	}
 	if len(files) > maxChatFiles {
-		return nil, badRequest(fmt.Sprintf("Mỗi lần gửi đính kèm tối đa %d hình.", maxChatFiles))
+		return nil, badRequest(fmt.Sprintf("Mỗi lần gửi đính kèm tối đa %d %s.", maxChatFiles, what))
 	}
 	out := make([]chatUpload, 0, len(files))
 	for _, f := range files {
 		up := chatUpload{name: safeFileName(f.Name)}
 		raw, err := base64.StdEncoding.DecodeString(f.Data)
 		if err != nil {
-			return nil, badRequest(fmt.Sprintf("Hình %s gửi lên bị hỏng.", up.name))
+			return nil, badRequest(fmt.Sprintf("%s %s gửi lên bị hỏng.", title, up.name))
 		}
 		switch {
 		case len(raw) == 0:
 			return nil, badRequest(fmt.Sprintf("File %s trống.", up.name))
 		case len(raw) > maxChatFileBytes:
-			return nil, badRequest(fmt.Sprintf("Hình %s lớn hơn %d MB.", up.name, maxChatFileBytes>>20))
-		}
-		ext, ok := imageExt[http.DetectContentType(raw)]
-		if !ok {
-			return nil, badRequest(fmt.Sprintf("Ở đây chỉ đính kèm được hình (png, jpg, gif, webp), nên không gửi được %s.", up.name))
-		}
-		// Đuôi file lệch với nội dung (ví dụ hình jpg mang tên .png) thì sửa đuôi, để trình duyệt và agent đọc đúng loại.
-		if old := filepath.Ext(up.name); inlineImages[strings.ToLower(old)] != inlineImages[ext] {
-			up.name = strings.TrimSuffix(up.name, old) + ext
+			return nil, badRequest(fmt.Sprintf("%s %s lớn hơn %d MB.", title, up.name, maxChatFileBytes>>20))
 		}
 		up.raw = raw
+		ctype := http.DetectContentType(raw)
+		old := filepath.Ext(up.name)
+		if ext, ok := imageExt[ctype]; ok {
+			// Đuôi file lệch với nội dung (ví dụ hình jpg mang tên .png) thì sửa đuôi, để trình duyệt và agent đọc đúng loại.
+			if inlineImages[strings.ToLower(old)] != inlineImages[ext] {
+				up.name = strings.TrimSuffix(up.name, old) + ext
+			}
+			out = append(out, up)
+			continue
+		}
+		if !docs {
+			return nil, badRequest(fmt.Sprintf("Ở đây chỉ đính kèm được hình (png, jpg, gif, webp), nên không gửi được %s.", up.name))
+		}
+		switch ext := strings.ToLower(old); {
+		case ctype == "application/pdf":
+			if ext != ".pdf" {
+				up.name = strings.TrimSuffix(up.name, old) + ".pdf"
+			}
+		case ext == ".docx":
+			text, err := docx.Text(raw)
+			switch {
+			case errors.Is(err, docx.ErrEncrypted):
+				return nil, badRequest(fmt.Sprintf("File %s đã bị mã hóa nên workbench không đọc được: Word đã đặt mật khẩu hoặc gắn nhãn bảo mật có mã hóa khi lưu.", up.name))
+			case err != nil:
+				return nil, badRequest(fmt.Sprintf("Không đọc được file Word %s.", up.name))
+			case text == "":
+				return nil, badRequest(fmt.Sprintf("File Word %s không có chữ nào để agent đọc. Nếu nội dung là hình, hãy đính kèm hình.", up.name))
+			}
+			up.text = text
+		case ext == ".txt" && utf8.Valid(raw) && !slices.Contains(raw, 0):
+		case ext == ".txt":
+			return nil, badRequest(fmt.Sprintf("File %s không đọc được như file chữ. Hãy lưu lại ở dạng UTF-8 rồi đính kèm lại.", up.name))
+		default:
+			return nil, badRequest(fmt.Sprintf("Ở đây chỉ đính kèm được hình (png, jpg, gif, webp), file PDF, file chữ .txt và file Word .docx, nên không gửi được %s.", up.name))
+		}
 		out = append(out, up)
 	}
 	return out, nil
 }
 
-// saveTaskImages lưu các hình vào thư mục của task và trả về tên đã lưu. undo xóa lại các hình đó, dùng khi bước ghi
-// bình luận phía sau thất bại.
+// saveTaskImages lưu các hình và file vào thư mục của task và trả về tên đã lưu. File có bản chữ dựng sẵn (file Word)
+// thì bản chữ được lưu cạnh đó cho agent đọc. undo xóa lại các file đó, dùng khi bước ghi bình luận phía sau thất bại.
 func (s *server) saveTaskImages(taskID int64, images []chatUpload) (names []string, undo func(), err error) {
-	dir := s.engine.TaskFilesDir(taskID)
+	dir, textDir := s.engine.TaskFilesDir(taskID), s.engine.TaskTextDir(taskID)
 	var written []string
 	undo = func() {
 		for _, path := range written {
@@ -69,10 +115,23 @@ func (s *server) saveTaskImages(taskID int64, images []chatUpload) (names []stri
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, up.raw, 0o644); err != nil {
 			undo()
-			return nil, undo, fmt.Errorf("lưu hình đính kèm: %w", err)
+			return nil, undo, fmt.Errorf("lưu file đính kèm: %w", err)
 		}
 		written = append(written, path)
 		names = append(names, name)
+		if up.text == "" {
+			continue
+		}
+		if err := os.MkdirAll(textDir, 0o755); err != nil {
+			undo()
+			return nil, undo, fmt.Errorf("tạo thư mục của task: %w", err)
+		}
+		text := filepath.Join(textDir, name+engine.ChatTextSuffix)
+		if err := os.WriteFile(text, []byte(up.text), 0o644); err != nil {
+			undo()
+			return nil, undo, fmt.Errorf("lưu bản chữ của file đính kèm: %w", err)
+		}
+		written = append(written, text)
 	}
 	return names, undo, nil
 }
@@ -132,7 +191,7 @@ func (s *server) addComment(r *http.Request) (any, error) {
 	})
 }
 
-// taskFile trả về một hình đính kèm của task.
+// taskFile trả về một hình hoặc file đính kèm của task.
 func (s *server) taskFile(w http.ResponseWriter, r *http.Request) {
 	id, err := pathID(r)
 	if err != nil {

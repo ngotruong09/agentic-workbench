@@ -45,6 +45,14 @@
    - Workbench chỉ gửi cho agent đường dẫn của hình, agent tự mở. Lần chạy sau chỉ gửi hình của các bình luận mới; hình đã gửi từ trước không gửi lại. Mỗi hình agent mở ra đều tốn thêm token.
    - Hình nằm trong `data\tasks\<số task>\files\` và được gửi tới provider của task, nên đừng đính kèm hình có mật khẩu, khóa API hay dữ liệu cá nhân của người khác. Xóa task thì hình bị xóa theo; task đã bỏ thì hình vẫn còn.
 
+   **Đính kèm file khi tạo task.** Trong hộp thoại **Task mới**, dưới ô **Nội dung** có nút **Đính kèm file**; cũng có thể kéo thả file hoặc dán hình vào ô Nội dung. Các file này đi cùng đề bài: mở task ra, chúng nằm ở lời đầu tiên của phần Trao đổi (“File đính kèm theo đề bài.”), hình bấm để xem lớn, file khác bấm để tải về.
+
+   - Nhận hình (png, jpg, gif, webp), file PDF, file chữ `.txt` và file Word `.docx`. Mỗi task tối đa 10 file, mỗi file tối đa 10 MB.
+   - Agent Claude Code tự mở hình, PDF và file chữ theo đường dẫn. File Word thì workbench chuyển sẵn thành bản chữ cho agent đọc: chỉ phần chữ và bảng trong thân tài liệu, không có hình, đầu trang, chân trang.
+   - File Word đã đặt mật khẩu, hoặc bị nhãn bảo mật của công ty mã hóa khi lưu, thì workbench không đọc được và báo ngay lúc tạo. Khi đó hãy chép nội dung vào ô Nội dung, hoặc lưu ra PDF.
+   - Cũng như hình khi trao đổi: task giao cho provider chuẩn OpenAI (hoặc cụm chạy bằng provider đó) không nhận file; task bạn tự làm thì file để bạn xem lại. Đừng đính kèm file có mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
+   - Chỉ đính kèm được lúc tạo một task mới. Hộp thoại **Sửa** không thêm bớt file; cần thêm hình thì dùng ô bình luận. Mẫu task, chuỗi, lịch định kỳ, nhập Excel, Telegram và cổng MCP chưa nhận file.
+
 Workbench không commit. Khi thấy ổn, bạn tự commit trong thư mục dự án.
 
 **Thu gọn menu bên trái.** Bấm mũi tên cạnh chữ Workbench để menu chỉ còn một dải biểu tượng, nhường chỗ cho nội dung (rê chuột vào biểu tượng để xem tên trang); bấm lần nữa để mở lại. Lựa chọn được nhớ cho lần mở sau.
@@ -286,7 +294,7 @@ Workbench không tự xóa cuộc trao đổi nào theo thời gian: chúng nằ
 
 | Thứ | Giữ bao lâu | Mất khi nào |
 |---|---|---|
-| Trao đổi trong task: lời của bạn, lời của agent, hình đính kèm | Không giới hạn | Bạn xóa task. Task agent đã chạy thì không xóa được, chỉ **Bỏ task** được; task đã bỏ vẫn giữ nguyên trao đổi |
+| Trao đổi trong task: lời của bạn, lời của agent, hình và file đính kèm | Không giới hạn | Bạn xóa task. Task agent đã chạy thì không xóa được, chỉ **Bỏ task** được; task đã bỏ vẫn giữ nguyên trao đổi |
 | Phiên chat và tin nhắn | Không giới hạn | Bạn xóa phiên chat |
 | Lần chạy, token, chi phí, Nhật ký | Không giới hạn | Không tự mất. Trang **Nhật ký** chỉ hiện 300 sự kiện gần nhất |
 | [Log chi tiết](log-bao-mat.md#log-chi-tiết) ở `data\logs` | 14 ngày | Workbench tự xóa file cũ hơn |
