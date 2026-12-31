@@ -1353,15 +1353,63 @@ func (s *server) saveSettings(ctx context.Context, old, set store.Settings, lead
 	}
 	set.ClaudeExtraTools = strings.Join(runner.SplitTools(set.ClaudeExtraTools), ", ")
 	set.ClaudeDeniedTools = strings.Join(runner.SplitTools(set.ClaudeDeniedTools), ", ")
+	// Model viết lại nội dung chỉ được soát khi nó đổi, để một provider vừa bị xóa không chặn việc lưu các cài đặt khác.
+	set.RewriteModel = strings.TrimSpace(set.RewriteModel)
+	if set.RewriteProviderID == 0 {
+		set.RewriteModel = ""
+	}
+	if set.RewriteProviderID != old.RewriteProviderID || set.RewriteModel != old.RewriteModel {
+		if err := s.checkRewriteTarget(ctx, set); err != nil {
+			return set, err
+		}
+	}
 	if err := s.store.SaveSettings(ctx, set); err != nil {
 		return set, err
 	}
 	if set != old {
+		rewriter := "chưa chọn được"
+		if p, model, err := s.engine.RewriteTarget(ctx, set); err == nil {
+			rewriter = p.Name + " · " + model
+		}
 		s.note(ctx, "settings.changed", nil, fmt.Sprintf(
-			"%s: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t, cảnh báo khi im lặng %d phút, cảnh báo khi lặp %d lần.",
+			"%s: trần ngày %d, trần task %d, chạy cùng lúc %d, lượt tối đa %d, Claude Code được dùng mọi tool: %t, Claude Code được điều khiển Chrome: %t, tool Claude Code cấp thêm: %q, tool Claude Code bị cấm: %q, provider chuẩn OpenAI được chạy lệnh shell: %t, cảnh báo khi im lặng %d phút, cảnh báo khi lặp %d lần, viết lại nội dung bằng %s.",
 			lead, set.DailyTokenCap, set.TaskTokenCap, set.MaxConcurrency, set.MaxTurns, set.ClaudeAllTools, set.ClaudeChrome, set.ClaudeExtraTools, set.ClaudeDeniedTools, set.AllowCommands,
-			set.StallMinutes, set.LoopRepeats))
+			set.StallMinutes, set.LoopRepeats, rewriter))
 	}
 	s.engine.Wake()
 	return set, nil
+}
+
+// checkRewriteTarget soát provider và model người dùng chọn cho nút "Viết lại": provider phải còn và gọi được model
+// (Claude Code hoặc chuẩn OpenAI), model phải nằm trong danh sách của provider đó.
+func (s *server) checkRewriteTarget(ctx context.Context, set store.Settings) error {
+	if set.RewriteProviderID == 0 {
+		return nil
+	}
+	p, err := s.store.GetProvider(ctx, set.RewriteProviderID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return badRequest("Provider chọn để viết lại nội dung không còn nữa. Hãy chọn provider khác.")
+	case err != nil:
+		return err
+	case p.Kind != store.KindClaudeCLI && p.Kind != store.KindOpenAI:
+		return badRequest(fmt.Sprintf("Provider %s không viết lại được nội dung. Hãy chọn provider khác.", p.Name))
+	case set.RewriteModel == "":
+		return badRequest(fmt.Sprintf("Hãy chọn model của %s dùng để viết lại nội dung.", p.Name))
+	case !slices.Contains(p.Models, set.RewriteModel):
+		return badRequest(fmt.Sprintf("Provider %s không có model %q. Hãy chọn một trong các model: %s.", p.Name, set.RewriteModel, strings.Join(p.Models, ", ")))
+	}
+	return nil
+}
+
+// rewrite viết lại nội dung người dùng đang gõ (đề bài, bình luận, tin nhắn chat) bằng model chọn ở Cài đặt và trả về
+// bản mới. Không lưu gì ngoài mức dùng của lượt gọi.
+func (s *server) rewrite(r *http.Request) (any, error) {
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := decode(r, &req); err != nil {
+		return nil, err
+	}
+	return s.engine.Rewrite(r.Context(), req.Text)
 }

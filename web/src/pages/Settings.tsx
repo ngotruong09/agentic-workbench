@@ -928,6 +928,7 @@ function LogSection() {
 
 function LimitsSection() {
   const action = useAction();
+  const providers = usePoll(api.providers, 15000);
   const [form, setForm] = useState<Settings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -960,6 +961,16 @@ function LimitsSection() {
     const ok = await action.run(async () => setForm(await api.saveSettings(form)));
     setSaved(ok);
   }
+
+  // Provider và model nhận việc viết lại nội dung. Chưa chọn provider thì workbench dùng Claude Code với model haiku.
+  const rewriter = providers.data?.find((p) => p.id === form.rewriteProviderId);
+  const rewriterGone = form.rewriteProviderId !== 0 && providers.data !== null && !rewriter;
+  const chooseRewriter = (id: number) => {
+    const p = providers.data?.find((x) => x.id === id);
+    setSaved(false);
+    // Đổi provider thì chọn sẵn model rẻ của nó nếu nhận ra, không thì model đứng đầu.
+    setForm({ ...form, rewriteProviderId: id, rewriteModel: p ? (p.models.find((m) => m.toLowerCase().includes("haiku")) ?? p.models[0] ?? "") : "" });
+  };
 
   return (
     <SettingsCard id="limits" title="Giới hạn">
@@ -1082,6 +1093,44 @@ function LimitsSection() {
           Áp dụng cho task giao cho một agent lẫn cụm agent, từ lần chạy kế tiếp. Cảnh báo hiện trên thẻ task, ở Nhật ký và gửi qua Telegram
           (nếu bật), mỗi lần chạy một lần cho mỗi loại. Workbench chỉ báo, không tự dừng: agent chạy một lệnh dài như build hay test cũng im
           lặng như khi bị treo.
+        </p>
+        <h4>Viết lại nội dung</h4>
+        <div className="pair">
+          <label>
+            Provider viết lại
+            <select value={form.rewriteProviderId} onChange={(e) => chooseRewriter(Number(e.target.value))}>
+              <option value={0}>Mặc định: Claude Code, model Haiku</option>
+              {providers.data?.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+              {rewriterGone && <option value={form.rewriteProviderId}>Provider đã bị xóa, hãy chọn lại</option>}
+            </select>
+          </label>
+          <label>
+            Model viết lại
+            <select
+              value={form.rewriteModel}
+              disabled={!rewriter}
+              onChange={(e) => {
+                setSaved(false);
+                setForm({ ...form, rewriteModel: e.target.value });
+              }}
+            >
+              {!rewriter && <option value={form.rewriteModel}>{form.rewriteProviderId === 0 ? "haiku" : form.rewriteModel}</option>}
+              {rewriter?.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+              {rewriter && !rewriter.models.includes(form.rewriteModel) && <option value={form.rewriteModel}>{form.rewriteModel || "Chưa chọn"}</option>}
+            </select>
+          </label>
+        </div>
+        <p className="muted small">
+          Dùng cho nút viết lại ở ô Nội dung của task và mẫu task, ô bình luận cho agent và ô tin nhắn Chat: chữ đang gõ được gửi cho model này
+          để viết lại cho rõ, gọn. Việc này nhẹ nên model rẻ là đủ. Token của mỗi lần viết lại tính vào trần ngày.
         </p>
         <ErrorText>{action.error}</ErrorText>
         <div className="actions">

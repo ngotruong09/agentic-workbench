@@ -157,6 +157,22 @@ func TestOpenAIUsesSessionSystemPrompt(t *testing.T) {
 }
 
 // Tool workbench cấp thêm (Extra) được chào cho model và do workbench chạy, kể cả ở phiên chỉ đọc.
+// Lượt hỏi đáp một lần (viết lại nội dung): không gửi kèm tool nào, lời dặn riêng thay lời dặn mặc định.
+func TestOpenAIOneShotSendsNoTools(t *testing.T) {
+	llm := &fakeLLM{t: t, responses: []string{textResp("bản viết lại")}}
+	srv := httptest.NewServer(http.HandlerFunc(llm.handler))
+	defer srv.Close()
+	req := Request{Workdir: t.TempDir(), Prompt: "viết lại đoạn này", System: "Chỉ viết lại.", Model: "m", MaxTurns: 1, OneShot: true, BaseURL: srv.URL + "/v1"}
+	res, err := (OpenAI{}).Run(context.Background(), req, &recSink{})
+	if err != nil || res.Text != "bản viết lại" {
+		t.Fatalf("Run: %q, %v", res.Text, err)
+	}
+	got := llm.requests[0]
+	if len(got.Tools) != 0 || len(got.Messages) != 2 || got.Messages[0].Content != "Chỉ viết lại." || got.Messages[1].Content != "viết lại đoạn này" {
+		t.Fatalf("request: %+v", got)
+	}
+}
+
 func TestOpenAIRunsExtraTools(t *testing.T) {
 	llm := &fakeLLM{t: t, responses: []string{toolCallResp("list_projects", `{"q":"demo"}`), textResp("Có project demo.")}}
 	srv := httptest.NewServer(http.HandlerFunc(llm.handler))

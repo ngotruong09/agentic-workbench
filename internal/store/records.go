@@ -290,8 +290,18 @@ func (s *Store) TokensSince(ctx context.Context, since time.Time) (int64, error)
 	var n int64
 	err := s.db.QueryRowContext(ctx,
 		`SELECT (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM runs WHERE started_at >= ?1)
-		      + (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE started_at >= ?1)`, since.UnixMilli()).Scan(&n)
+		      + (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM chat_turns WHERE started_at >= ?1)
+		      + (SELECT COALESCE(SUM(input_tokens + output_tokens), 0) FROM rewrites WHERE started_at >= ?1)`, since.UnixMilli()).Scan(&n)
 	return n, err
+}
+
+// AddRewrite ghi mức dùng của một lần viết lại nội dung (nút "Viết lại" ở các ô nhập). Nội dung không được lưu, chỉ
+// lưu con số, để việc này cũng tính vào trần ngày và hiện ở trang Mức dùng.
+func (s *Store) AddRewrite(ctx context.Context, providerName, model string, input, cached, output int64, cost float64, started time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO rewrites (provider_name, model, input_tokens, cached_tokens, output_tokens, cost, started_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		providerName, model, input, cached, output, cost, started.UnixMilli())
+	return err
 }
 
 // TaskTokens trả về tổng token mới (vào + ra) của mọi lần chạy thuộc task.
@@ -301,7 +311,11 @@ func (s *Store) TaskTokens(ctx context.Context, taskID int64) (int64, error) {
 	return n, err
 }
 
-// UsageRow là mức dùng của một lần chạy của task (TaskID khác 0) hoặc một lượt trả lời trong phiên chat (ChatID khác 0).
+// RewriteUsageTitle là tên dòng gom mọi lần viết lại nội dung ở trang Mức dùng.
+const RewriteUsageTitle = "Viết lại nội dung"
+
+// UsageRow là mức dùng của một lần chạy của task (TaskID khác 0), một lượt trả lời trong phiên chat (ChatID khác 0),
+// hoặc một lần viết lại nội dung (cả hai đều bằng 0).
 type UsageRow struct {
 	StartedAt    time.Time
 	TaskID       int64
@@ -322,7 +336,10 @@ func (s *Store) UsageRows(ctx context.Context, since time.Time) ([]UsageRow, err
 		 UNION ALL
 		 SELECT u.started_at, 0, u.chat_id, c.title, u.provider_name, u.model, u.input_tokens, u.cached_tokens, u.output_tokens, u.cost
 		 FROM chat_turns u JOIN chats c ON c.id = u.chat_id WHERE u.started_at >= ?1
-		 ORDER BY 1`, since.UnixMilli())
+		 UNION ALL
+		 SELECT w.started_at, 0, 0, ?2, w.provider_name, w.model, w.input_tokens, w.cached_tokens, w.output_tokens, w.cost
+		 FROM rewrites w WHERE w.started_at >= ?1
+		 ORDER BY 1`, since.UnixMilli(), RewriteUsageTitle)
 	if err != nil {
 		return nil, err
 	}
@@ -556,6 +573,11 @@ type Settings struct {
 	// tác LoopRepeats lần liên tiếp. 0 = không cảnh báo loại đó. Workbench chỉ báo, không tự dừng agent.
 	StallMinutes int `json:"stallMinutes"`
 	LoopRepeats  int `json:"loopRepeats"`
+	// Nút "Viết lại" ở các ô nhập nội dung gửi chữ đang gõ cho provider và model này để viết lại cho rõ, gọn.
+	// RewriteProviderID 0 = tự chọn: provider Claude Code đầu tiên với model haiku, vì việc này nhẹ, model rẻ là đủ.
+	// RewriteModel chỉ có nghĩa khi đã chọn provider.
+	RewriteProviderID int64  `json:"rewriteProviderId"`
+	RewriteModel      string `json:"rewriteModel"`
 }
 
 // Nhóm tool của cổng MCP. Người dùng bật tắt từng nhóm ở Cài đặt.

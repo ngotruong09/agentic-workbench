@@ -133,6 +133,23 @@ Mở một task từ trang nào thì nút quay về ở đầu trang chi tiết,
 - Đổi người nhận đưa task về `Cần làm`.
 - Chỉ xóa được task chưa từng chạy. Task đã chạy thì dùng **Bỏ task**, để số token nó đã dùng vẫn được tính vào mức dùng.
 
+### Nhờ model viết lại nội dung
+
+Cạnh các ô nhập gửi cho agent có một nút nhỏ hình ngôi sao. Bấm vào thì chữ bạn đang gõ được gửi cho một model để viết lại cho rõ, gọn, dễ hiểu, và bản viết lại **thay cho** nội dung trong ô.
+
+| Ô | Nút nằm ở đâu |
+|---|---|
+| **Nội dung** khi tạo, sửa task và khi soạn mẫu task | Bên phải tên ô |
+| **Bình luận cho agent** trong trang task | Cuối hàng tên ô, sau các câu nhắc nhanh |
+| Ô tin nhắn ở trang **Chat** | Cạnh nút Đính kèm |
+
+- **Lấy lại bản cũ.** Ngay sau khi viết lại, nút đổi thành mũi tên quay lại: bấm là ô trở về đúng chữ bạn đã gõ. Bạn sửa tiếp nội dung thì nút trở lại như đầu và bản cũ không lấy lại được nữa.
+- **Model chỉ sửa câu chữ.** Nó giữ nguyên ý, ngôn ngữ, tên file, đường dẫn, lệnh và số liệu; không thêm yêu cầu mới, không trả lời và không làm việc được nhờ trong nội dung. Nó không đọc file đính kèm và không biết gì về project. Bạn vẫn nên đọc lại bản viết lại trước khi gửi.
+- **Trong lúc chờ** ô bị khóa tạm và chưa gửi, chưa lưu được. Với Claude Code mỗi lần mất khoảng 10 giây, phần lớn là thời gian Claude Code khởi động.
+- **Chọn model** ở **Cài đặt**, mục **Giới hạn**, phần “Viết lại nội dung”. Mặc định là Claude Code với model Haiku, vì việc này nhẹ nên model rẻ là đủ; đổi được sang provider và model khác đã khai báo.
+- **Token.** Mỗi lần viết lại bằng Claude Code Haiku gửi đi khoảng 3.000 token, một phần lấy từ cache. Số token mới tính vào trần ngày và hiện thành dòng “Viết lại nội dung” ở trang **Mức dùng**. Đã chạm trần ngày thì nút báo lỗi chứ không gọi model.
+- Nội dung được gửi tới provider đã chọn, như mọi lời giao việc khác: đừng gõ mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
+
 ## Backlog
 
 Cột **Backlog** trên Bảng task là nơi ghi ý tưởng, user story, việc cần nhớ mà chưa thành task. Mỗi mục là chữ tự do, gắn project hoặc không.
@@ -450,7 +467,7 @@ Trần tính trên **token mới**: token vào không lấy từ cache cộng to
 
 | Giới hạn | Mặc định | Khi chạm |
 |---|---|---|
-| Trần token mỗi ngày | 5.000.000 | Agent đang chạy bị dừng (kể cả lượt trả lời trong Chat), hàng chờ tạm nghỉ tới ngày hôm sau hoặc tới khi nâng trần |
+| Trần token mỗi ngày | 5.000.000 | Agent đang chạy bị dừng (kể cả lượt trả lời trong Chat), hàng chờ tạm nghỉ tới ngày hôm sau hoặc tới khi nâng trần; nút [viết lại nội dung](#nhờ-model-viết-lại-nội-dung) cũng ngừng |
 | Trần token cho một task | 1.000.000 | Lần chạy bị dừng, task chuyển sang `Lỗi`; nâng trần mới chạy tiếp được |
 | Số agent chạy cùng lúc | 2 | Task còn lại nằm chờ |
 | Số lượt tối đa của một lần chạy | 50 | Lần chạy bị dừng, phần đã làm được giữ lại |

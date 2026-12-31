@@ -18,8 +18,9 @@ Mọi đường dẫn nằm dưới `/api`. Request thay đổi dữ liệu gử
 | GET, POST | `/providers` | POST `{"name", "baseUrl", "apiKey", "models", "efforts", "priceIn", "priceOut", "contextLimit"}`. `efforts` là các mức effort của provider Claude Code (mức đầu là mặc định, mảng rỗng là không gửi mức nào); provider chuẩn OpenAI bỏ qua trường này. `contextLimit` là giới hạn ngữ cảnh tính bằng token: 0 là mặc định 100.000, nhỏ nhất 8.000 |
 | PUT, DELETE | `/providers/{id}` | PUT với `apiKey` rỗng thì giữ key cũ |
 | POST | `/providers/{id}/test` | `{"model"}`; thử kết nối và khả năng gọi tool |
-| GET, PUT | `/settings` | Các giới hạn và quyền của agent; `stallMinutes` (0–1440) và `loopRepeats` (0, hoặc 2–100) là hai ngưỡng cảnh báo agent kẹt, 0 là tắt |
-| GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`) |
+| GET, PUT | `/settings` | Các giới hạn và quyền của agent; `stallMinutes` (0–1440) và `loopRepeats` (0, hoặc 2–100) là hai ngưỡng cảnh báo agent kẹt, 0 là tắt. `rewriteProviderId` và `rewriteModel` là provider và model viết lại nội dung: `rewriteProviderId` bằng 0 là mặc định (Claude Code, model haiku); khác 0 thì `rewriteModel` phải là một model của provider đó |
+| POST | `/rewrite` | `{"text"}`: viết lại một đoạn nội dung đang gõ (đề bài, bình luận, tin nhắn chat) cho rõ, gọn bằng model chọn ở cài đặt. Trả `{"text", "provider", "model"}`. Nội dung không được lưu; mức dùng tính vào trần ngày. 409 nếu nội dung trống, dài quá 20.000 ký tự, đã chạm trần ngày, hoặc model không viết lại được |
+| GET | `/usage?days=14` | Tổng theo ngày, theo model, theo task và phiên chat (dòng của phiên chat có `chatId`; dòng không có cả `taskId` lẫn `chatId` là các lần viết lại nội dung) |
 | GET | `/reports?period=week&date=2026-12-27&project=1` | Báo cáo của một kỳ. `period` là `week` (mặc định), `month` hoặc `year`; `date` là một ngày bất kỳ trong kỳ, bỏ trống là kỳ đang diễn ra; `project` bỏ trống là mọi project. Trả `period`, `summary`, `previous` (kỳ liền trước), `buckets`, `projects`, `assignees`, `models`, `doneTasks`, `overdueTasks`, `problems` |
 | GET | `/reports/export` | Cùng tham số, trả file `.xlsx` của báo cáo |
 | GET | `/activity?page=1&pageSize=50` | Một trang nhật ký, mới nhất trước. `pageSize` từ 1 đến 200. Trả `{"activity", "total", "page", "pageSize", "pages"}` |

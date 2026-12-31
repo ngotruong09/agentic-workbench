@@ -3,6 +3,7 @@ import { api, type Diff, type ManualStatus, type Run, type RunEvent, type Task, 
 import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { Markdown } from "../Markdown";
 import { OpenSession } from "../OpenSession";
+import { RewriteButton } from "../Rewrite";
 import { TaskDialog, templateFields } from "../TaskDialog";
 import { TaskTools } from "../TaskTools";
 import {
@@ -884,6 +885,8 @@ function CommentBox(props: { task: Task; noImages: string; compacting: boolean; 
   };
   const [problem, setProblem] = useState("");
   const [over, setOver] = useState(false);
+  // Đang chờ model viết lại bình luận: ô khóa tạm và chưa gửi được.
+  const [rewriting, setRewriting] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const action = useAction();
@@ -980,11 +983,13 @@ function CommentBox(props: { task: Task; noImages: string; compacting: boolean; 
               ))}
             </div>
           )}
+          {byAgent && <RewriteButton value={body} onChange={setBody} onBusy={setRewriting} disabled={action.busy} />}
         </div>
         <textarea
           id={`comment-${task.id}`}
           ref={input}
           value={body}
+          readOnly={rewriting}
           onChange={(e) => setBody(e.target.value)}
           onPaste={(e) => {
             const pasted = [...e.clipboardData.files];
@@ -1032,14 +1037,14 @@ function CommentBox(props: { task: Task; noImages: string; compacting: boolean; 
           </button>
         )}
         {byAgent && (
-          <button type="button" disabled={empty || action.busy || !canRun} onClick={() => void send(true)}>
+          <button type="button" disabled={empty || action.busy || rewriting || !canRun} onClick={() => void send(true)}>
             Gửi và chạy tiếp
           </button>
         )}
         <button
           type="button"
           className={byAgent ? "ghost" : undefined}
-          disabled={empty || action.busy}
+          disabled={empty || action.busy || rewriting}
           title={byAgent ? "Lưu bình luận, chưa cho agent chạy. Agent đọc bình luận ở lần chạy sau." : undefined}
           onClick={() => void send(false)}
         >

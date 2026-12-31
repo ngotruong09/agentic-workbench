@@ -74,6 +74,9 @@ export default function UsagePage() {
             cell={(g) =>
               g.chatId ? (
                 <a href={`#/chat/${g.chatId}`}>Chat: {g.title || `phiên #${g.chatId}`}</a>
+              ) : !g.taskId ? (
+                // Không thuộc task hay phiên chat nào: các lần bấm nút viết lại nội dung, gom thành một dòng.
+                g.title
               ) : (
                 <a href={`#/usage/${g.taskId}`}>
                   #{g.taskId} {g.title}

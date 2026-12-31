@@ -35,6 +35,14 @@ func fakeClaude(mode string) {
 	prompt, _ := io.ReadAll(os.Stdin)
 	// Dấu gạch chéo ngược trong đường dẫn Windows sẽ làm hỏng chuỗi JSON in ra bên dưới.
 	args := strings.ReplaceAll(strings.Join(os.Args[1:], " "), `\`, "/")
+	// Lời dặn nạp qua file (--system-prompt-file) được đọc ra và in kèm, để test thấy được nội dung file.
+	for i, a := range os.Args {
+		if a == "--system-prompt-file" && i+1 < len(os.Args) {
+			if raw, err := os.ReadFile(os.Args[i+1]); err == nil {
+				args += " system=<" + string(raw) + ">"
+			}
+		}
+	}
 	usage := func(in, create, read, out int) string {
 		return fmt.Sprintf(`{"input_tokens":%d,"cache_creation_input_tokens":%d,"cache_read_input_tokens":%d,"output_tokens":%d}`, in, create, read, out)
 	}
@@ -266,6 +274,29 @@ func TestClaudeSystemPrefaceAndAddDirs(t *testing.T) {
 	}
 	if !strings.Contains(res.Text, "prompt=[xin chào]") {
 		t.Fatalf("phiên nối lại không được lặp lời dặn: %s", res.Text)
+	}
+}
+
+// Lượt hỏi đáp một lần (viết lại nội dung): không tool, không skill và lệnh, không lưu phiên; lời dặn đi qua file và
+// thay hẳn lời dặn mặc định chứ không ghép vào tin nhắn. File tạm được xóa sau khi chạy.
+func TestClaudeOneShot(t *testing.T) {
+	req := Request{Workdir: t.TempDir(), Prompt: "viết lại đoạn này", System: "Chỉ viết lại.", Model: "haiku", OneShot: true, Tools: []string{}}
+	res, err := fake(t, "ok").Run(context.Background(), req, &recSink{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"--tools  ", "--disable-slash-commands", "--no-session-persistence", "--system-prompt-file ", "system=<Chỉ viết lại.>", "prompt=[viết lại đoạn này]"} {
+		if !strings.Contains(res.Text, want) {
+			t.Errorf("dòng lệnh thiếu %q: %s", want, res.Text)
+		}
+	}
+	if strings.Contains(res.Text, "--allowedTools") || strings.Contains(res.Text, "--resume") {
+		t.Errorf("lượt một lần không cấp tool và không nối phiên: %s", res.Text)
+	}
+	_, after, _ := strings.Cut(res.Text, "--system-prompt-file ")
+	path, _, _ := strings.Cut(after, " ")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("file lời dặn tạm %s phải được xóa sau khi chạy (err=%v)", path, err)
 	}
 }
 

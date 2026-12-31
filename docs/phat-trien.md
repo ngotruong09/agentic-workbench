@@ -50,7 +50,7 @@ Không dùng Claude Code thì các file đó vẫn đọc được như tài li�
 | `internal/docx` | Lấy phần chữ của file Word bằng thư viện chuẩn, dùng cho file đính kèm lúc tạo task |
 | `internal/gitx` | Các lệnh git: đọc thay đổi trong thư mục dự án; worktree, commit, merge cho task tạo từ bản cũ |
 | `internal/runner` | Ba cách chạy (Claude Code, chuẩn OpenAI, cụm agent), bộ tool của runner chuẩn OpenAI, và phần bung mã, cài môi trường cho cụm agent (`crewenv.go`) |
-| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`) |
+| `internal/engine` | Hàng chờ, phụ thuộc, giờ bắt đầu, trần token, duyệt plan và kết quả, lịch định kỳ, giao việc giữa các cụm, lượt trả lời của phiên chat (`chat.go`), tiến độ và cảnh báo kẹt của lần chạy (`progress.go`), viết lại nội dung đang gõ bằng một lượt hỏi đáp một lần (`rewrite.go`) |
 | `internal/telegram` | Bot Telegram: thông báo, ghép đôi, lệnh và nút bấm |
 | `internal/mcpkit` | Phần chung của các MCP server chạy riêng: giao thức MCP trên stdio, đọc file cấu hình và biến môi trường, `-init`, `-check`, `-write` |
 | `internal/mcpclient` | Nối tới một MCP server (stdio, HTTP, SSE) chỉ để hỏi danh sách tool của nó, cho phần chọn riêng tool của từng server |

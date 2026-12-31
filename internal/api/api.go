@@ -209,6 +209,7 @@ func New(st *store.Store, eng *engine.Engine, dist fs.FS, crewEnv CrewEnv, tg *t
 	route("GET /api/activity", s.activity)
 	route("GET /api/settings", s.getSettings)
 	route("PUT /api/settings", s.putSettings)
+	route("POST /api/rewrite", s.rewrite)
 
 	// MCP server của workbench, cho agent ngoài và agent trong phiên chat.
 	mux.HandleFunc(MCPPath, s.mcp)

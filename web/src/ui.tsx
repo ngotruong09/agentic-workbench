@@ -35,6 +35,7 @@ const ICONS = {
   terminal: "M4 5h16v14H4zM7.5 9.5l3 2.5-3 2.5M12.5 14.5h4",
   flow: "M3 5h7v5H3zM14 14h7v5h-7zM10 7.5h4.5a3 3 0 0 1 3 3V14M15 11.5l2.5 2.5 2.5-2.5",
   close: "M6 6l12 12M18 6L6 18",
+  undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
 } as const;
 
 export type IconName = keyof typeof ICONS;

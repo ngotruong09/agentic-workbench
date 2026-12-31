@@ -504,6 +504,10 @@ export interface Settings {
   stallMinutes: number;
   /** Cảnh báo khi agent gọi y hệt một thao tác quá số lần liên tiếp này; 0 = không cảnh báo. */
   loopRepeats: number;
+  /** Provider nhận việc viết lại nội dung (nút viết lại ở các ô nhập); 0 = mặc định: Claude Code với model haiku. */
+  rewriteProviderId: number;
+  /** Model viết lại nội dung; chỉ có nghĩa khi đã chọn provider. */
+  rewriteModel: string;
 }
 
 /** Kết nối tới bot Telegram. Token không bao giờ được backend trả về. */
@@ -954,4 +958,6 @@ export const api = {
   testTelegram: () => request<Telegram>("POST", "/api/telegram/test"),
   settings: () => get<Settings>("/api/settings"),
   saveSettings: (input: Settings) => request<Settings>("PUT", "/api/settings", input),
+  /** Viết lại một đoạn nội dung đang gõ cho rõ, gọn bằng model chọn ở Cài đặt. */
+  rewrite: (text: string) => request<{ text: string; provider: string; model: string }>("POST", "/api/rewrite", { text }),
 };

@@ -20,6 +20,7 @@ import {
 } from "./api";
 import { DOC, IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "./attach";
 import { ToolChooser, pickFor, setPick } from "./McpTools";
+import { RewriteButton } from "./Rewrite";
 import { ChainUse, NO_CHOICE, chainProblem } from "./TemplateUse";
 import { ErrorText, Icon, PRIORITY_LABELS, localStamp, message, toggle, useAction } from "./ui";
 
@@ -138,6 +139,8 @@ export function TaskDialog(props: {
   };
   const [fileIssue, setFileIssue] = useState("");
   const [over, setOver] = useState(false);
+  // Đang chờ model viết lại ô Nội dung: ô khóa tạm và chưa lưu được, để bản viết lại không đè lên chữ vừa gõ.
+  const [rewriting, setRewriting] = useState(false);
   const filePicker = useRef<HTMLInputElement>(null);
 
   const [mcpServers, setMcpServers] = useState<McpServer[]>([]);
@@ -291,7 +294,7 @@ export function TaskDialog(props: {
   else if (starting && who === "") problem = "Chọn người nhận để bắt đầu làm task này.";
   else if (dueClock !== "" && dueDay === "") problem = "Hạn chót có giờ thì cần chọn cả ngày.";
   else if (files.length > 0 && noFiles) problem = "Agent đang chọn chỉ đọc được chữ nên không nhận file đính kèm. Hãy bỏ các file, hoặc giao cho Claude Code.";
-  const ready = title.trim() !== "" && problem === "" && !action.busy;
+  const ready = title.trim() !== "" && problem === "" && !action.busy && !rewriting;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -468,7 +471,7 @@ export function TaskDialog(props: {
           <input ref={titleRef} value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} required />
         </label>
         <label
-          className={over ? "task-attach-over" : undefined}
+          className={over ? "rewrite-host task-attach-over" : "rewrite-host"}
           onDragOver={(e) => {
             if (canAttach && e.dataTransfer.types.includes("Files")) {
               e.preventDefault();
@@ -496,8 +499,10 @@ export function TaskDialog(props: {
             }}
             rows={6}
             disabled={locked}
+            readOnly={rewriting}
             placeholder="Mô tả việc cần làm. Nếu giao cho agent, đây là đề bài agent nhận được."
           />
+          {!locked && <RewriteButton value={prompt} onChange={setPrompt} onBusy={setRewriting} disabled={action.busy} />}
         </label>
         {canAttach && (
           <div className="task-attach">

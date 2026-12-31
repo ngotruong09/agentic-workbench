@@ -151,6 +151,23 @@ func mcpToolRules(servers []MCPServer) (allow, deny []string) {
 	return allow, deny
 }
 
+// writeSystemPrompt ghi lời dặn hệ thống ra một file tạm để nạp bằng --system-prompt-file.
+func writeSystemPrompt(text string) (path string, remove func(), err error) {
+	f, err := os.CreateTemp("", "workbench-system-*.txt")
+	if err != nil {
+		return "", nil, err
+	}
+	_, werr := f.WriteString(text)
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(f.Name())
+		return "", nil, werr
+	}
+	return f.Name(), func() { os.Remove(f.Name()) }, nil
+}
+
 // writeToolSettings ghi quy tắc cấp và cấm tool ra một file cài đặt tạm để nạp bằng --settings. Một MCP server có thể
 // có vài trăm tool: đưa hết tên lên dòng lệnh thì vượt giới hạn độ dài dòng lệnh của Windows. Quy tắc cấm trong file
 // này làm Claude Code bỏ tool khỏi phiên y như --disallowedTools (đo trên Claude Code 2.1.333).
@@ -327,13 +344,29 @@ func (c Claude) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 		args = append(args, "--add-dir", dir)
 	}
 	prompt := req.Prompt
-	if req.Compact {
+	if req.OneShot {
+		// Lượt hỏi đáp một lần: không lưu phiên, không nạp skill và lệnh, và lời dặn của workbench thay hẳn lời dặn mặc
+		// định của Claude Code (vốn dài cả chục nghìn token). Lời dặn đi qua file vì chữ nhiều dòng không an toàn trên
+		// dòng lệnh của Windows.
+		args = append(args, "--disable-slash-commands", "--no-session-persistence")
+		if req.System != "" {
+			path, remove, err := writeSystemPrompt(req.System)
+			if err != nil {
+				return Result{}, fmt.Errorf("không ghi được lời dặn cho Claude Code: %w", err)
+			}
+			defer remove()
+			args = append(args, "--system-prompt-file", path)
+		}
+	}
+	switch {
+	case req.OneShot: // lời dặn đã đi qua --system-prompt-file
+	case req.Compact:
 		// Lượt tóm gọn bấm tay: lệnh /compact của Claude Code chạy được ở chế độ headless trên phiên nối lại.
 		if req.SessionID == "" {
 			return Result{}, errors.New("Phiên chưa có gì để tóm gọn.")
 		}
 		prompt = "/compact " + cmp.Or(req.CompactFocus, compactFocus)
-	} else if req.System != "" && req.SessionID == "" {
+	case req.System != "" && req.SessionID == "":
 		// Lời dặn đi cùng tin nhắn đầu qua stdin thay vì qua tham số dòng lệnh: chữ nhiều dòng, có dấu nháy không an toàn
 		// khi `claude` trên Windows là một file .cmd.
 		prompt = req.System + "\n\n---\n\n" + prompt

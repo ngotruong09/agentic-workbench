@@ -453,6 +453,19 @@ var migrations = []string{
 	// crews.project_id: project chung của cả cụm. Task giao cho cụm tự lấy project này, để mọi agent của cụm làm trong
 	// cùng một thư mục và nối tiếp được phiên của nhau. NULL = cụm tạo từ bản cũ, task tự chọn project như trước.
 	`ALTER TABLE crews ADD COLUMN project_id INTEGER REFERENCES projects(id)`,
+	// rewrites: mức dùng của từng lần bấm "Viết lại" ở các ô nhập nội dung. Chỉ lưu con số, không lưu nội dung; tính
+	// vào trần ngày và trang Mức dùng như một lượt chat.
+	`CREATE TABLE rewrites (
+		id            INTEGER PRIMARY KEY AUTOINCREMENT,
+		provider_name TEXT    NOT NULL DEFAULT '',
+		model         TEXT    NOT NULL DEFAULT '',
+		input_tokens  INTEGER NOT NULL DEFAULT 0,
+		cached_tokens INTEGER NOT NULL DEFAULT 0,
+		output_tokens INTEGER NOT NULL DEFAULT 0,
+		cost          REAL    NOT NULL DEFAULT 0,
+		started_at    INTEGER NOT NULL
+	);
+	CREATE INDEX rewrites_started ON rewrites(started_at)`,
 }
 
 // Open mở (hoặc tạo) database tại path và áp dụng các migration còn thiếu.

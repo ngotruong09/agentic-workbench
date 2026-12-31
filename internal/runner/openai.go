@@ -66,6 +66,9 @@ func (o OpenAI) Run(ctx context.Context, req Request, sink Sink) (Result, error)
 	}
 	tools.readOnly, tools.extra = req.ReadOnly, req.Extra
 	defs := tools.defs()
+	if req.OneShot {
+		defs = nil // lượt hỏi đáp một lần: model chỉ trả lời bằng chữ
+	}
 	toolBytes := 0
 	if raw, err := json.Marshal(defs); err == nil {
 		toolBytes = len(raw)

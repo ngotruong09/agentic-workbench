@@ -58,6 +58,10 @@ type Request struct {
 	// System là lời dặn riêng cho phiên, dùng cho phiên chat thay cho vai "agent làm việc một mình". Provider chuẩn
 	// OpenAI: thay lời dặn hệ thống mặc định. Claude Code: đặt trước tin nhắn đầu của phiên mới. Phiên nối lại thì đã có.
 	System string
+	// OneShot: một lượt hỏi đáp ngắn không dùng tool và không nối phiên (ví dụ viết lại một đoạn chữ). System thay hẳn
+	// lời dặn mặc định. Claude Code: không lưu phiên ra đĩa, không nạp skill và lệnh, để lượt gọi nhẹ và rẻ nhất có thể;
+	// người gọi đặt Tools là danh sách rỗng. Provider chuẩn OpenAI: không gửi kèm tool nào.
+	OneShot bool
 	// AddDirs là các thư mục ngoài Workdir mà Claude Code được đọc thêm (--add-dir), ví dụ nơi lưu file đính kèm.
 	AddDirs []string
 

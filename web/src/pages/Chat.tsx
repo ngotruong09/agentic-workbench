@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Chat, type ChatFile, type ChatMessage, type McpServer, type Project, type Provider, type ToolPick } from "../api";
 import { Markdown } from "../Markdown";
 import { OpenSession } from "../OpenSession";
+import { RewriteButton } from "../Rewrite";
 import { ToolChooser, pickFor, pickLabel, setPick } from "../McpTools";
 import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, dueTime, message, money, num, toggle, useAction, usePoll, useSavedFlag, useStored, when } from "../ui";
@@ -908,6 +909,8 @@ function Composer(props: {
   };
   const [problem, setProblem] = useState("");
   const [over, setOver] = useState(false);
+  // Đang chờ model viết lại tin nhắn: ô khóa tạm và chưa gửi được.
+  const [rewriting, setRewriting] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const running = chat.status === "running";
   const textOnly = chat.providerKind === "openai";
@@ -935,7 +938,7 @@ function Composer(props: {
   }
 
   async function submit(finalize?: boolean) {
-    if (busy || running) return;
+    if (busy || running || rewriting) return;
     if (!finalize && text.trim() === "" && files.length === 0) return;
     const ok = await props.onSend({ text, files: files.map(({ name, data }) => ({ name, data })), finalize });
     if (ok) {
@@ -983,6 +986,7 @@ function Composer(props: {
       <textarea
         value={text}
         rows={2}
+        readOnly={rewriting}
         aria-label="Tin nhắn"
         placeholder={running ? "Agent đang trả lời…" : "Nhắn cho agent. Enter để gửi, Shift+Enter để xuống dòng."}
         onChange={(e) => setText(e.target.value)}
@@ -1019,6 +1023,7 @@ function Composer(props: {
           <Icon name="clip" size={16} />
           Đính kèm
         </button>
+        <RewriteButton value={text} onChange={setText} onBusy={setRewriting} disabled={busy} above />
         <span className="muted small chat-compose-note">
           {textOnly ? "Agent này chỉ nhận file chữ và Excel. " : "Nhận file chữ, ảnh, PDF, Excel. "}
           Nội dung và file được gửi tới {chat.providerName}: đừng đính kèm mật khẩu, khóa API hay dữ liệu cá nhân của người khác.
@@ -1051,7 +1056,7 @@ function Composer(props: {
             Dừng
           </button>
         ) : (
-          <button type="submit" disabled={busy || (text.trim() === "" && files.length === 0)}>
+          <button type="submit" disabled={busy || rewriting || (text.trim() === "" && files.length === 0)}>
             <Icon name="send" size={16} />
             Gửi
           </button>
