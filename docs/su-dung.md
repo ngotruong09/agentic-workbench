@@ -278,7 +278,7 @@ Mỗi task là một phiên trò chuyện riêng với agent, giống mỗi lầ
 
 - Claude Code tự lưu phiên, tại `~/.claude/projects/<đường dẫn thư mục dự án>/<id phiên>.jsonl`. Trong tên thư mục, các ký tự không phải chữ và số của đường dẫn được thay bằng `-`, ví dụ `D:\GITHUB\hana` thành `D--GITHUB-hana`. Đây cũng là nơi lưu các phiên bạn mở bằng Claude Code (terminal hoặc VS Code) ở thư mục đó.
 - Workbench chỉ giữ id phiên của từng task. Lần chạy sau của task, workbench gọi `claude -p --resume <id phiên>` và chỉ gửi thêm các bình luận agent chưa đọc; Claude Code tự nạp lại cuộc trò chuyện cũ.
-- Task càng nhiều lượt thì mỗi lượt sau càng tốn token, vì lịch sử cũ được nạp lại. Việc mới không liên quan thì nên tạo task mới.
+- Task càng nhiều lượt thì mỗi lượt sau càng tốn token, vì lịch sử cũ được nạp lại. Việc mới không liên quan thì nên tạo task mới. Để task nghỉ quá 1 giờ rồi mới chạy tiếp thì lượt đầu còn tốn hơn nữa; xem [Chạy tiếp một task cũ tốn bao nhiêu](#chạy-tiếp-một-task-cũ-tốn-bao-nhiêu).
 - Muốn task b biết việc task a đã làm: cho task b nối tiếp phiên của task a (mục dưới), bình luận tiếp vào task a, hoặc ghi rõ trong đề bài của task b.
 - Nối tiếp một phiên của workbench từ terminal: chạy `claude --resume <id phiên>` trong thư mục dự án. Giao diện chưa hiện id phiên; id là tên file `.jsonl` trong thư mục nói trên. Chưa kiểm chứng việc các phiên này có hiện trong danh sách lịch sử của plugin VS Code hay không.
 
@@ -472,9 +472,29 @@ Cùng một thư mục dự án, cùng một câu hỏi thì mỗi lượt trong
 - **Hỏi đáp ngắn:** task trong workbench nhẹ hơn mỗi lượt; VS Code nặng hơn khoảng 40%.
 - **Việc lớn:** task thường tốn hơn về tổng, do số lượt agent tự chạy chứ không do mỗi lượt nặng hơn.
 - **Hỏi lâu trong một phiên VS Code** là kiểu tốn nhất. Đổi chủ đề thì mở phiên mới.
-- Từ lượt thứ hai, phần lớn token là đọc lại từ cache, rẻ hơn nhiều so với lượt đầu và không tính vào trần của workbench.
+- Từ lượt thứ hai, phần lớn token là đọc lại từ cache, rẻ hơn nhiều so với lượt đầu và không tính vào trần của workbench. Điều này chỉ đúng khi lượt sau đến trong vòng khoảng 1 giờ; xem mục ngay dưới.
 
 Các con số trên là ước lượng, đo từ nhật ký phiên của Claude Code trên một máy với một dự án (8 phiên VS Code, 12 phiên chạy theo cách của workbench). Máy của bạn sẽ khác tùy số plugin, skill, MCP server và độ dài file `CLAUDE.md` đang dùng.
+
+### Chạy tiếp một task cũ tốn bao nhiêu
+
+Bình luận rồi bấm **Gửi và chạy tiếp** tốn token theo cùng một cách với việc nhắn tiếp vào một chat cũ trong VS Code. Ở cả hai nơi, mỗi lượt agent đều nhận lại cả cuộc trò chuyện từ đầu. Thứ làm việc đó rẻ là cache: phần đã gửi gần đây được đọc lại với giá thấp. Cache của Claude Code giữ được khoảng 1 giờ kể từ lượt gần nhất.
+
+Bảng dưới là phần của cuộc trò chuyện cũ được đọc từ cache ở lượt đầu sau khi bạn nhắn tiếp:
+
+| Bạn quay lại sau | Task trong workbench | VS Code + Claude |
+|---|---|---|
+| Dưới 5 phút | khoảng 88% | khoảng 98% |
+| 5 đến 60 phút | khoảng 90% | khoảng 96% |
+| 1 đến 24 giờ | khoảng 7% | khoảng 22% |
+
+- **Trong vòng 1 giờ:** chạy tiếp rẻ, dù mỗi lần chạy của task là một lần mở lại Claude Code. Phần lớn cuộc trò chuyện cũ được đọc từ cache.
+- **Quá 1 giờ:** cache đã hết hạn, nên ở lượt đầu cả cuộc trò chuyện cũ được tính như token mới. Theo bảng giá API của Anthropic, đọc từ cache có giá bằng 1/10 token vào thường, còn ghi cache mới có giá gấp 2 lần; phần trò chuyện cũ ở lượt đó vì thế đắt hơn khoảng 20 lần. Các lượt sau của cùng lần chạy lại đọc từ cache.
+- **Phần tính lại này đi vào trần token.** Trần của workbench tính trên token mới, và token ghi cache mới là token mới. Ví dụ task đã có 100.000 token trò chuyện, để qua đêm rồi chạy tiếp: lượt đầu dùng ngay khoảng 100.000 token của trần task và trần ngày.
+- **Đổi model giữa chừng cũng mất cache.** Cache tính riêng theo từng model, nên lượt đầu sau khi đổi model tính lại cả cuộc trò chuyện, kể cả khi agent vừa chạy xong. Chưa đo việc đổi MCP server hoặc skill có làm mất cache hay không.
+- **Nên làm gì.** Còn điều muốn dặn thêm thì dặn trong vòng 1 giờ sau khi agent xong. Task đã dài mà để lâu mới quay lại, và việc tiếp theo không cần agent nhớ từng chi tiết, thì tạo task mới và ghi rõ trong đề bài sẽ nhẹ hơn.
+
+Các con số trên đo từ nhật ký phiên của Claude Code trên một máy: 70 lượt chạy theo cách của workbench và 1.555 lượt trong VS Code. Cột workbench gồm mọi lần chạy `claude -p --resume` trên máy đó, không riêng của workbench, và dòng “1 đến 24 giờ” của cột này chỉ có 6 lượt. Chưa rõ vì sao trong vòng 1 giờ workbench thấp hơn VS Code vài điểm. Thời hạn 1 giờ là điều thấy được trên máy đo; loại tài khoản khác có thể có thời hạn khác.
 
 ## Báo cáo
 
