@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"workbench/internal/runner"
@@ -32,6 +33,7 @@ func crewProps() map[string]any {
 		"description": pStr("Mô tả ngắn: cụm này làm loại việc gì."),
 		"provider":    pStr("Tên provider mà mọi agent trong cụm dùng (xem list_assignees): Claude Code hoặc một provider chuẩn OpenAI."),
 		"model":       pStr("Model mặc định của cụm. Bỏ trống thì lấy model đầu tiên của provider."),
+		"effort":      pStr("Mức effort mặc định của cụm khi chạy bằng Claude Code: một trong các mức ở trường efforts của get_crew. Chuỗi rỗng là mức mặc định của provider. Cụm chạy bằng provider chuẩn OpenAI không dùng trường này."),
 		"project":     pStr("Tên project chung của cả cụm (xem list_projects): mọi task giao cho cụm làm trong project này, không theo project ghi ở task. Chuỗi rỗng là không chọn, khi đó mỗi task tự chọn project."),
 		"agents": pObjects("Các agent trong cụm, tối đa 12.", map[string]any{
 			"key":       pStr("Mã ngắn để các bước trỏ tới, duy nhất trong cụm: chỉ gồm chữ thường không dấu, số, gạch ngang, gạch dưới."),
@@ -39,6 +41,7 @@ func crewProps() map[string]any {
 			"goal":      pStr("Mục tiêu của agent."),
 			"backstory": pStr("Mô tả thêm về agent: kinh nghiệm, cách làm việc."),
 			"model":     pStr("Model riêng của agent. Bỏ trống thì dùng model của cụm."),
+			"effort":    pStr("Mức effort riêng của agent khi cụm chạy bằng Claude Code, một trong các mức ở trường efforts của get_crew. Chuỗi rỗng là theo mức của cụm. Không gửi trường này thì agent cùng mã giữ mức đang có."),
 			"tools":     pList("Quyền của agent: read (liệt kê, đọc, tìm trong file), write (tạo và sửa file), commands (chạy lệnh shell; chỉ có hiệu lực khi Cài đặt cho phép). Không ghi gì thì agent không đụng được tới file."),
 		}, "key", "role"),
 		"steps": pObjects("Các bước việc, chạy nối tiếp theo thứ tự, bước sau nhận kết quả bước trước. Tối đa 20. Muốn cụm lặp “sửa rồi chấm lại” tới khi đạt thì đặt rounds cho đúng một bước (bước chấm).", map[string]any{
@@ -77,7 +80,7 @@ func mcpMoreTools() []mcpTool {
 		},
 		{
 			name: "get_crew", group: store.MCPGroupView, title: "Chi tiết cụm agent",
-			desc:     "Định nghĩa đầy đủ của một cụm agent: provider, model, từng agent (mã, vai trò, mục tiêu, quyền) và từng bước việc. Nên gọi trước khi sửa cụm.",
+			desc:     "Định nghĩa đầy đủ của một cụm agent: provider, model, mức effort của cụm (effort) và các mức chọn được (efforts), từng agent (mã, vai trò, mục tiêu, quyền, mức effort riêng nếu có) và từng bước việc. Nên gọi trước khi sửa cụm.",
 			props:    map[string]any{"name": pStr("Tên cụm (xem list_assignees).")},
 			required: []string{"name"},
 			run: func(s *server, ctx context.Context, a mcpArgs) (any, int64, error) {
@@ -85,7 +88,7 @@ func mcpMoreTools() []mcpTool {
 				if err != nil {
 					return nil, 0, err
 				}
-				return mcpCrewView(c, all), 0, nil
+				return s.mcpCrewView(ctx, c, all), 0, nil
 			},
 		},
 		{
@@ -172,6 +175,15 @@ func mcpMoreTools() []mcpTool {
 			verb:        "xóa",
 			destructive: true,
 			run:         (*server).mcpDeleteTemplate,
+		},
+		{
+			name: "delete_crew", group: store.MCPGroupDecide, title: "Xóa cụm agent",
+			desc:        "Xóa hẳn một cụm agent, không khôi phục được. Cụm còn task, lịch định kỳ hoặc mẫu task giao cho nó thì không xóa được qua đây: lời báo lỗi nói rõ thứ nào đang giữ. Cụm khác đang được giao việc sang cụm này thì mất đường giao đó (xem noLongerCalledBy trong kết quả). Chỉ xóa khi người dùng bảo xóa đúng cụm đó.",
+			props:       map[string]any{"name": pStr("Tên của cụm cần xóa (xem list_assignees).")},
+			required:    []string{"name"},
+			verb:        "xóa cụm agent",
+			destructive: true,
+			run:         (*server).mcpDeleteCrew,
 		},
 		{
 			name: "approve_plan", group: store.MCPGroupDecide, title: "Duyệt plan",
@@ -443,7 +455,12 @@ func (s *server) mcpCrewNamed(ctx context.Context, name string) (store.Crew, []s
 	return c, all, badRequest(fmt.Sprintf("Có %d cụm cùng tên %q.", n, name))
 }
 
-func mcpCrewView(c store.Crew, all []store.Crew) map[string]any {
+func (s *server) mcpCrewView(ctx context.Context, c store.Crew, all []store.Crew) map[string]any {
+	// efforts: các mức agent được chọn cho cụm này. Provider chuẩn OpenAI, hoặc provider chưa khai mức nào, thì rỗng.
+	efforts := []string{}
+	if p, err := s.store.GetProvider(ctx, c.ProviderID); err == nil && p.Kind == store.KindClaudeCLI && p.Efforts != nil {
+		efforts = p.Efforts
+	}
 	calls := []string{}
 	for _, id := range c.Calls {
 		for _, other := range all {
@@ -454,8 +471,23 @@ func mcpCrewView(c store.Crew, all []store.Crew) map[string]any {
 	}
 	return map[string]any{
 		"name": c.Name, "assignee": "Cụm " + c.Name, "description": c.Description, "provider": c.ProviderName, "model": c.Model,
-		"project": c.ProjectName, "agents": c.Agents, "steps": c.Steps, "calls": calls,
+		"effort": c.Effort, "efforts": efforts, "project": c.ProjectName, "agents": c.Agents, "steps": c.Steps, "calls": calls,
 	}
+}
+
+// mcpEffort kiểm tra một mức effort do agent gửi lên. Trên giao diện người dùng chọn từ đúng danh sách mức của provider;
+// agent thì gõ tự do, nên ở đây phải đối chiếu với danh sách đó. whose nói mức này của ai, để ghi vào lời báo lỗi.
+func mcpEffort(p store.Provider, effort, whose string) (string, error) {
+	effort = strings.ToLower(strings.TrimSpace(effort))
+	switch {
+	case effort == "":
+		return "", nil
+	case p.Kind != store.KindClaudeCLI || len(p.Efforts) == 0:
+		return "", badRequest(fmt.Sprintf("Provider %q không có mức effort nào để chọn: chỉ provider Claude Code có, và các mức do người dùng khai ở trang Cài đặt. Hãy bỏ trường effort %s.", p.Name, whose))
+	case !slices.Contains(p.Efforts, effort):
+		return "", badRequest(fmt.Sprintf("Không có mức effort %q (%s). Chọn một trong các mức: %s.", effort, whose, strings.Join(p.Efforts, ", ")))
+	}
+	return effort, nil
 }
 
 // mcpCrewFields chép các trường agent gửi lên vào q; trường không gửi thì q giữ nguyên.
@@ -500,21 +532,53 @@ func (s *server) mcpCrewFields(ctx context.Context, a mcpArgs, q *crewReq, all [
 			q.ProjectID = p.ID
 		}
 	}
+	if a.has("effort") {
+		q.Effort = a.text("effort")
+	}
+	// sentEffort: vị trí các agent mà bên gọi có gửi mức effort, để kiểm tra riêng những mức đó ở cuối hàm.
+	var sentEffort []int
 	if a.has("agents") {
-		var agents []store.CrewAgent
-		if err := a.decode("agents", &agents); err != nil {
-			return badRequest("agents phải là một mảng các đối tượng {key, role, goal, backstory, model, tools}, trong đó tools là mảng chuỗi.")
+		// Effort là con trỏ để phân biệt "không gửi" (giữ mức đang có) với "gửi chuỗi rỗng" (theo mức của cụm).
+		var sent []struct {
+			store.CrewAgent
+			Effort *string `json:"effort"`
 		}
-		// Mức effort của từng agent do người dùng chọn trên giao diện: agent gửi lại danh sách mà không nói mức thì giữ
-		// mức đang có của agent cùng mã.
-		for i := range agents {
-			for _, old := range q.Agents {
-				if agents[i].Effort == "" && old.Key == strings.TrimSpace(agents[i].Key) {
-					agents[i].Effort = old.Effort
+		if err := a.decode("agents", &sent); err != nil {
+			return badRequest("agents phải là một mảng các đối tượng {key, role, goal, backstory, model, effort, tools}, trong đó tools là mảng chuỗi.")
+		}
+		agents := make([]store.CrewAgent, 0, len(sent))
+		for i, in := range sent {
+			ag := in.CrewAgent
+			if in.Effort != nil {
+				ag.Effort = *in.Effort
+				sentEffort = append(sentEffort, i)
+			} else {
+				// Không nói mức thì giữ mức đang có của agent cùng mã: mức đó có thể do người dùng chọn trên giao diện.
+				for _, old := range q.Agents {
+					if old.Key == strings.TrimSpace(ag.Key) {
+						ag.Effort = old.Effort
+					}
+				}
+			}
+			agents = append(agents, ag)
+		}
+		q.Agents = agents
+	}
+	if a.has("effort") || len(sentEffort) > 0 {
+		// Provider không có thật thì để cleanCrew báo, ở đây chỉ soát mức effort.
+		if p, err := s.store.GetProvider(ctx, q.ProviderID); err == nil {
+			if a.has("effort") {
+				if q.Effort, err = mcpEffort(p, q.Effort, "của cụm"); err != nil {
+					return err
+				}
+			}
+			for _, i := range sentEffort {
+				ag := &q.Agents[i]
+				if ag.Effort, err = mcpEffort(p, ag.Effort, fmt.Sprintf("của agent %q", strings.TrimSpace(ag.Key))); err != nil {
+					return err
 				}
 			}
 		}
-		q.Agents = agents
 	}
 	if a.has("steps") {
 		var steps []store.CrewStep
@@ -563,7 +627,78 @@ func (s *server) mcpSaveCrew(ctx context.Context, tool string, id int64, q crewR
 	if err != nil {
 		return nil, 0, err
 	}
-	return mcpCrewView(saved, all), 0, nil
+	return s.mcpCrewView(ctx, saved, all), 0, nil
+}
+
+// mcpDeleteCrew xóa một cụm theo tên. Cụm còn được task, lịch hoặc mẫu task dùng thì từ chối và nói rõ thứ nào đang giữ,
+// để agent báo lại cho người dùng thay vì để lại lịch hay mẫu trỏ vào cụm đã mất.
+func (s *server) mcpDeleteCrew(ctx context.Context, a mcpArgs) (any, int64, error) {
+	c, all, err := s.mcpCrewNamed(ctx, a.text("name"))
+	if err != nil {
+		return nil, 0, err
+	}
+	tasks, err := s.store.ListTasks(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	schedules, err := s.store.ListSchedules(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	templates, err := s.store.ListTaskTemplates(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	var held []string
+	var ids []string
+	for _, t := range tasks {
+		if t.CrewID != nil && *t.CrewID == c.ID {
+			ids = append(ids, fmt.Sprintf("#%d", t.ID))
+		}
+	}
+	if n := len(ids); n > 0 {
+		const shown = 10
+		list := strings.Join(ids[:min(n, shown)], ", ")
+		if n > shown {
+			list += fmt.Sprintf(" và %d task khác", n-shown)
+		}
+		held = append(held, fmt.Sprintf("%d task (%s)", n, list))
+	}
+	var names []string
+	for _, sc := range schedules {
+		if sc.CrewID == c.ID {
+			names = append(names, fmt.Sprintf("%q", sc.Name))
+		}
+	}
+	if len(names) > 0 {
+		held = append(held, "lịch định kỳ "+strings.Join(names, ", "))
+	}
+	names = nil
+	for _, t := range templates {
+		if t.CrewID == c.ID {
+			names = append(names, fmt.Sprintf("%q", t.Name))
+		}
+	}
+	if len(names) > 0 {
+		held = append(held, "mẫu task "+strings.Join(names, ", "))
+	}
+	if len(held) > 0 {
+		return nil, 0, badRequest(fmt.Sprintf("Cụm %q chưa xóa được vì còn được dùng: %s. Task thì phải xóa (delete_task, chỉ với task chưa chạy) hoặc giao cho người nhận khác (update_task); mẫu task thì đổi người nhận bằng update_template; lịch thì người dùng sửa hoặc xóa ở trang Lịch. Task đã chạy không đổi được người nhận thì cụm phải giữ lại.", c.Name, strings.Join(held, "; ")))
+	}
+	callers := []string{}
+	for _, other := range all {
+		if slices.Contains(other.Calls, c.ID) {
+			callers = append(callers, other.Name)
+		}
+	}
+	if err := s.store.DeleteCrew(ctx, c.ID); err != nil {
+		if errors.Is(err, store.ErrInUse) {
+			return nil, 0, badRequest(fmt.Sprintf("Cụm %q chưa xóa được vì còn task hoặc lịch định kỳ giao cho nó.", c.Name))
+		}
+		return nil, 0, err
+	}
+	s.mcpNote(ctx, "delete_crew", nil, fmt.Sprintf("xóa cụm agent %q.", c.Name))
+	return map[string]any{"deleted": c.Name, "noLongerCalledBy": callers}, 0, nil
 }
 
 func (s *server) mcpCreateCrew(ctx context.Context, a mcpArgs) (any, int64, error) {

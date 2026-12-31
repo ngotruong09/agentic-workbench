@@ -169,7 +169,7 @@ type mcpGroup struct {
 var mcpGroups = []mcpGroup{
 	{store.MCPGroupView, "Xem", "Xem project, task, backlog, mẫu task, người nhận việc, cụm agent, skill, lịch, mức dùng, báo cáo theo kỳ, nhật ký, log chi tiết và quyền của agent. Không đổi gì.", false},
 	{store.MCPGroupTask, "Task", "Tạo (kể cả từ mẫu task và chuỗi tuần tự), sửa, cho chạy và dừng task. Soạn và sửa mẫu task.", false},
-	{store.MCPGroupDecide, "Duyệt và xóa task", "Duyệt plan, nhận kết quả, bỏ task, xóa task, xóa mẫu task. Bỏ và xóa không làm lại được.", true},
+	{store.MCPGroupDecide, "Duyệt và xóa task", "Duyệt plan, nhận kết quả, bỏ task, xóa task, xóa mẫu task, xóa cụm agent. Bỏ và xóa không làm lại được.", true},
 	{store.MCPGroupCrew, "Cụm agent", "Tạo và sửa cụm agent.", false},
 	{store.MCPGroupSkill, "Skill", "Tạo và sửa skill trong thư viện.", false},
 	{store.MCPGroupSchedule, "Lịch định kỳ", "Tạo lịch: tới giờ, lịch tự tạo task và cho agent chạy.", false},

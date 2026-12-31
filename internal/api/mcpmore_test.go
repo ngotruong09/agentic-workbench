@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -29,7 +30,7 @@ func (c *mcpClient) toolNames() []string {
 	names := []string{}
 	for _, tool := range list.Tools {
 		names = append(names, tool.Name)
-		if destructive := tool.Name == "delete_task" || tool.Name == "discard_task" || tool.Name == "delete_template"; tool.Annotations.Destructive != destructive {
+		if destructive := tool.Name == "delete_task" || tool.Name == "discard_task" || tool.Name == "delete_template" || tool.Name == "delete_crew"; tool.Annotations.Destructive != destructive {
 			c.e.t.Errorf("tool %s: destructiveHint = %v", tool.Name, tool.Annotations.Destructive)
 		}
 	}
@@ -63,7 +64,7 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 
 	// Mặc định: nhóm xem, task, cụm, skill, lịch, project bật; bốn nhóm còn lại tắt.
 	names := c.toolNames()
-	for _, hidden := range []string{"delete_template", "delete_task", "accept_task", "discard_task", "approve_plan", "create_provider", "list_mcp_servers", "create_mcp_server", "update_permissions"} {
+	for _, hidden := range []string{"delete_template", "delete_crew", "delete_task", "accept_task", "discard_task", "approve_plan", "create_provider", "list_mcp_servers", "create_mcp_server", "update_permissions"} {
 		if slices.Contains(names, hidden) {
 			t.Errorf("tool %s thuộc nhóm tắt sẵn mà vẫn hiện", hidden)
 		}
@@ -141,7 +142,7 @@ func TestMCPGroupsHideAndBlockTools(t *testing.T) {
 
 	// Bật hết: đủ mọi tool, và việc bật tắt được ghi nhật ký.
 	e.allowGroups(store.MCPGroups...)
-	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 39 {
+	if names = c.toolNames(); len(names) != len(mcpTools) || len(names) != 40 {
 		t.Errorf("bật hết nhóm: %d tool, muốn %d", len(names), len(mcpTools))
 	}
 	activity, _ := e.st.ListActivity(context.Background(), 1)
@@ -528,5 +529,148 @@ func TestChatFollowsMCPGroups(t *testing.T) {
 	e.allowGroups("view", "task")
 	if req = send(); len(req.MCPServers) != 1 || !strings.Contains(req.System, "create_task") {
 		t.Errorf("bật lại nhóm task: MCP %v\n%s", req.MCPServers, req.System)
+	}
+}
+
+// Mức effort của cụm và của từng agent qua cổng MCP: chọn trong các mức của provider, không gửi thì giữ mức đang có, chuỗi
+// rỗng là về mức mặc định. Xóa cụm: nằm ở nhóm tắt sẵn, và từ chối khi cụm còn được task, lịch hoặc mẫu task dùng.
+func TestMCPCrewEffortAndDelete(t *testing.T) {
+	e := newEnv(t)
+	_, claudeID, _ := e.seed()
+	if code := e.call("PUT", "/api/providers/"+itoa(claudeID), map[string]any{"name": "Claude Code (CLI)", "models": []string{"sonnet", "haiku"}, "efforts": []string{"medium", "high", "low"}}, nil); code != http.StatusOK {
+		t.Fatalf("khai mức effort cho provider: HTTP %d", code)
+	}
+	e.call("POST", "/api/providers", map[string]any{"name": "hub", "baseUrl": "https://hub/v1", "models": []string{"m1"}}, nil)
+	c := e.mcp(MCPPath, "codex-test")
+	type crewOut struct {
+		Name    string            `json:"name"`
+		Effort  string            `json:"effort"`
+		Efforts []string          `json:"efforts"`
+		Agents  []store.CrewAgent `json:"agents"`
+		Calls   []string          `json:"calls"`
+	}
+	var got crewOut
+	// fresh xóa trắng got rồi đưa nó cho lần đọc kế tiếp: trường để trống không có trong JSON, nên đọc đè lên bản cũ sẽ
+	// giữ lại giá trị của lần trước.
+	fresh := func() *crewOut {
+		got = crewOut{}
+		return &got
+	}
+	efforts := func() string { return got.Effort + "|" + got.Agents[0].Effort + "|" + got.Agents[1].Effort }
+	steps := []map[string]any{{"agent": "a", "description": "Làm {yeu_cau}"}, {"agent": "b", "description": "Soát"}}
+
+	// ----- Mức effort -----
+	// Tạo cụm không nói mức: cụm lấy mức đứng đầu của provider; agent nói mức thì được mức đó, không nói thì theo cụm.
+	text, failed := c.tool("create_crew", map[string]any{
+		"name": "Soát", "provider": "Claude Code (CLI)", "steps": steps,
+		"agents": []map[string]any{{"key": "a", "role": "Người làm"}, {"key": "b", "role": "Người soát", "effort": " LOW "}},
+	}, fresh())
+	if failed || efforts() != "medium||low" || strings.Join(got.Efforts, ",") != "medium,high,low" {
+		t.Fatalf("create_crew có effort: failed=%v %s", failed, text)
+	}
+	// Đổi mức của cụm: mức riêng của agent giữ nguyên.
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Soát", "effort": "high"}, fresh()); failed || efforts() != "high||low" {
+		t.Fatalf("đổi mức của cụm: failed=%v %s", failed, text)
+	}
+	// Gửi lại danh sách agent: agent không nói mức thì giữ mức đang có, agent nói mức thì đổi.
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Soát", "agents": []map[string]any{
+		{"key": "a", "role": "Người làm", "effort": "low"}, {"key": "b", "role": "Người soát kỹ"},
+	}}, fresh()); failed || efforts() != "high|low|low" || got.Agents[1].Role != "Người soát kỹ" {
+		t.Fatalf("gửi lại agent: failed=%v %s", failed, text)
+	}
+	// Chuỗi rỗng: agent về theo mức của cụm, cụm về mức mặc định của provider.
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Soát", "effort": "", "agents": []map[string]any{
+		{"key": "a", "role": "Người làm", "effort": ""}, {"key": "b", "role": "Người soát kỹ"},
+	}}, fresh()); failed || efforts() != "medium||low" {
+		t.Fatalf("bỏ mức: failed=%v %s", failed, text)
+	}
+	// Mức không có ở provider bị từ chối, kèm các mức đúng; cụm giữ nguyên.
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Soát", "effort": "turbo"}, nil); !failed || !strings.Contains(text, "của cụm") || !strings.Contains(text, "medium, high, low") {
+		t.Errorf("mức lạ của cụm: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("update_crew", map[string]any{"name": "Soát", "agents": []map[string]any{
+		{"key": "a", "role": "Người làm", "effort": "turbo"}, {"key": "b", "role": "Người soát kỹ"},
+	}}, nil); !failed || !strings.Contains(text, `của agent "a"`) || !strings.Contains(text, "medium, high, low") {
+		t.Errorf("mức lạ của agent: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("get_crew", map[string]any{"name": "Soát"}, fresh()); failed || efforts() != "medium||low" {
+		t.Errorf("sau khi bị từ chối cụm phải giữ nguyên: failed=%v %s", failed, text)
+	}
+	// Provider chuẩn OpenAI không có mức effort: gửi mức thì báo, không gửi thì tạo được và danh sách mức rỗng.
+	other := map[string]any{"name": "Điều phối", "provider": "hub", "effort": "high", "calls": []string{"Soát"},
+		"agents": []map[string]any{{"key": "lead", "role": "Trưởng nhóm"}}, "steps": []map[string]any{{"agent": "lead", "description": "Chia việc"}}}
+	if text, failed = c.tool("create_crew", other, nil); !failed || !strings.Contains(text, "không có mức effort nào để chọn") {
+		t.Errorf("effort cho provider chuẩn OpenAI: failed=%v %s", failed, text)
+	}
+	delete(other, "effort")
+	if text, failed = c.tool("create_crew", other, fresh()); failed || got.Effort != "" || got.Efforts == nil || len(got.Efforts) != 0 || strings.Join(got.Calls, ",") != "Soát" {
+		t.Fatalf("cụm chạy bằng provider chuẩn OpenAI: failed=%v %s", failed, text)
+	}
+
+	// ----- Xóa cụm -----
+	crewCount := func() int {
+		crews, _ := e.st.ListCrews(context.Background())
+		return len(crews)
+	}
+	// Nhóm Duyệt và xóa task tắt sẵn: tool không hiện, gọi thẳng tên cũng bị từ chối.
+	if slices.Contains(c.toolNames(), "delete_crew") {
+		t.Error("delete_crew hiện ra dù nhóm Duyệt và xóa task đang tắt")
+	}
+	if text, failed = c.tool("delete_crew", map[string]any{"name": "Soát"}, nil); !failed || !strings.Contains(text, "đang tắt") || crewCount() != 2 {
+		t.Fatalf("delete_crew khi nhóm tắt: failed=%v %s", failed, text)
+	}
+	e.allowGroups(store.MCPGroups...)
+
+	// Cụm còn task, lịch và mẫu task giao cho nó: không xóa, lời báo nêu đủ cả ba.
+	var made struct {
+		Task struct {
+			ID int64 `json:"id"`
+		} `json:"task"`
+	}
+	if text, failed = c.tool("create_task", map[string]any{"title": "Việc của cụm", "prompt": "Làm.", "assignee": "Cụm Soát", "project": "repo"}, &made); failed || made.Task.ID == 0 {
+		t.Fatalf("tạo task cho cụm: failed=%v %s", failed, text)
+	}
+	task := made.Task
+	if text, failed = c.tool("create_schedule", map[string]any{"name": "Soát mỗi sáng", "cron": "@daily", "project": "repo", "assignee": "Cụm Soát", "prompt": "Soát.", "enabled": false}, nil); failed {
+		t.Fatalf("tạo lịch cho cụm: %s", text)
+	}
+	if text, failed = c.tool("create_template", map[string]any{"title": "Soát PR", "assignee": "Cụm Soát", "project": "repo"}, nil); failed {
+		t.Fatalf("tạo mẫu cho cụm: %s", text)
+	}
+	text, failed = c.tool("delete_crew", map[string]any{"name": "Cụm soát"}, nil)
+	if !failed || crewCount() != 2 || !strings.Contains(text, fmt.Sprintf("1 task (#%d)", task.ID)) || !strings.Contains(text, `lịch định kỳ "Soát mỗi sáng"`) || !strings.Contains(text, `mẫu task "Soát PR"`) {
+		t.Fatalf("xóa cụm đang được dùng: failed=%v %s", failed, text)
+	}
+
+	// Gỡ hết rồi xóa được: cụm gọi sang nó mất đường giao đó, và việc xóa có trong nhật ký.
+	if text, failed = c.tool("delete_task", map[string]any{"id": task.ID}, nil); failed {
+		t.Fatalf("xóa task của cụm: %s", text)
+	}
+	if text, failed = c.tool("update_template", map[string]any{"template": "Soát PR", "assignee": "Tôi"}, nil); failed {
+		t.Fatalf("đổi người nhận của mẫu: %s", text)
+	}
+	schedules, _ := e.st.ListSchedules(context.Background())
+	if len(schedules) != 1 {
+		t.Fatalf("có %d lịch, muốn 1", len(schedules))
+	}
+	if code := e.call("DELETE", "/api/schedules/"+itoa(schedules[0].ID), nil, nil); code != http.StatusOK {
+		t.Fatalf("xóa lịch: HTTP %d", code)
+	}
+	var gone struct {
+		Deleted string   `json:"deleted"`
+		Callers []string `json:"noLongerCalledBy"`
+	}
+	if text, failed = c.tool("delete_crew", map[string]any{"name": "Soát"}, &gone); failed || gone.Deleted != "Soát" || strings.Join(gone.Callers, ",") != "Điều phối" || crewCount() != 1 {
+		t.Fatalf("delete_crew: failed=%v %s", failed, text)
+	}
+	activity, _ := e.st.ListActivity(context.Background(), 1)
+	if len(activity) != 1 || activity[0].Kind+": "+activity[0].Message != `mcp.delete_crew: Agent ngoài (codex-test) xóa cụm agent "Soát".` {
+		t.Errorf("nhật ký xóa cụm: %+v", activity)
+	}
+	if text, failed = c.tool("get_crew", map[string]any{"name": "Điều phối"}, fresh()); failed || len(got.Calls) != 0 {
+		t.Errorf("cụm gọi sang cụm đã xóa: failed=%v %s", failed, text)
+	}
+	if text, failed = c.tool("delete_crew", map[string]any{"name": "Soát"}, nil); !failed || !strings.Contains(text, "Không có cụm agent") {
+		t.Errorf("xóa cụm không có: failed=%v %s", failed, text)
 	}
 }

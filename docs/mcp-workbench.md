@@ -29,7 +29,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | | | `list_templates` | Các mẫu task đã soạn: tên mẫu, tiêu đề và nội dung của task sẽ tạo, người nhận, project; kèm các chuỗi tuần tự, ghi từng bước sẽ tạo task gì; gửi `name` thì lấy riêng một mẫu với nội dung đầy đủ (xem [Mẫu task](su-dung.md#mẫu-task)) |
 | | | `list_tasks`, `get_task` | Tìm task theo từ khóa, trạng thái, project, người nhận, độ ưu tiên; đọc một task kèm các lần chạy và bình luận (bình luận có hình thì kèm tên hình ở `images`; nội dung hình không đi qua cổng MCP; bình luận có `author` là `system` là lời do workbench ghi, ví dụ bản tóm tắt gửi cho agent khi phiên cũ không còn, hoặc dòng đánh dấu chỗ người dùng dừng agent) |
 | | | `list_backlog` | Các mục trong [backlog](su-dung.md#backlog): số, nội dung, project và các task đã tạo từ mỗi mục; lọc theo project, từ khóa, và lấy cả mục đã xong nếu cần |
-| | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent; nội dung một skill |
+| | | `get_crew`, `get_skill` | Định nghĩa đầy đủ của một cụm agent, kèm mức effort của cụm (`effort`), mức riêng của từng agent và các mức chọn được (`efforts`); nội dung một skill |
 | | | `get_usage`, `list_activity`, `get_permissions` | Mức dùng token; nhật ký; quyền agent chạy task đang có |
 | | | `get_report` | Báo cáo của một tuần, tháng hoặc năm, kèm số của kỳ trước (xem [Báo cáo](su-dung.md#báo-cáo)) |
 | | | `get_logs` | Log chi tiết của workbench để tìm lỗi: lọc theo ngày, mức, từ khóa, số task (xem [Log chi tiết](log-bao-mat.md#log-chi-tiết)) |
@@ -41,7 +41,8 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 | **Duyệt và xóa task** | Tắt | `approve_plan`, `accept_task` | Duyệt plan để agent làm thật; nhận kết quả của task đang chờ duyệt |
 | | | `discard_task`, `delete_task` | Bỏ task; xóa hẳn task chưa từng chạy. Cả hai không làm lại được |
 | | | `delete_template` | Xóa hẳn một mẫu task, không khôi phục được. Mẫu đang là một bước của chuỗi tuần tự thì không xóa qua đây |
-| **Cụm agent** | Bật | `create_crew`, `update_crew` | Tạo cụm (project chung, agent, bước việc kể cả bước chạy phiên riêng và bước chấm lặp tới khi đạt, cụm được gọi sang); sửa cụm có sẵn |
+| | | `delete_crew` | Xóa hẳn một cụm agent, không khôi phục được. Cụm còn task, lịch định kỳ hoặc mẫu task giao cho nó thì không xóa qua đây, agent nhận lại lời báo nói rõ thứ nào đang giữ. Cụm khác đang giao việc sang cụm bị xóa thì mất đường giao đó |
+| **Cụm agent** | Bật | `create_crew`, `update_crew` | Tạo cụm (project chung, mức effort của cụm và của từng agent, agent, bước việc kể cả bước chạy phiên riêng và bước chấm lặp tới khi đạt, cụm được gọi sang); sửa cụm có sẵn. Mức effort phải là một mức provider Claude Code đang có; khi sửa, không gửi mức thì mức đang có được giữ nguyên, gửi chuỗi rỗng là về mức mặc định. Xóa cụm nằm ở nhóm Duyệt và xóa task |
 | **Skill** | Bật | `create_skill`, `update_skill` | Thêm skill vào thư viện; sửa mô tả hoặc nội dung skill |
 | **Lịch định kỳ** | Bật | `create_schedule` | Tạo lịch: tới giờ, lịch tự tạo task và cho agent hoặc cụm agent chạy |
 | **Project** | Bật | `create_project` | Thêm project trỏ tới một thư mục đã có trên máy (không cần dùng git) |
@@ -51,7 +52,7 @@ Tool của cổng này chia thành 10 nhóm. Trong **Cài đặt**, mục **Nố
 
 Bốn nhóm tắt sẵn là những nhóm nên cân nhắc trước khi bật:
 
-- **Duyệt và xóa task**: bỏ task, xóa task và xóa mẫu task không làm lại được; duyệt plan và nhận kết quả vốn là chỗ bạn kiểm tra việc của agent.
+- **Duyệt và xóa task**: bỏ task, xóa task, xóa mẫu task và xóa cụm agent không làm lại được; duyệt plan và nhận kết quả vốn là chỗ bạn kiểm tra việc của agent.
 - **Provider**: task giao cho một provider sẽ gửi nội dung giao việc và file trong project tới địa chỉ của provider đó.
 - **MCP server cho agent**: server loại stdio là một lệnh sẽ chạy trên máy bạn. Server do agent khai báo chỉ chạy khi bạn chọn nó cho một task trong hộp thoại task; tool của cổng này không gắn MCP server vào task.
 - **Quyền của agent**: bật nhóm này là agent tự mở được quyền cho các task chạy sau đó, ví dụ cho chạy lệnh shell hoặc điều khiển Chrome.
@@ -60,7 +61,7 @@ Vài điều giống nhau ở mọi nhóm:
 
 - Agent gọi task bằng số, còn project, người nhận, cụm, skill **bằng tên**, đúng như khi nhập Excel: người nhận là `Tôi`, `Cụm <tên cụm>` hoặc `<tên provider> · <model>`. Tên sai thì agent nhận lại lỗi nói rõ sai ở đâu và không có gì được tạo.
 - **API key và token không đi qua cổng này.** `create_provider` tạo provider chưa có key, `create_mcp_server` không nhận biến môi trường hay header, và không tool nào trả các giá trị đó về. Bạn tự điền chúng ở **Cài đặt**, mục Provider và MCP server.
-- Cổng này không xóa project, provider, cụm, skill, lịch hay MCP server, không sửa lịch và provider đã có, không tạo hay sửa chuỗi tuần tự, và không đổi trần token. Những việc đó vẫn do bạn làm trên giao diện.
+- Cổng này không xóa project, provider, skill, lịch hay MCP server, không sửa lịch và provider đã có, không tạo hay sửa chuỗi tuần tự, và không đổi trần token. Những việc đó vẫn do bạn làm trên giao diện.
 - Agent nối vào làm các việc đang bật mà không hỏi lại bạn. Mỗi việc làm thay đổi dữ liệu được ghi ở **Nhật ký** kèm tên agent, ví dụ “Agent ngoài (codex) cho chạy task #12” hay “Agent của phiên chat #3 tạo cụm agent "Dev-UAT"”.
 - Agent chỉ đọc được backlog. Không có tool nào để ghi, sửa, xóa hay đánh dấu xong một mục: backlog là của bạn. Khi tạo task từ backlog, agent ghi lại task đó đến từ mục nào.
 - Agent chạy task và cụm agent không được nối vào cổng này.
