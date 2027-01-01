@@ -12,6 +12,8 @@
    - **Chưa gán** hoặc **Tôi**: task chỉ nằm trong danh mục, bạn tự chuyển trạng thái.
    - **Agent: tên provider**: chọn thêm model và project.
    - **Cụm: tên cụm**: giao cho một cụm đã dựng ở trang Cụm agent. Ô Project tự lấy project của cụm và khóa lại.
+
+   Ô **Project** ở mọi nơi (hộp tạo task, bộ lọc của các trang, Backlog, Chat, Cụm agent, Lịch) là ô chọn có tìm kiếm: bấm vào thì hiện cả danh sách, gõ vài chữ thì chỉ còn project có tên khớp, gõ không dấu cũng được (`nghien` vẫn ra “Nghiên cứu”). Dùng mũi tên lên xuống để dò, Enter hoặc bấm để chọn, Esc để thôi.
 4. Chọn phase ban đầu. Để **Đang làm** rồi bấm **Tạo và chạy ngay** thì agent vào hàng chờ luôn. Để **Cần làm** thì agent chưa chạy cho tới giờ bắt đầu của task, hoặc khi bạn bấm chạy.
 5. Khi task sang cột **Chờ duyệt**, mở task để đọc trả lời của agent và xem phần **Thay đổi**. Sau đó:
    - **Nhận kết quả**: đánh dấu task xong.
@@ -145,7 +147,7 @@ Cạnh các ô nhập gửi cho agent có một nút nhỏ hình ngôi sao. Bấ
 
 - **Lấy lại bản cũ.** Ngay sau khi viết lại, nút đổi thành mũi tên quay lại: bấm là ô trở về đúng chữ bạn đã gõ. Bạn sửa tiếp nội dung thì nút trở lại như đầu và bản cũ không lấy lại được nữa.
 - **Model chỉ sửa câu chữ.** Nó giữ nguyên ý, ngôn ngữ, tên file, đường dẫn, lệnh và số liệu; không thêm yêu cầu mới, không trả lời và không làm việc được nhờ trong nội dung. Nó không đọc file đính kèm và không biết gì về project. Bạn vẫn nên đọc lại bản viết lại trước khi gửi.
-- **Trong lúc chờ** ô bị khóa tạm và chưa gửi, chưa lưu được. Với Claude Code mỗi lần mất khoảng 10 giây, phần lớn là thời gian Claude Code khởi động.
+- **Trong lúc chờ** nút đổi thành vòng tròn quay, ô bị khóa tạm và chưa gửi, chưa lưu được. Với Claude Code mỗi lần mất khoảng 10 giây, phần lớn là thời gian Claude Code khởi động.
 - **Chọn model** ở **Cài đặt**, mục **Giới hạn**, phần “Viết lại nội dung”. Mặc định là Claude Code với model Haiku, vì việc này nhẹ nên model rẻ là đủ; đổi được sang provider và model khác đã khai báo.
 - **Token.** Mỗi lần viết lại bằng Claude Code Haiku gửi đi khoảng 3.000 token, một phần lấy từ cache. Số token mới tính vào trần ngày và hiện thành dòng “Viết lại nội dung” ở trang **Mức dùng**. Đã chạm trần ngày thì nút báo lỗi chứ không gọi model.
 - Nội dung được gửi tới provider đã chọn, như mọi lời giao việc khác: đừng gõ mật khẩu, khóa API hay dữ liệu cá nhân của người khác.

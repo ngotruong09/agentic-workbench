@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Crew, type CrewAgent, type CrewInput, type CrewRuntime, type CrewStep, type CrewTool, type Project, type Provider } from "../api";
 import { ConfirmButton, ErrorText, Icon, useAction, usePoll } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 const TOOL_LABELS: { key: CrewTool; label: string; hint: string }[] = [
   { key: "read", label: "Đọc file", hint: "liệt kê, đọc và tìm trong thư mục dự án" },
@@ -306,19 +307,7 @@ function CrewEditor(props: { crew: Crew | null; providers: Provider[]; projects:
         </label>
         <label>
           Project
-          <select
-            value={projectId}
-            onChange={(e) => setProjectId(Number(e.target.value))}
-            required
-            title="Mọi agent của cụm làm việc trong thư mục của project này. Task giao cho cụm tự lấy project này."
-          >
-            <option value={0}>Chọn project</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={projectId} onChange={setProjectId} projects={projects} title="Mọi agent của cụm làm việc trong thư mục của project này. Task giao cho cụm tự lấy project này." />
         </label>
         {projects.length === 0 && (
           <p className="banner banner-warn">

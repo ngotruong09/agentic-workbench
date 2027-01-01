@@ -21,6 +21,7 @@ import {
   useStored,
   when,
 } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 type ColumnKey = "todo" | "doing" | "review" | "done";
 
@@ -248,14 +249,7 @@ export default function TasksPage() {
         </label>
         <label className="inline">
           Project
-          <select value={filter.project} onChange={(e) => setFilter({ ...filter, project: Number(e.target.value) })}>
-            <option value={0}>Tất cả</option>
-            {projects.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={filter.project} onChange={(id) => setFilter({ ...filter, project: id })} projects={projects.data} none="Tất cả" />
         </label>
         <label className="inline">
           Người nhận

@@ -1287,10 +1287,13 @@ button.danger:hover:not(:disabled) {
   gap: 6px;
 }
 
-.bl-add-row select {
+.bl-add-row .combo {
   flex: 1 1 auto;
   width: 0;
-  padding: 5px 8px;
+}
+
+.bl-add-row .combo input {
+  padding: 5px 26px 5px 8px;
   font-size: 0.86rem;
 }
 
@@ -5474,8 +5477,21 @@ button.rewrite-btn:hover:not(:disabled) {
   color: var(--accent);
 }
 
+/* Đang chờ model: icon đổi thành vòng quay, rõ nét dù nút đang bị khóa. */
+button.rewrite-busy:disabled {
+  opacity: 1;
+  color: var(--accent);
+  cursor: progress;
+}
+
 .rewrite-busy .icon {
-  animation: pulse 1s ease-in-out infinite;
+  animation: spin 0.8s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    rotate: 360deg;
+  }
 }
 
 .rewrite-error {
@@ -5520,3 +5536,88 @@ button.rewrite-btn:hover:not(:disabled) {
   margin-left: auto;
 }
 
+/* ---------- Ô chọn project có tìm kiếm ---------- */
+
+/* Trông như một ô chọn thường; bấm vào thì gõ được để lọc. Trong nhãn xếp dọc ô giãn hết bề ngang, còn trên thanh lọc
+   ô rộng vừa đủ cho tên dài nhất (--combo-w do thành phần tính). */
+.combo {
+  position: relative;
+  display: inline-flex;
+  width: var(--combo-w, 200px);
+  min-width: 0;
+  max-width: 100%;
+}
+
+label:not(.inline):not(.check) > .combo,
+form > .combo {
+  width: auto;
+}
+
+.combo input {
+  width: 100%;
+  padding-right: 28px;
+  text-overflow: ellipsis;
+  cursor: default;
+}
+
+.combo-open input {
+  cursor: text;
+}
+
+.combo > .icon {
+  position: absolute;
+  right: 9px;
+  top: 50%;
+  translate: 0 -50%;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.combo input:disabled + .icon {
+  opacity: 0.5;
+}
+
+/* Lúc đang mở, tên project đang chọn hiện mờ trong ô để biết mình đang đổi từ đâu. */
+.combo-open input::placeholder {
+  opacity: 0.6;
+}
+
+.combo-list {
+  position: fixed;
+  z-index: 60;
+  max-width: min(440px, calc(100vw - 16px));
+  padding: 4px;
+  overflow-y: auto;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+  font-size: 0.88rem;
+  font-weight: 400;
+  cursor: default;
+}
+
+.combo-item {
+  padding: 5px 9px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.combo-none {
+  color: var(--muted);
+}
+
+.combo-on {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.combo-at {
+  background: var(--accent-soft);
+}
+
+.combo-empty {
+  padding: 6px 9px;
+  color: var(--muted);
+}

@@ -36,6 +36,8 @@ const ICONS = {
   flow: "M3 5h7v5H3zM14 14h7v5h-7zM10 7.5h4.5a3 3 0 0 1 3 3V14M15 11.5l2.5 2.5 2.5-2.5",
   close: "M6 6l12 12M18 6L6 18",
   undo: "M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3",
+  chevron: "M6 9l6 6 6-6",
+  spinner: "M12 3a9 9 0 1 0 9 9",
 } as const;
 
 export type IconName = keyof typeof ICONS;

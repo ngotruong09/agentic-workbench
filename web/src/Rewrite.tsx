@@ -92,7 +92,7 @@ export function RewriteButton(props: {
           }
         }}
       >
-        <Icon name={canUndo ? "undo" : "spark"} size={15} />
+        <Icon name={busy ? "spinner" : canUndo ? "undo" : "spark"} size={15} />
       </button>
       {error && (
         <span className={props.above ? "rewrite-error rewrite-error-above" : "rewrite-error"} role="alert" onClick={() => setError("")} title="Bấm để đóng">

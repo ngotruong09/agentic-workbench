@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, type Task } from "../api";
 import { ErrorText, StatusPill, assigneeLabel, message, usePoll, useStored } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 const NODE_W = 228;
 const NODE_H = 78;
@@ -226,14 +227,7 @@ export default function FlowPage() {
       <div className="toolbar">
         <label className="inline">
           Project
-          <select value={filter.project} onChange={(e) => setFilter({ ...filter, project: Number(e.target.value) })}>
-            <option value={0}>Tất cả</option>
-            {projects.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={filter.project} onChange={(id) => setFilter({ ...filter, project: id })} projects={projects.data} none="Tất cả" />
         </label>
         <label className="check">
           <input type="checkbox" checked={filter.done} onChange={(e) => setFilter({ ...filter, done: e.target.checked })} />

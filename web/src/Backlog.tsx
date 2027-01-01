@@ -2,6 +2,7 @@ import { useState, type KeyboardEvent } from "react";
 import { api, type BacklogItem, type Project } from "./api";
 import { fold, useSelection } from "./BulkDelete";
 import { ConfirmButton, ErrorText, STATUS_LABELS, useAction, useStored } from "./ui";
+import { ProjectPicker } from "./ProjectPicker";
 
 /** Nội dung dài hơn chừng này thì thẻ thu gọn lại, bấm "Xem hết" để mở. */
 const LONG_CHARS = 320;
@@ -158,14 +159,7 @@ export function BacklogColumn(props: {
           title="Ctrl+Enter để ghi"
         />
         <div className="bl-add-row">
-          <select value={addProject} onChange={(e) => setProjectId(Number(e.target.value))} aria-label="Project của mục mới" title="Project của mục mới (không bắt buộc)">
-            <option value={0}>Không project</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={addProject} onChange={setProjectId} projects={projects} none="Không project" label="Project của mục mới" title="Project của mục mới (không bắt buộc)" />
           <button type="submit" disabled={text.trim() === "" || add.busy}>
             {add.busy ? "Đang ghi…" : "Ghi"}
           </button>
@@ -283,14 +277,7 @@ function BacklogCard(props: {
           aria-label={`Nội dung mục ${item.id}`}
           autoFocus
         />
-        <select value={projectId} onChange={(e) => setProjectId(Number(e.target.value))} aria-label="Project của mục">
-          <option value={0}>Không gắn project</option>
-          {props.projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        <ProjectPicker value={projectId} onChange={setProjectId} projects={props.projects} none="Không gắn project" label="Project của mục" />
         <ErrorText>{action.error}</ErrorText>
         <div className="bcard-actions">
           <button type="submit" disabled={text.trim() === "" || action.busy}>

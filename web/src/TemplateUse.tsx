@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, type Assignee, type Crew, type Priority, type Project, type Provider, type Task, type TaskChain, type TaskChoice, type TaskTemplate, type TemplateFields } from "./api";
 import { ErrorText, PRIORITY_LABELS, useAction } from "./ui";
+import { ProjectPicker } from "./ProjectPicker";
 
 /** Không chọn lại gì: mọi thứ theo mẫu. */
 export const NO_CHOICE: TaskChoice = { projectId: 0, assignee: "", providerId: 0, crewId: 0, model: "", priority: "" };
@@ -125,7 +126,6 @@ export function ChoiceFields(
   const provider = value.assignee === "agent" ? providers.find((p) => p.id === value.providerId) : undefined;
   const who = whoValue(value);
   // Thứ đang chọn mà đã bị xóa vẫn hiện trong ô, để bạn thấy và chọn lại.
-  const lostProject = value.projectId !== 0 && !projects.some((p) => p.id === value.projectId);
   const lostWho = (value.assignee === "agent" && !provider) || (value.assignee === "crew" && !crews.some((c) => c.id === value.crewId));
   // Giao cho cụm có project chung: ô Project hiện project của cụm và khóa lại.
   const fixedProject = crewProject(value, props);
@@ -146,20 +146,15 @@ export function ChoiceFields(
     <div className="pair">
       <label>
         Project
-        <select
+        <ProjectPicker
           value={fixedProject || value.projectId}
+          onChange={(id) => props.onChange({ ...value, projectId: id })}
+          projects={projects}
+          none={blank.project}
+          missing="(project đã bị xóa)"
           disabled={disabled || fixedProject !== 0}
           title={fixedProject !== 0 ? "Task giao cho cụm này làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent." : undefined}
-          onChange={(e) => props.onChange({ ...value, projectId: Number(e.target.value) })}
-        >
-          <option value={0}>{blank.project}</option>
-          {lostProject && fixedProject === 0 && <option value={value.projectId}>(project đã bị xóa)</option>}
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
+        />
       </label>
       <label>
         Người nhận

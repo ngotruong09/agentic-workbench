@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, type Task } from "../api";
 import { ErrorText, assigneeLabel, dueInfo, dueTime, statusLabel, usePoll, useStored, when } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 type Scale = "hour" | "day" | "week";
 /** Nhóm trạng thái quyết định màu của thanh; trạng thái cụ thể luôn được viết bằng chữ ở cột bên trái. */
@@ -210,14 +211,7 @@ export default function GanttPage() {
       <div className="toolbar">
         <label className="inline">
           Project
-          <select value={filter.project} onChange={(e) => setFilter({ ...filter, project: Number(e.target.value) })}>
-            <option value={0}>Tất cả</option>
-            {projects.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={filter.project} onChange={(id) => setFilter({ ...filter, project: id })} projects={projects.data} none="Tất cả" />
         </label>
         <div className="seg" role="group" aria-label="Thang thời gian">
           {SCALES.map((s) => (

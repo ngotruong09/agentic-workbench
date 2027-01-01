@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, type Schedule, type ScheduleInput } from "../api";
 import { ConfirmButton, ErrorText, toggle, useAction, usePoll, when } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 /** Các giờ chạy hay dùng: bấm vào là điền biểu thức cron tương ứng. */
 const CRON_PRESETS = [
@@ -120,18 +121,7 @@ export default function SchedulesPage() {
         </label>
         <label>
           Project
-          <select
-            value={projectNow}
-            onChange={(e) => setProjectId(Number(e.target.value))}
-            disabled={crewProject !== 0}
-            title={crewProject !== 0 ? `Task giao cho cụm ${crew?.name} làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent.` : undefined}
-          >
-            {projects.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={projectNow} onChange={setProjectId} projects={projects.data} disabled={crewProject !== 0} title={crewProject !== 0 ? `Task giao cho cụm ${crew?.name} làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent.` : undefined} />
         </label>
         <div className="pair">
           <label>

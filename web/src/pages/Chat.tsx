@@ -6,6 +6,7 @@ import { RewriteButton } from "../Rewrite";
 import { ToolChooser, pickFor, pickLabel, setPick } from "../McpTools";
 import { IMAGE, MAX_FILES, MAX_FILE_BYTES, attachmentName, readAttachment, type Attachment } from "../attach";
 import { ConfirmButton, ErrorText, Icon, PRIORITY_LABELS, dueTime, message, money, num, toggle, useAction, usePoll, useSavedFlag, useStored, when } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 const chatTitle = (c: Pick<Chat, "title" | "id">) => c.title || `Phiên #${c.id}`;
 
@@ -273,14 +274,7 @@ function NewChat(props: { providers: Provider[]; projects: Project[]; mcpServers
         )}
         <label>
           Project (tùy chọn)
-          <select value={projectId} onChange={(e) => setPref((v) => ({ ...v, projectId: Number(e.target.value) }))}>
-            <option value={0}>Không gắn project</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={projectId} onChange={(id) => setPref((v) => ({ ...v, projectId: id }))} projects={projects} none="Không gắn project" />
         </label>
         <p className="muted small">
           Gắn project thì agent đọc được code trong thư mục của project đó. Agent và project giữ nguyên suốt phiên; model, effort và MCP server đổi được

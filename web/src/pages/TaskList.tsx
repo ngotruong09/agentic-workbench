@@ -3,6 +3,7 @@ import { api, type BulkDeleteResult, type ImportResult, type Priority, type Task
 import { BulkDeleteBar, BulkDeleteReport, useSelection } from "../BulkDelete";
 import { ImportDialog } from "../ImportDialog";
 import { ErrorText, Icon, PRIORITY_LABELS, Pager, STATUS_LABELS, StatusPill, assigneeLabel, dueInfo, num, toggle, usePoll, useStored, when } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 /** Các trạng thái theo tiến trình của một task, để chọn lọc. */
 const STATUSES: TaskStatus[] = ["todo", "doing", "queued", "running", "waiting", "review", "done", "failed", "canceled", "discarded"];
@@ -116,14 +117,7 @@ export default function TaskListPage() {
         </label>
         <label className="inline">
           Project
-          <select value={view.project} onChange={(e) => filter({ project: Number(e.target.value) })}>
-            <option value={0}>Tất cả</option>
-            {projects.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={view.project} onChange={(id) => filter({ project: id })} projects={projects.data} none="Tất cả" />
         </label>
         <label className="inline">
           Người nhận

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api, type Report, type ReportPeriod, type ReportRow, type ReportTask } from "../api";
 import { ErrorText, Icon, StatusPill, dueInfo, money, num, usePoll, useStored, when } from "../ui";
+import { ProjectPicker } from "../ProjectPicker";
 
 const PERIODS: { key: ReportPeriod; label: string; prev: string; step: string }[] = [
   { key: "week", label: "Tuần", prev: "tuần trước", step: "ngày" },
@@ -66,14 +67,7 @@ export default function ReportsPage() {
         </div>
         <label className="inline">
           Project
-          <select value={view.project} onChange={(e) => setView({ ...view, project: Number(e.target.value) })}>
-            <option value={0}>Tất cả</option>
-            {projects.data?.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          <ProjectPicker value={view.project} onChange={(id) => setView({ ...view, project: id })} projects={projects.data} none="Tất cả" />
         </label>
         <button
           type="button"

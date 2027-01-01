@@ -23,6 +23,7 @@ import { ToolChooser, pickFor, setPick } from "./McpTools";
 import { RewriteButton } from "./Rewrite";
 import { ChainUse, NO_CHOICE, chainProblem } from "./TemplateUse";
 import { ErrorText, Icon, PRIORITY_LABELS, localStamp, message, toggle, useAction } from "./ui";
+import { ProjectPicker } from "./ProjectPicker";
 
 const PHASES: { value: ManualStatus; label: string }[] = [
   { value: "todo", label: "Cần làm" },
@@ -603,19 +604,14 @@ export function TaskDialog(props: {
         )}
         <label>
           Project{isAuto && !tpl ? "" : " (không bắt buộc)"}
-          <select
+          <ProjectPicker
             value={projectNow}
-            onChange={(e) => setProjectId(Number(e.target.value))}
+            onChange={setProjectId}
+            projects={projects}
+            none={tpl && isAuto ? "Để trống, chọn khi tạo task" : "Không có"}
             disabled={locked || crewProject !== 0}
             title={crewProject !== 0 ? `Task giao cho cụm ${crew?.name} làm trong project của cụm. Muốn đổi thì sửa project của cụm ở trang Cụm agent.` : undefined}
-          >
-            <option value={0}>{tpl && isAuto ? "Để trống, chọn khi tạo task" : "Không có"}</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+          />
         </label>
         {tpl && isAuto && projectNow === 0 && (
           <p className="muted small">Mẫu để trống project thì mỗi lần tạo task từ mẫu, hoặc từ chuỗi có mẫu này, bạn chọn project lúc đó.</p>
